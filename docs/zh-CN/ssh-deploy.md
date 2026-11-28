@@ -46,6 +46,8 @@ ssh-keygen -lf /etc/ssh/ssh_host_ed25519_key.pub
 
 ## 运营与开发配置
 
+平台 MySQL、制品与主密钥分离保管、每日调度和演练见 [数据备份与恢复（B27）](./backup-restore.md)。远端 releases/current/environments 和主机配置仍由站点运维单独备份。
+
 API 与可信 Worker 配置同一个 `FORGEKIT_DEPLOY_ENCRYPTION_KEY`（64 个十六进制字符），示例生成方式：
 
 ```bash

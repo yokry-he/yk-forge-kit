@@ -1,0 +1,11 @@
+[Unit]
+Description=YKForgeKit backup every day at 03:15 server local time
+
+[Timer]
+OnCalendar=*-*-* 03:15:00
+RandomizedDelaySec=10m
+Persistent=true
+Unit=forgekit-backup.service
+
+[Install]
+WantedBy=timers.target

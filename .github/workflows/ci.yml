@@ -65,6 +65,15 @@ jobs:
       - run: corepack pnpm db:migrations:check
       - name: MySQL migrations and repositories (including B07)
         run: corepack pnpm db:test:integration
+      - name: B27 disposable backup databases (MySQL 8 client inside service container)
+        env:
+          MYSQL_PWD: ci_root_test_only
+        run: |
+          docker exec --env MYSQL_PWD '${{ job.services.mysql.id }}' mysql --user=root --execute="SET GLOBAL log_bin_trust_function_creators=1; GRANT ALL PRIVILEGES ON \`forgekit_b27_%\`.* TO 'forgekit_test'@'%';"
+      - name: B27 backup, scratch restore, checksums, overwrite refusal and migration verification
+        env:
+          FORGEKIT_BACKUP_MYSQL_CONTAINER: ${{ job.services.mysql.id }}
+        run: corepack pnpm --filter @forgekit/db exec vitest run test/backup.mysql.test.ts
       - run: corepack pnpm build
       - name: B11 preview links, real persistence and fixture artifact HTTP end-to-end
         run: corepack pnpm --filter @forgekit/api exec vitest run test/preview-links.integration.test.ts

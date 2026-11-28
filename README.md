@@ -27,6 +27,7 @@ YKForgeKit 是面向开发者的一体化项目创建、资产组合、跨端构
 - [架构方向与待决策事项](docs/zh-CN/architecture.md)
 - [工程规范](docs/zh-CN/engineering.md)
 - [测试与质量门禁](docs/zh-CN/testing.md)
+- [数据备份与恢复（B27）](docs/zh-CN/backup-restore.md)
 - [UI / UX 规范](docs/zh-CN/ui-design.md)
 - [项目模板注册表](docs/zh-CN/project-templates.md)
 - [Tauri 桌面模板（B19）](docs/zh-CN/templates/tauri-desktop.md)

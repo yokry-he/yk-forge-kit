@@ -1,5 +1,7 @@
 # 本地 Docker 真实构建与静态预览
 
+持久制品与数据库的备份及 scratch 恢复演练见 [数据备份与恢复（B27）](./backup-restore.md)，构建工作目录和缓存不在备份范围。
+
 本指南串起控制台触发、Docker 模板构建、制品保存和独立预览进程，适用于隔离的本地开发 Linux 主机/虚机。执行边界见 [Docker Runner](./docker-build-runner.md)，预览权限与安全模型见 [静态预览链接](./preview-links.md) 和 [ADR-0009](../adr/0009-build-and-preview-security-model.md)。中文为当前权威文档；英文对应指南待对外发布前补齐。
 
 ## 前置条件
