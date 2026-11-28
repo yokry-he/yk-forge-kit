@@ -8,7 +8,8 @@ import { pipeline } from 'node:stream/promises';
 import { fileURLToPath } from 'node:url';
 import { createGzip, createGunzip } from 'node:zlib';
 
-const root = fileURLToPath(new URL('../', import.meta.url));
+const root = resolve(fileURLToPath(new URL('../', import.meta.url)));
+const uuid = /^[a-f0-9]{8}-(?:[a-f0-9]{4}-){3}[a-f0-9]{12}$/i;
 const backupName = /^backup-\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}-\d{3}Z-[a-f0-9-]{36}$/;
 const sha = (value) => createHash('sha256').update(value).digest('hex');
 const fail = (message) => { throw new Error(message); };
@@ -105,11 +106,12 @@ export async function inventory(directory, skipStaging = false) {
   async function visit(prefix, depth) {
     if (depth > 64) fail('directory_depth_limit');
     for (const entry of await readdir(join(directory, prefix), { withFileTypes: true })) {
-      if (skipStaging && entry.name.startsWith('.staging-')) continue;
       const path = prefix ? `${prefix}/${entry.name}` : entry.name;
       safeRelative(path);
       const stat = await lstat(join(directory, path));
       if (stat.isDirectory() && !stat.isSymbolicLink()) {
+        if (skipStaging && depth === 1 && uuid.test(prefix) && entry.name.startsWith('.staging-') &&
+            uuid.test(entry.name.slice('.staging-'.length))) continue;
         directories.push(path); await visit(path, depth + 1);
       } else {
         await regularFile(join(directory, path)); files.push(path);

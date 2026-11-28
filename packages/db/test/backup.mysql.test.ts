@@ -51,11 +51,15 @@ describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B27 MySQL backup/r
         await connection.query('CREATE PROCEDURE b27_count() SELECT COUNT(*) FROM b27_probe');
         await connection.query('INSERT INTO b27_probe VALUES (1, ?)', [Buffer.from([0, 1, 2, 255])]);
       } finally { await connection.end(); }
-      await mkdir(join(artifacts, 'build', 'snapshot', 'empty'), { recursive: true });
+      const build = randomUUID(), snapshot = `${build}/${randomUUID()}`, staging = `${build}/.staging-${randomUUID()}`;
+      await mkdir(join(artifacts, snapshot, 'empty'), { recursive: true });
       const content = Buffer.from('<html>备份 drill</html>\0\xff');
-      await writeFile(join(artifacts, 'build/snapshot/index.html'), content);
-      await mkdir(join(artifacts, 'build/.staging-discard'));
-      await writeFile(join(artifacts, 'build/.staging-discard/private'), key);
+      await writeFile(join(artifacts, snapshot, 'index.html'), content);
+      const stagingLikeContent = '{"committed":true}';
+      await mkdir(join(artifacts, snapshot, '.staging-assets'));
+      await writeFile(join(artifacts, snapshot, '.staging-assets/data.json'), stagingLikeContent);
+      await mkdir(join(artifacts, staging));
+      await writeFile(join(artifacts, staging, 'private'), key);
       let result = await run(['create']);
       expect(result.code, result.output).toBe(0);
       const [name] = (await readdir(backups)).filter((entry) => entry.startsWith('backup-'));
@@ -67,11 +71,14 @@ describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B27 MySQL backup/r
       const manifest = JSON.parse(manifestBytes.toString()) as {
         key_fingerprint: string; database: { row_counts: Record<string, string> };
         migrations: Array<{ hash: string }>;
+        directories: string[];
         files: Array<{ path: string; kind: string; artifact_path?: string; sha256: string; size: number; content_sha256: string; content_size: number }>;
       };
       expect(manifest.key_fingerprint).toBe(hash(Buffer.from(key, 'hex')).slice(0, 24));
       expect(manifestBytes.includes(Buffer.from(key))).toBe(false);
-      expect(manifest.files.filter((entry) => entry.kind === 'artifact')).toHaveLength(1);
+      expect(manifest.files.filter((entry) => entry.kind === 'artifact').map((entry) => entry.artifact_path))
+        .toEqual([`${snapshot}/.staging-assets/data.json`, `${snapshot}/index.html`]);
+      expect(manifest.directories).not.toContain(staging);
       for (const entry of manifest.files) {
         const raw = gunzipSync(await readFile(join(backup, entry.path)));
         expect(raw.includes(Buffer.from(key))).toBe(false);
@@ -80,8 +87,10 @@ describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B27 MySQL backup/r
       result = await run(restoreArgs);
       expect(result.code, result.output).toBe(0);
       expect(result.output).toContain('migrations=matched');
-      expect(hash(await readFile(join(restored, 'build/snapshot/index.html')))).toBe(hash(content));
-      expect(await readdir(join(restored, 'build/snapshot/empty'))).toEqual([]);
+      expect(hash(await readFile(join(restored, snapshot, 'index.html')))).toBe(hash(content));
+      expect(await readFile(join(restored, snapshot, '.staging-assets/data.json'), 'utf8')).toBe(stagingLikeContent);
+      expect(await readdir(join(restored, snapshot, 'empty'))).toEqual([]);
+      expect(await readdir(join(restored, build))).toHaveLength(1);
       const target = await createConnection(targetUrl.toString());
       try {
         for (const [table, count] of Object.entries(manifest.database.row_counts)) {
@@ -130,7 +139,7 @@ describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B27 MySQL backup/r
       await writeFile(join(backup, 'manifest.sha256'), hash(updatedManifest) + '\n');
       result = await run([...restoreArgs, '--force']);
       expect(result.code).toBe(1); expect(result.output).toContain('migration_state_mismatch');
-      expect(hash(await readFile(join(restored, 'build/snapshot/index.html')))).toBe(hash(content));
+      expect(hash(await readFile(join(restored, snapshot, 'index.html')))).toBe(hash(content));
     } finally {
       if (source) await source.close();
       try {

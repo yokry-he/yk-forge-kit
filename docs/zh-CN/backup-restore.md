@@ -11,7 +11,7 @@
 不备份：
 
 - `FORGEKIT_BUILD_WORKSPACE_DIR`、临时生成源码、node_modules、pnpm/Gradle/SDK/Docker 缓存和镜像：可重建；独立源码须另行版本控制。
-- 制品任意层 `.staging-*` 未完成条目、Worker 临时目录、SSH identity、上传/签名临时凭据。
+- 制品根下 `<构建 UUID>/.staging-<UUID>` 未完成目录（已提交快照内的同名前缀内容正常备份）、Worker 临时目录、SSH identity、上传/签名临时凭据。
 - Redis/BullMQ 队列：只含任务引用。恢复时保持消费者停止，人工核对失联/待执行任务，不能把旧 Redis 直接接入恢复库。
 - `.env`、进程环境、主加密密钥、主机配置；Keycloak/其他 IdP、远端站点 releases/current/environments、Caddy 证书和配置：各系统须独立备份。
 

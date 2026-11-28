@@ -1,13 +1,16 @@
 import assert from 'node:assert/strict';
-import { createHash, randomBytes } from 'node:crypto';
-import { mkdir, mkdtemp, readFile, rm, symlink, writeFile } from 'node:fs/promises';
+import { execFile } from 'node:child_process';
+import { createHash, randomBytes, randomUUID } from 'node:crypto';
+import { mkdir, mkdtemp, readFile, readdir, rm, symlink, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
-import { join } from 'node:path';
+import { dirname, join, resolve } from 'node:path';
 import { Readable, Writable } from 'node:stream';
 import { pipeline } from 'node:stream/promises';
 import { test } from 'node:test';
-import { gzipSync } from 'node:zlib';
-import { assertOverwriteAllowed, inventory, keyFingerprint, keyGuard, migrationJournal, mysqlCommand,
+import { fileURLToPath } from 'node:url';
+import { promisify } from 'node:util';
+import { gunzipSync, gzipSync } from 'node:zlib';
+import { assertOverwriteAllowed, createBackup, inventory, keyFingerprint, keyGuard, migrationJournal, mysqlCommand,
   parseArgs, restoreBackup, retentionSelection, verifyBackup, writeManifest } from './backup.mjs';
 
 const hash = (value) => createHash('sha256').update(value).digest('hex');
@@ -59,6 +62,81 @@ test('nonempty database OR artifacts requires explicit overwrite authorization',
     assert.doesNotThrow(() => assertOverwriteAllowed(database, artifacts, true));
   }
   assert.doesNotThrow(() => assertOverwriteAllowed(false, false, false));
+});
+
+test('create and restore reject the repository root and descendants before accessing storage or MySQL', async () => {
+  const root = fileURLToPath(new URL('../', import.meta.url));
+  for (const artifacts of [root, resolve(root), join(root, 'docs'), join(root, 'docs/zh-CN')]) {
+    for (const command of ['create', 'restore']) {
+      const args = [command, '--artifacts-dir', artifacts];
+      if (command === 'restore') args.push('--backup', '/tmp/nonexistent-b27-backup');
+      const options = parseArgs(args, environment);
+      await assert.rejects(command === 'create' ? createBackup(options) : restoreBackup(options),
+        /artifacts_must_be_outside_repository/);
+    }
+  }
+});
+
+test('only build-level staging UUID directories are excluded; committed staging-like content is archived and restored', async (t) => {
+  const work = await mkdtemp(join(tmpdir(), 'b27-roundtrip-'));
+  t.after(() => rm(work, { recursive: true, force: true }));
+  const artifacts = join(work, 'source'), restored = join(work, 'restored'), backups = join(work, 'backups');
+  const build = randomUUID(), snapshot = `${build}/${randomUUID()}`, staging = `${build}/.staging-${randomUUID()}`;
+  const committed = new Map([
+    [`${snapshot}/index.html`, '<html>committed</html>'],
+    [`${snapshot}/.staging-assets/data.json`, '{"committed":true}'],
+    [`${snapshot}/.staging-${randomUUID()}/nested.json`, 'nested UUID directory'],
+    [`${snapshot}/.staging-file`, 'committed file'],
+    [`${build}/.staging-assets/data.json`, 'non-UUID name'],
+    [`other/.staging-${randomUUID()}/data.json`, 'non-UUID build'],
+    [`.staging-${randomUUID()}/data.json`, 'root directory'],
+    [`${build}/.staging-${randomUUID()}`, 'file with staging UUID name'],
+  ]);
+  for (const [path, content] of committed) {
+    await mkdir(dirname(join(artifacts, path)), { recursive: true });
+    await writeFile(join(artifacts, path), content);
+  }
+  const empty = `${snapshot}/.staging-empty`;
+  await mkdir(join(artifacts, empty));
+  await mkdir(join(artifacts, staging));
+  const key = randomBytes(32).toString('hex');
+  await writeFile(join(artifacts, staging, 'private'), key);
+  const expected = await inventory(artifacts, true);
+  assert.deepEqual(expected.files, [...committed.keys()].sort());
+  assert.ok(!expected.directories.includes(staging));
+  assert.ok(expected.directories.includes(empty));
+  assert.ok((await inventory(artifacts)).files.includes(`${staging}/private`));
+
+  // Stub only the MySQL clients; exercise the real CLI, archive and restore paths.
+  const bin = join(work, 'bin');
+  await mkdir(bin);
+  const migrations = (await migrationJournal()).map((entry) => `${entry.hash}\t${entry.when}`).join('\n');
+  const client = `#!${process.execPath}
+let sql = '';
+for await (const chunk of process.stdin) sql += chunk;
+if (process.argv[1].endsWith('/mysqldump')) console.log('SELECT 1;');
+else if (sql.startsWith('SELECT hash, created_at')) console.log(${JSON.stringify(migrations)});
+else if (sql.startsWith('SELECT DEFAULT_CHARACTER_SET_NAME')) console.log('utf8mb4\\tutf8mb4_0900_ai_ci');
+`;
+  for (const name of ['mysql', 'mysqldump']) await writeFile(join(bin, name), client, { mode: 0o700 });
+  const env = { ...process.env, ...environment, PATH: `${bin}:${process.env.PATH}`,
+    FORGEKIT_DEPLOY_ENCRYPTION_KEY: key, FORGEKIT_BACKUP_MYSQL_CONTAINER: '',
+    FORGEKIT_BACKUP_GIT_REVISION: '', GITHUB_SHA: '' };
+  const script = fileURLToPath(new URL('./backup.mjs', import.meta.url));
+  const run = (args) => promisify(execFile)(process.execPath, [script, ...args], { env });
+  await run(['create', '--artifacts-dir', artifacts, '--destination', backups, '--keep-last', '0', '--max-days', '0']);
+  const [name] = await readdir(backups);
+  const backup = join(backups, name);
+  const manifest = await verifyBackup(backup);
+  assert.deepEqual(manifest.directories, expected.directories);
+  const files = manifest.files.filter((entry) => entry.kind === 'artifact');
+  assert.deepEqual(files.map((entry) => entry.artifact_path), [...committed.keys()].sort());
+  for (const file of files) {
+    assert.equal(gunzipSync(await readFile(join(backup, file.path))).toString(), committed.get(file.artifact_path));
+  }
+  await run(['restore', '--backup', backup, '--artifacts-dir', restored]);
+  assert.deepEqual(await inventory(restored), expected);
+  for (const [path, content] of committed) assert.equal(await readFile(join(restored, path), 'utf8'), content);
 });
 
 async function fixture(t) {
