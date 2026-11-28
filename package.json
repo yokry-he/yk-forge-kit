@@ -9,7 +9,11 @@
     "dev": "pnpm --filter @forgekit/api^... --filter @forgekit/console^... --filter @forgekit/worker^... build && pnpm --parallel --filter @forgekit/console --filter @forgekit/api --filter @forgekit/worker dev",
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck",
-    "test": "pnpm build && pnpm -r --if-present test",
+    "test": "pnpm build && pnpm test:backup && pnpm -r --if-present test",
+    "test:backup": "node --test scripts/backup.test.mjs",
+    "backup:create": "node scripts/backup.mjs create",
+    "backup:restore": "node scripts/backup.mjs restore",
+    "backup:verify": "node scripts/backup.mjs verify",
     "test:startup": "node --test scripts/startup.test.mjs",
     "db:migrations:check": "pnpm --filter @forgekit/db exec drizzle-kit check",
     "db:test:integration": "pnpm --filter @forgekit/db... build && pnpm --filter @forgekit/db exec vitest run test/integration.mysql.test.ts && pnpm --filter @forgekit/db exec vitest run test/build-repositories.mysql.test.ts test/environment-variables.mysql.test.ts test/weapp.mysql.test.ts test/alipay.mysql.test.ts test/android.mysql.test.ts test/beginner.mysql.test.ts"

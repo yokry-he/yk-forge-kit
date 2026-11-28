@@ -1,0 +1,26 @@
+[Unit]
+Description=YKForgeKit daily database and artifact backup
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=oneshot
+User=forgekit
+Group=forgekit
+WorkingDirectory=/opt/yk-forge-kit
+EnvironmentFile=/etc/forgekit/backup.env
+UMask=0077
+# These operator-provided hooks MUST block until all platform writers (API,
+# workers and artifact cleanup) are stopped/drained. See backup-restore.md.
+ExecStartPre=/etc/forgekit/backup-quiesce
+ExecStart=/usr/bin/node /opt/yk-forge-kit/scripts/backup.mjs create
+# Always resume, including after failed backup/quiesce; hooks must be idempotent.
+ExecStopPost=/etc/forgekit/backup-resume
+TimeoutStartSec=6h
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadOnlyPaths=/srv/forgekit/artifacts
+ReadWritePaths=/srv/forgekit/backups
+
