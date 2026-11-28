@@ -73,6 +73,8 @@ CLI `asset verify` 支持增加 `--json` 输出可机读的本地校验回执，
 
 ## 迁移策略
 
+迁移前的数据库/制品备份、主密钥分离保管和恢复演练见 [数据备份与恢复（B27）](./backup-restore.md)。备份恢复不会自动应用迁移。
+
 Schema 定义在 packages/db/src/schema.ts，生成 SQL 到 packages/db/drizzle/。
 
     corepack pnpm --filter @forgekit/db db:generate

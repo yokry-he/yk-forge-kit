@@ -20,11 +20,16 @@ export function parseArgs(args, env = process.env) {
   const [command, ...rest] = args;
   if (!['create', 'restore', 'verify'].includes(command)) fail('usage: backup.mjs create|restore|verify [options]');
   const values = {};
-  const allowed = new Set(['backup', 'database', 'artifacts-dir', 'destination', 'container', 'keep-last', 'max-days']);
+  const allowed = new Set(command === 'verify' ? ['backup'] : command === 'restore'
+    ? ['backup', 'database', 'artifacts-dir', 'container']
+    : ['database', 'artifacts-dir', 'destination', 'container', 'keep-last', 'max-days']);
   let force = false;
   for (let i = 0; i < rest.length; i++) {
     const flag = rest[i];
-    if (flag === '--force' || flag === '--yes-overwrite') { force = true; continue; }
+    if (flag === '--force' || flag === '--yes-overwrite') {
+      if (command !== 'restore' || force) fail('invalid_or_duplicate_option');
+      force = true; continue;
+    }
     const name = flag?.slice(2);
     if (!flag?.startsWith('--') || !allowed.has(name) || values[name] !== undefined ||
         !rest[i + 1] || rest[i + 1].startsWith('--')) fail('invalid_or_duplicate_option');
@@ -166,8 +171,9 @@ function validateManifest(manifest) {
       !Array.isArray(manifest.migrations) || !manifest.migrations.length ||
       !manifest.database || !manifest.database.row_counts || typeof manifest.database.row_counts !== 'object') fail('invalid_manifest');
   identifier(manifest.database.name);
+  if (![manifest.database.charset, manifest.database.collation].every((value) => typeof value === 'string' && /^[a-z0-9_]+$/.test(value))) fail('invalid_manifest_database_defaults');
   for (const [table, count] of Object.entries(manifest.database.row_counts)) {
-    identifier(table); if (!/^\d+$/.test(count)) fail('invalid_manifest_row_count');
+    identifier(table); if (typeof count !== 'string' || !/^\d+$/.test(count)) fail('invalid_manifest_row_count');
   }
   for (const migration of manifest.migrations) {
     if (typeof migration.tag !== 'string' || !Number.isSafeInteger(migration.when) || !/^[a-f0-9]{64}$/.test(migration.hash)) fail('invalid_manifest_migrations');
@@ -235,7 +241,7 @@ export function mysqlCommand(options, tool, extra = [], env = process.env) {
   const childEnv = { ...env, MYSQL_PWD: decodeURIComponent(url.password), DATABASE_URL: undefined,
     FORGEKIT_DEPLOY_ENCRYPTION_KEY: undefined, MYSQL_TEST_LOGIN_FILE: '/dev/null' };
   return { database, command: options.container ? 'docker' : tool,
-    args: options.container ? ['exec', '-i', '--env', 'MYSQL_PWD', options.container, tool, ...args] : args,
+    args: options.container ? ['exec', '-i', '--env', 'MYSQL_PWD', '--env', 'MYSQL_TEST_LOGIN_FILE', options.container, tool, ...args] : args,
     env: childEnv };
 }
 
@@ -319,6 +325,7 @@ export async function createBackup(options, env = process.env) {
   const database = mysqlCommand(options, 'mysql').database;
   const migrations = await migrationJournal();
   await checkMigrations(options, database, migrations);
+  const [[charset, collation]] = await query(options, `SELECT DEFAULT_CHARACTER_SET_NAME, DEFAULT_COLLATION_NAME FROM information_schema.SCHEMATA WHERE SCHEMA_NAME='${database}';`);
   const nonTransactional = await query(options, `SELECT TABLE_NAME FROM information_schema.TABLES WHERE TABLE_SCHEMA='${database}' AND TABLE_TYPE='BASE TABLE' AND ENGINE <> 'InnoDB';`);
   if (nonTransactional.length) fail('non_transactional_tables_not_supported');
   const artifactInventory = await inventory(options.artifactsDir, true);
@@ -350,7 +357,7 @@ export async function createBackup(options, env = process.env) {
     const app = JSON.parse(await readFile(join(root, 'package.json'), 'utf8'));
     await writeManifest(staging, { format_version: 1, created_at: created, app_version: app.version,
       git_revision: env.FORGEKIT_BACKUP_GIT_REVISION || env.GITHUB_SHA || null,
-      database: { name: database, row_counts: after }, migrations, key_fingerprint: fingerprint,
+      database: { name: database, charset, collation, row_counts: after }, migrations, key_fingerprint: fingerprint,
       directories: artifactInventory.directories, files }, key);
     await verifyBackup(staging);
     const destination = join(options.destination, name);
@@ -395,7 +402,8 @@ export async function restoreBackup(options, env = process.env) {
     // No target writes occur until the entire backup has passed validation and
     // artifact staging. DDL/import cannot be rolled back; keep services stopped.
     if (options.force) await query(options, `DROP DATABASE IF EXISTS ${quote(database)};`);
-    await query(options, `CREATE DATABASE IF NOT EXISTS ${quote(database)} CHARACTER SET utf8mb4 COLLATE utf8mb4_0900_ai_ci;`);
+    await query(options, `CREATE DATABASE IF NOT EXISTS ${quote(database)} CHARACTER SET ${manifest.database.charset} COLLATE ${manifest.database.collation};`);
+    await query(options, `ALTER DATABASE ${quote(database)} CHARACTER SET ${manifest.database.charset} COLLATE ${manifest.database.collation};`);
     const dump = manifest.files.find((entry) => entry.kind === 'database');
     const sql = new PassThrough();
     const importing = client(options, 'mysql', ['--binary-mode', database], async (stdout) => { for await (const _ of stdout) { /* discard */ } }, sql);
@@ -411,8 +419,14 @@ export async function restoreBackup(options, env = process.env) {
       if (expected !== actual) matches = false;
     }
     if (!matches) fail('restored_row_counts_mismatch');
-    if (artifactExists) await rm(options.artifactsDir, { recursive: true });
-    await rename(staging, options.artifactsDir); staging = undefined;
+    const previous = artifactExists ? options.artifactsDir + '.previous-' + randomUUID() : undefined;
+    if (previous) await rename(options.artifactsDir, previous);
+    try { await rename(staging, options.artifactsDir); staging = undefined; }
+    catch (error) {
+      if (previous) await rename(previous, options.artifactsDir);
+      throw error;
+    }
+    if (previous) await rm(previous, { recursive: true });
     console.log(`restore_complete database=${database} artifacts=${options.artifactsDir} migrations=matched`);
   } finally {
     if (staging) await rm(staging, { recursive: true, force: true });

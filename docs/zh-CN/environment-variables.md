@@ -39,6 +39,18 @@ API 在应用边界将 JSON 解析失败统一返回 400「请求体不是有效
 
 ## 运维与保护边界
 
+备份、主密钥分离保存、恢复演练与每日调度见 [数据备份与恢复（B27）](./backup-restore.md)。备份 CLI 读取已导出环境，不自动加载 `.env`。
+
+| 备份变量 | 默认值 | 说明 |
+| --- | --- | --- |
+| `FORGEKIT_BACKUP_DIR` | `./backups` | 备份父目录，与制品目录分开；--destination 可覆盖 |
+| `FORGEKIT_BACKUP_MYSQL_CONTAINER` | 未设 | 指定容器内 MySQL 8 客户端；未设使用宿主客户端。URL 地址从容器内访问 |
+| `FORGEKIT_BACKUP_KEEP_LAST` | `7` | 最近 N 份，0 禁用数量限制；--keep-last 可覆盖 |
+| `FORGEKIT_BACKUP_MAX_DAYS` | `0` | 最大天数，0 禁用年龄限制；--max-days 可覆盖，始终保留最新完整备份 |
+| `FORGEKIT_BACKUP_GIT_REVISION` | GITHUB_SHA 或 null | 可选提交 SHA，不读取 .git |
+
+另使用既有 DATABASE_URL、FORGEKIT_ARTIFACT_DIR、FORGEKIT_DEPLOY_ENCRYPTION_KEY；清单仅含主密钥指纹。恢复目标用 --database、--artifacts-dir 指定，覆盖必须显式 --yes-overwrite，没有环境变量开关。
+
 显式应用 Drizzle `0013` 迁移；应用启动不会自动执行。API 与可信 Worker 使用 B12 已有的 `FORGEKIT_DEPLOY_ENCRYPTION_KEY`，为 64 位 hex（32 字节）密钥，与数据库和备份分开保存。可以沿用 [SSH 部署指南](./ssh-deploy.md) 中的本机随机生成方式；不要把真实密钥放入项目变量、日志、源码或构建容器。未配置有效主密钥时，普通变量仍可管理，秘密写入/使用会失败关闭。已有 B12 私钥密文不需要迁移。
 
 构建 stdout/stderr 在入库和 SSE 之前按任务快照脱敏，支持跨输入 chunk、CRLF、非空行及 JSON 转义的单行形式；部署不保存远端原始 stdout/stderr，处理器也脱敏步骤日志。不要依赖它防止恶意程序泄密：任意编码/拆分、产物和已公开的文件不在扫描范围，运行任务不会动态加载后来新增的秘密。

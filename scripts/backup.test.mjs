@@ -22,7 +22,9 @@ test('strict arguments, environment defaults, overrides and retention validation
   assert.equal(parseArgs(['create'], { ...environment, FORGEKIT_BACKUP_KEEP_LAST: '0', FORGEKIT_BACKUP_MAX_DAYS: '30' }).maxDays, 30);
   for (const args of [[], ['restore'], ['create', '--unknown', 'x'], ['create', '--keep-last', '-1'],
     ['create', '--max-days', '1.5'], ['create', '--keep-last', '9007199254740992'], ['create', '--database', 'x;DROP'],
-    ['create', '--container', '--privileged'], ['create', '--keep-last', '1', '--keep-last', '2']]) {
+    ['create', '--container', '--privileged'], ['create', '--keep-last', '1', '--keep-last', '2'],
+    ['create', '--force'], ['restore', '--backup', '/tmp/x', '--destination', '/tmp/y'],
+    ['verify', '--backup', '/tmp/x', '--force']]) {
     assert.throws(() => parseArgs(args, environment));
   }
 });
@@ -36,7 +38,7 @@ test('host and docker commands keep password and encryption key out of argv/envi
     assert.equal(invocation.env.DATABASE_URL, undefined);
     assert.doesNotMatch(JSON.stringify(invocation.args), /p@ssword|p%40ssword|private/);
     assert.equal(invocation.command, container ? 'docker' : 'mysqldump');
-    if (container) assert.deepEqual(invocation.args.slice(0, 6), ['exec', '-i', '--env', 'MYSQL_PWD', 'mysql-8', 'mysqldump']);
+    if (container) assert.deepEqual(invocation.args.slice(0, 8), ['exec', '-i', '--env', 'MYSQL_PWD', '--env', 'MYSQL_TEST_LOGIN_FILE', 'mysql-8', 'mysqldump']);
   }
   assert.throws(() => mysqlCommand({ ...parseArgs(['create'], environment), databaseUrl: environment.DATABASE_URL + '?ssl=false' }, 'mysql'));
 });
@@ -75,7 +77,7 @@ async function fixture(t) {
   }
   const key = randomBytes(32).toString('hex');
   const manifest = { format_version: 1, created_at: new Date().toISOString(), app_version: '0.0.0', git_revision: null,
-    database: { name: 'forgekit', row_counts: { projects: '1' } }, key_fingerprint: keyFingerprint(key),
+    database: { name: 'forgekit', charset: 'utf8mb4', collation: 'utf8mb4_0900_ai_ci', row_counts: { projects: '1' } }, key_fingerprint: keyFingerprint(key),
     migrations: await migrationJournal(), directories: ['build', 'empty'], files };
   await writeManifest(directory, manifest, key);
   return { directory, manifest, key };

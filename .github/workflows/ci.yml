@@ -69,7 +69,7 @@ jobs:
         env:
           MYSQL_PWD: ci_root_test_only
         run: |
-          docker exec --env MYSQL_PWD '${{ job.services.mysql.id }}' mysql --user=root --execute="GRANT ALL PRIVILEGES ON \`forgekit_b27_%\`.* TO 'forgekit_test'@'%';"
+          docker exec --env MYSQL_PWD '${{ job.services.mysql.id }}' mysql --user=root --execute="SET GLOBAL log_bin_trust_function_creators=1; GRANT ALL PRIVILEGES ON \`forgekit_b27_%\`.* TO 'forgekit_test'@'%';"
       - name: B27 backup, scratch restore, checksums, overwrite refusal and migration verification
         env:
           FORGEKIT_BACKUP_MYSQL_CONTAINER: ${{ job.services.mysql.id }}
