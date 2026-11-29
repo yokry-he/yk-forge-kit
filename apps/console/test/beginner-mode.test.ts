@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { getTemplateVariables } from '../src/api/template-variables';
 import { flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
@@ -6,6 +7,7 @@ import BeginnerModeView from '../src/views/BeginnerModeView.vue';
 import { classifyNeed, getBeginnerConfig, saveBeginnerConfig, deleteBeginnerConfig } from '../src/api/beginner';
 import { saveProject } from '../src/api/projects';
 import type { ProjectRecord } from '@forgekit/contracts';
+vi.mock('../src/api/template-variables', () => ({ getTemplateVariables: vi.fn(async (templateId, features) => ({ templateId, sampleId: null, templateVersion: 'test-version', features, fileMapDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64), scannerVersion: 'b29-json-v1', groups: [], skippedFiles: 0 })) }));
 vi.mock('../src/api/beginner', () => ({ classifyNeed: vi.fn(), getBeginnerConfig: vi.fn(), saveBeginnerConfig: vi.fn(), deleteBeginnerConfig: vi.fn() }));
 vi.mock('../src/api/projects', () => ({ saveProject: vi.fn() }));
 const record: ProjectRecord = { id: 'id', name: 'company-site', slug: 'company-site', template: 'nuxt-site', features: [], platforms: ['web'], createdAt: new Date().toISOString() };
@@ -38,8 +40,20 @@ describe('新手模式向导', () => {
     await next.trigger('click');
     expect(wrapper.text()).toContain('源码生成由现有本地 CLI 完成');
     await wrapper.findAll('button').find(b => b.text() === '创建项目配置')!.trigger('click'); await flushPromises();
-    expect(saveProject).toHaveBeenCalledWith({ name: 'edited-site', template: 'nuxt-site', features: [], platforms: ['web'] });
+    expect(saveProject).toHaveBeenCalledWith({ name: 'edited-site', template: 'nuxt-site', features: [], platforms: ['web'], sampleId: null, templateVersion: 'test-version', templateDigest: 'a'.repeat(64), templateVariables: {} });
     expect(router.currentRoute.value.path).toBe('/projects/company-site');
+  });
+  it('renders zero-manifest dotted fields from detection without asking the classifier for variable names', async () => {
+    vi.mocked(getTemplateVariables).mockResolvedValueOnce({ templateId: 'nuxt-site', sampleId: null, templateVersion: 'test-version', features: [], fileMapDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64), scannerVersion: 'b29-json-v1', skippedFiles: 0,
+      groups: [{ name: 'app', fields: [{ path: 'app.naem', label: 'app.naem', type: 'string', required: true, occurrences: [] }] }] });
+    const { wrapper } = await setup();
+    await wrapper.get('#beginner-need').setValue('公司官网'); await wrapper.get('form').trigger('submit'); await flushPromises();
+    expect(wrapper.get('label[for="template-var-app.naem"]').text()).toContain('app.naem');
+    await wrapper.get('input[id="template-var-app.naem"]').setValue('用户填写'); await flushPromises();
+    await wrapper.findAll('button').find(b => b.text() === '继续 →')!.trigger('click');
+    await wrapper.findAll('button').find(b => b.text() === '创建项目配置')!.trigger('click'); await flushPromises();
+    expect(saveProject).toHaveBeenCalledWith(expect.objectContaining({ templateVariables: { 'app.naem': '用户填写' } }));
+    expect(classifyNeed).toHaveBeenCalledWith('公司官网'); wrapper.unmount();
   });
   it('shows keyword fallback and uncertainty, resets compatible platforms on template change', async () => {
     vi.mocked(classifyNeed).mockResolvedValue({ templateId: 'vue-web', name: 'web-app', platforms: ['web'], source: 'keywords', lowConfidence: true, warnings: ['请确认推荐'] });

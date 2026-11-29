@@ -1,6 +1,6 @@
 import { mkdir, writeFile } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
-import { getProjectTemplate, isProjectTemplateId, renderProjectFiles, type ProjectFeature } from '@forgekit/project-core';
+import { getProjectTemplate, isProjectTemplateId, renderTemplateSource, type ProjectFeature } from '@forgekit/project-core';
 import { safeRelativePath } from './artifact-store';
 import type { BuildRecord } from './runner';
 
@@ -20,10 +20,10 @@ export class TemplateWorkspaceSource implements WorkspaceSource {
     if (!isProjectTemplateId(build.template) || build.sourceRef !== `template:${build.template}`) {
       throw new Error('unsupported_build_source');
     }
-    const project = await this.loadProject(build.projectId);
+    const project = build.sourceSnapshot ?? await this.loadProject(build.projectId);
     if (!project || project.template !== build.template) throw new Error('build_source_mismatch');
     const metadata = getProjectTemplate(build.template)!;
-    const files = renderProjectFiles({ name: project.name, template: build.template, features: project.features });
+    const files = await renderTemplateSource({ ...project, template: build.template });
     for (const [relative, content] of Object.entries(files)) {
       signal.throwIfAborted();
       safeRelativePath(relative);

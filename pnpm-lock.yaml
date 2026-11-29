@@ -263,6 +263,9 @@ importers:
       '@forgekit/asset-core':
         specifier: workspace:*
         version: link:../asset-core
+      '@forgekit/contracts':
+        specifier: workspace:*
+        version: link:../contracts
     devDependencies:
       typescript:
         specifier: ^5.9.0

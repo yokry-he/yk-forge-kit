@@ -47,3 +47,5 @@ node packages/cli/dist/index.js create my-app --template vue-web --features them
 2. 在 `types.ts` 的 `ProjectTemplateId` 中加入 ID，在 `registry.ts` 中登记元数据。
 3. 运行 `pnpm test`：注册表测试会检查每个模板的元数据完整性、默认能力合法性、渲染结果确定性和路径安全。
 4. 运行构建冒烟测试（会从 npm 安装真实依赖）：`FORGEKIT_TEMPLATE_SMOKE=1 pnpm --filter @forgekit/cli exec vitest run test/templates.test.ts`。CI 的 `template-smoke` Job 会对每个 PR 执行这项测试。
+
+自动发现的公开配置、专用 JSON 写法与“模板变量示例”见 [模板变量](template-variables.md)。

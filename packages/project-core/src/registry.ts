@@ -1,3 +1,4 @@
+import { renderVariableFixture } from './var-fixture.js';
 import type { ProjectFeatureOption, ProjectTemplateDefinition, ProjectTemplateId, ProjectTemplateMetadata } from './types.js';
 import { renderVueAdmin } from './vue-admin.js';
 import { renderVueWeb } from './vue-web.js';
@@ -87,6 +88,12 @@ const templates: ProjectTemplateDefinition[] = [
     // Isolated platform workers build the frontend only; native bundles use the generated workflow.
     build: { script: 'build', outputDirectory: 'dist' },
     render: renderTauriDesktop,
+  },
+  {
+    id: 'var-fixture', name: '模板变量示例', description: '用于验证公开 JSON 配置的最小 Vue 示例；不是产品样板。',
+    kind: 'web-app', targets: ['web'], stack: ['Vue 3', 'TypeScript', 'Vite'], features: [], defaultFeatures: [],
+    builtIn: ['公开模板变量'], assetTarget: null, commands: ['pnpm install', 'pnpm dev'],
+    build: { script: 'build', outputDirectory: 'dist' }, render: renderVariableFixture,
   },
 ];
 

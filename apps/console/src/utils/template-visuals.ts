@@ -11,6 +11,7 @@ export interface TemplateVisual {
 
 // Console presentation only; official names and template capabilities remain in project-core.
 const visuals = {
+  'var-fixture': { shortName: '变量示例', icon: 'M', color: '#f9a8d4', background: '#16333e' },
   'vue-web': { shortName: 'Vue Web', icon: 'V', color: '#6ee7b7', background: '#163a37' },
   'vue-admin': { shortName: 'Vue 后台', icon: '▦', color: '#c4b5fd', background: '#38224f' },
   'nuxt-site': { shortName: 'Nuxt', icon: '△', color: '#a3e635', background: '#25351b' },

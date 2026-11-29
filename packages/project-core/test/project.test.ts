@@ -53,7 +53,7 @@ describe('project template registry', () => {
 
   it('renders a deterministic, path-safe file set for every template and default feature set', () => {
     for (const template of listProjectTemplates()) {
-      const options = { name: 'smoke-app', template: template.id, features: template.defaultFeatures };
+      const options = { name: 'smoke-app', template: template.id, features: template.defaultFeatures, ...(template.id === 'var-fixture' ? { templateVariables: { 'app.message': 'fixture test' } } : {}) };
       const files = renderProjectFiles(options);
       expect(renderProjectFiles(options)).toEqual(files);
       expect(files['package.json']).toBeDefined();

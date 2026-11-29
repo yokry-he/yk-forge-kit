@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import ProjectTemplateConfiguration from '../components/ProjectTemplateConfiguration.vue';
 import TemplateIdentity from '../components/TemplateIdentity.vue';
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterLink, useRoute } from 'vue-router';
@@ -284,6 +285,7 @@ watch(() => route.params.slug, refresh);
     <section v-else-if="project" class="panel project-detail-panel">
       <div class="project-card-top"><TemplateIdentity :template="project.template" /><span class="asset-tag verified">已保存元数据</span></div>
       <h2>{{ project.name }}</h2>
+      <ProjectTemplateConfiguration v-if="project?.templateConfiguration && accessVerified" :key="project.id" :slug="project.slug" :template-id="project.template" :features="project.features" :can-manage="members?.currentRole === 'owner' || members?.currentRole === 'editor'" />
       <nav v-if="accessVerified" class="project-feature-nav" aria-label="项目功能">
         <RouterLink v-for="link in featureLinks" :key="link.route" :to="{ name: link.route, params: { slug: project.slug } }">{{ link.label }}</RouterLink>
       </nav>

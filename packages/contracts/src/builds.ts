@@ -1,3 +1,4 @@
+import { TemplateSourceSnapshotSchema } from './template-variables';
 import { z } from 'zod';
 import { BuildDiagnosisSchema } from './build-diagnosis';
 
@@ -30,6 +31,7 @@ export type RunnerInfo = z.infer<typeof RunnerInfoSchema>;
 export const BuildSchema = z.strictObject({
   id, projectId: id, number: z.number().int().min(1).max(4294967295),
   template: z.string().min(1).max(32), sourceRef: key,
+  sourceSnapshot: TemplateSourceSnapshotSchema.nullable().optional(),
   target: z.enum(['h5', 'mp-weixin', 'mp-alipay']).optional(),
   status: BuildStatusSchema, triggeredBy: id,
   queuedAt: time, startedAt: time.nullable(), finishedAt: time.nullable(),
