@@ -1,6 +1,6 @@
 // @vitest-environment jsdom
-import { flushPromises, mount } from '@vue/test-utils';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { TemplateDescriptor } from '@forgekit/contracts';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import TemplateVariablesForm from '../src/components/TemplateVariablesForm.vue';
@@ -10,6 +10,7 @@ import { getTemplateVariables, getTemplateConfiguration, updateTemplateConfigura
 import { saveProject } from '../src/api/projects';
 vi.mock('../src/api/template-variables', () => ({ getTemplateVariables: vi.fn(), getTemplateConfiguration: vi.fn(), updateTemplateConfiguration: vi.fn() }));
 vi.mock('../src/api/projects', () => ({ saveProject: vi.fn() }));
+enableAutoUnmount(afterEach);
 const descriptor: TemplateDescriptor = { templateId: 'var-fixture', sampleId: null, templateVersion: 'test-version', features: [],
   fileMapDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64), scannerVersion: 'b29-json-v1', skippedFiles: 0,
   groups: [{ name: 'app', fields: [
@@ -58,6 +59,23 @@ describe('one detected variable form', () => {
     await wrapper.setProps({ templateId: 'broken' }); await flushPromises();
     expect(wrapper.get('[role="alert"]').text()).toContain('模板编写错误');
     expect(wrapper.emitted('change')!.at(-1)![0]).toBeUndefined(); wrapper.unmount();
+  });
+  it('saves a normal Vue project after zero-variable detection without extra fields', async () => {
+    vi.mocked(getTemplateVariables).mockImplementation(async (templateId, features) => ({ ...descriptor, templateId, features, groups: [] }));
+    vi.mocked(saveProject).mockResolvedValue({ slug: 'my-forge-app' } as never);
+    const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/:pathMatch(.*)*', component: { template: '<div />' } }] });
+    await router.push('/projects/new'); await router.isReady();
+    const wrapper = mount(ProjectCreateView, { global: { plugins: [router] } }); await flushPromises();
+    expect(wrapper.get('[data-testid="project-create-page"]').exists()).toBe(true);
+    await wrapper.get('[role="radio"] [data-template="vue-web"]').trigger('click'); await flushPromises();
+    await wrapper.get('[data-testid="project-create-continue"]').trigger('click');
+    expect(wrapper.get('[data-testid="template-variables-form"]').attributes('data-ready')).toBe('true');
+    expect(wrapper.findAll('.template-variables .el-form-item')).toHaveLength(0);
+    await wrapper.get('[data-testid="project-create-continue"]').trigger('click');
+    const submit = wrapper.get('[data-testid="project-create-submit"]');
+    expect(submit.attributes('disabled')).toBeUndefined();
+    await submit.trigger('click'); await flushPromises();
+    expect(saveProject).toHaveBeenCalledWith(expect.objectContaining({ template: 'vue-web', templateVariables: {}, templateVersion: 'test-version' }));
   });
   it('creates the selectable fixture with detected values and pinned identity', async () => {
     vi.mocked(saveProject).mockResolvedValue({ slug: 'my-forge-app' } as never);

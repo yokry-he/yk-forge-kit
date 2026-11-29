@@ -117,7 +117,7 @@ function formatTime(ts: string): string {
 </script>
 
 <template>
-  <section class="build-detail-card build-log-viewer" aria-label="构建日志">
+  <section data-testid="build-logs" class="build-detail-card build-log-viewer" aria-label="构建日志">
     <header class="build-panel-header">
       <h2>构建日志</h2>
       <div class="build-log-toolbar">
@@ -142,7 +142,7 @@ function formatTime(ts: string): string {
     <p v-if="selectionMissing" role="status">相关日志尚未加载或已超出最近日志范围，请结合上方摘录排查。</p>
 
     <div
-      ref="logContainer"
+      ref="logContainer" data-testid="build-log-content"
       class="build-log-container"
       tabindex="0"
       role="region"
@@ -150,7 +150,7 @@ function formatTime(ts: string): string {
     >
       <pre v-if="chunks.length > 0" class="build-log-list"><span
         v-for="chunk in chunks" :key="chunk.seq"
-        class="build-log-entry" :class="[`build-log-${chunk.stream}`, { 'build-log-highlight': selectedSeqs.includes(chunk.seq) }]"
+        data-testid="build-log-entry" class="build-log-entry" :class="[`build-log-${chunk.stream}`, { 'build-log-highlight': selectedSeqs.includes(chunk.seq) }]"
         :data-seq="chunk.seq"
         :title="`${streamLabel(chunk.stream)} · ${formatTime(chunk.ts)}`"
         role="group" :aria-label="streamLabel(chunk.stream)"

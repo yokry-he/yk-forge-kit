@@ -49,7 +49,7 @@ async function copy(): Promise<void> {
 </script>
 
 <template>
-  <div class="content">
+  <div class="content" data-testid="project-create-page">
         <div class="eyebrow">NEW PROJECT</div>
         <h1>创建你的下一个<span>项目</span></h1>
         <p class="intro">选择模板和基础能力，生成标准、可维护、可自由修改的源码项目。</p>
@@ -99,7 +99,7 @@ async function copy(): Promise<void> {
           <pre v-if="variablesInput && Object.keys(variablesInput.templateVariables ?? {}).length">{{ JSON.stringify(variablesInput.templateVariables, null, 2) }}</pre>
           <small role="status">{{ copyStatus || '需要先构建并连接本仓库 CLI；此操作不会直接写入浏览器所在设备。' }}</small>
           <div class="save-record">
-            <button class="save-button" type="button" :disabled="saving || !!savedSlug || !plan || !variablesInput" @click="save">{{ saving ? '正在保存…' : savedSlug ? '项目配置已保存' : '保存项目配置到 MySQL' }}</button>
+            <button class="save-button" data-testid="project-create-submit" type="button" :disabled="saving || !!savedSlug || !plan || !variablesInput" @click="save">{{ saving ? '正在保存…' : savedSlug ? '项目配置已保存' : '保存项目配置到 MySQL' }}</button>
             <p v-if="saveError" class="form-error" role="alert">{{ saveError }}</p>
             <p v-if="savedSlug" class="form-success" role="status">项目记录已保存。<RouterLink :to="`/projects/${encodeURIComponent(savedSlug)}`">查看项目详情 →</RouterLink></p>
             <small v-if="!savedSlug && !saveError">需要后端 API 已连接，并完成数据库迁移。</small>
@@ -107,6 +107,6 @@ async function copy(): Promise<void> {
           <details><summary>查看即将生成的文件</summary><ul><li v-for="file in plan?.files" :key="file">{{ file }}</li></ul></details>
         </section>
         <TemplateVariablesForm v-show="step >= 2" :template-id="templateId" :features="features" @change="variablesInput = $event; savedSlug = ''" />
-        <div class="actions"><button v-if="step > 1" class="back" @click="step--">上一步</button><span></span><button v-if="step < 3" :disabled="step === 1 && !plan" @click="step++">继续 →</button><button v-else @click="step = 1; copyStatus = ''">创建另一个项目</button></div>
+        <div class="actions"><button v-if="step > 1" class="back" @click="step--">上一步</button><span></span><button v-if="step < 3" data-testid="project-create-continue" :disabled="step === 1 && !plan" @click="step++">继续 →</button><button v-else @click="step = 1; copyStatus = ''">创建另一个项目</button></div>
   </div>
 </template>

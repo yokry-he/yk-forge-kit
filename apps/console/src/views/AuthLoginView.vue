@@ -97,7 +97,7 @@ async function redeem(): Promise<void> {
 </script>
 
 <template>
-  <div class="content auth-page">
+  <div class="content auth-page" data-testid="account-page">
     <div class="eyebrow">ACCOUNT & ACCESS</div>
     <h1>用户<span>中心</span></h1>
     <p class="intro">使用统一身份登录，后续可管理项目成员、资产权限与 CLI 设备授权。</p>
@@ -110,7 +110,7 @@ async function redeem(): Promise<void> {
           <strong>{{ authSession.displayName }}</strong>
           <small>Subject：{{ authSession.subject }}</small>
           <p v-if="identityState === 'checking'" role="status">正在向 YKForgeKit API 验证身份…</p>
-          <div v-else-if="identityState === 'verified'" role="status">
+          <div v-else-if="identityState === 'verified'" role="status" data-testid="account-verified">
             <p>✓ YKForgeKit API 已验证当前身份，账户已同步</p>
             <small v-if="accountProfile">账户 ID：{{ accountProfile.id }}</small>
           </div>

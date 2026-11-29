@@ -11,12 +11,12 @@ const seqs = computed(() => props.build.diagnosis?.matchedLogSeqs ?? []);
 
 <template>
   <section v-if="build.status === 'failed' || build.status === 'timed_out'"
-    class="build-detail-card build-diagnosis" aria-label="失败诊断">
+    data-testid="failure-diagnosis" :data-category="build.diagnosis?.category ?? 'unknown'" class="build-detail-card build-diagnosis" aria-label="失败诊断">
     <header class="build-panel-header"><h2>失败诊断：{{ copy.title }}</h2></header>
     <p>{{ copy.cause }}</p>
     <ol><li v-for="step in copy.steps" :key="step">{{ step }}</li></ol>
     <pre v-if="build.diagnosis?.excerpt.length" aria-label="相关日志摘录">{{ build.diagnosis.excerpt.join('\n') }}</pre>
-    <button type="button" class="subtle-button" @click="emit('viewLogs', seqs)">
+    <button data-testid="diagnosis-log-jump" type="button" class="subtle-button" @click="emit('viewLogs', seqs)">
       {{ seqs.length ? '查看相关日志行' : '查看完整日志' }}
     </button>
   </section>

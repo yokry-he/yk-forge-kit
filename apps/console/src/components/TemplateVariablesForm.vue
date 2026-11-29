@@ -44,7 +44,8 @@ function update(path: string, value: unknown) {
 }
 </script>
 <template>
-  <section class="template-variables" aria-label="公开模板配置" :aria-busy="loading">
+  <section class="template-variables" data-testid="template-variables-form" aria-label="公开模板配置" :aria-busy="loading"
+    :data-ready="!loading && !error && !!validation.input">
     <p v-if="loading" role="status">正在检测模板变量…</p>
     <p v-if="error" role="alert">{{ error }}</p>
     <p v-if="descriptor && !confirmed" role="status">变量字段已变化，请检查并确认新的字段。</p>

@@ -75,7 +75,7 @@ onBeforeUnmount(() => { ++generation; clearInterval(timer); dismissCreatedUrl();
 </script>
 
 <template>
-  <section class="build-detail-card preview-link-panel" aria-label="预览链接">
+  <section data-testid="preview-links" class="build-detail-card preview-link-panel" aria-label="预览链接">
     <header class="build-panel-header">
       <h2>预览链接</h2>
       <button class="subtle-button" type="button" :disabled="isLoading || isCreating || !!revokingId" @click="refreshList">刷新链接</button>
@@ -85,7 +85,7 @@ onBeforeUnmount(() => { ++generation; clearInterval(timer); dismissCreatedUrl();
     <div v-if="justCreatedUrl" role="status" class="created-url-block">
       <p>此链接仅显示一次，请立即复制保存。</p>
       <label for="created-url">完整预览链接</label>
-      <input id="created-url" class="build-panel-input" :value="justCreatedUrl" readonly type="url" />
+      <input id="created-url" data-testid="preview-url" class="build-panel-input" :value="justCreatedUrl" readonly type="url" />
       <div class="created-url-actions">
         <button class="subtle-button" type="button" @click="copyCreatedUrl">复制链接</button>
         <button class="subtle-button" type="button" @click="dismissCreatedUrl">关闭提示</button>
@@ -100,7 +100,7 @@ onBeforeUnmount(() => { ++generation; clearInterval(timer); dismissCreatedUrl();
           <option :value="21600">6 小时</option><option :value="86400">24 小时（默认）</option><option :value="604800">7 天</option>
         </select>
       </div>
-      <button class="subtle-button" type="button" :disabled="isCreating || isLoading || !!revokingId" @click="handleCreate">{{ isCreating ? '创建中…' : '创建链接' }}</button>
+      <button data-testid="create-preview" class="subtle-button" type="button" :disabled="isCreating || isLoading || !!revokingId" @click="handleCreate">{{ isCreating ? '创建中…' : '创建链接' }}</button>
     </div>
     <p v-if="isLoading" role="status">加载中…</p>
     <p v-else-if="!activeLinks.length">暂无有效预览链接。</p>

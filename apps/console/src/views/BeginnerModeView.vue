@@ -80,7 +80,7 @@ async function updateConfig(remove = false) {
 </script>
 
 <template>
-  <div class="content beginner-mode">
+  <div class="content beginner-mode" data-testid="beginner-page">
     <div class="eyebrow">NEW PROJECT</div>
     <h1>新手<span>模式</span></h1>
     <p class="intro">用一句中文或英文说出需求，确认建议后创建项目配置。</p>
@@ -92,7 +92,7 @@ async function updateConfig(remove = false) {
     <form v-if="step === 1" class="panel" @submit.prevent="classify">
       <h2>你想做什么？</h2>
       <label for="beginner-need">一句话需求 / What would you like to build?</label>
-      <textarea id="beginner-need" v-model="description" required maxlength="2000" rows="4" :disabled="busy" placeholder="例如：帮我做一个公司官网，能发文章" aria-describedby="need-help" />
+      <textarea id="beginner-need" data-testid="beginner-need" v-model="description" required maxlength="2000" rows="4" :disabled="busy" placeholder="例如：帮我做一个公司官网，能发文章" aria-describedby="need-help" />
       <small id="need-help">支持中文或英文，最多 2000 字。不配置 AI 也能按关键词推荐。</small>
       <div class="actions"><button type="submit" :disabled="busy || !description.trim()">{{ busy ? '正在推荐…' : '推荐模板 →' }}</button></div>
     </form>
@@ -103,21 +103,21 @@ async function updateConfig(remove = false) {
       <ul v-if="result?.warnings?.length"><li v-for="warning in result.warnings" :key="warning">{{ warning }}</li></ul>
       <TemplateIdentity :template="templateId" />
       <label for="beginner-template">项目模板</label>
-      <select id="beginner-template" v-model="templateId" @change="changeTemplate"><option v-for="t in templates" :key="t.id" :value="t.id" :style="{ color: getTemplateVisual(t.id).color }">{{ getTemplateVisual(t.id).label }}（{{ t.id }}） {{ getTemplateVisual(t.id).icon }}</option></select>
+      <select id="beginner-template" data-testid="beginner-template" v-model="templateId" @change="changeTemplate"><option v-for="t in templates" :key="t.id" :value="t.id" :style="{ color: getTemplateVisual(t.id).color }">{{ getTemplateVisual(t.id).label }}（{{ t.id }}） {{ getTemplateVisual(t.id).icon }}</option></select>
       <label for="beginner-name">项目名称</label>
-      <input id="beginner-name" v-model="name" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="beginner-name-help" />
+      <input id="beginner-name" data-testid="beginner-name" v-model="name" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="beginner-name-help" />
       <small id="beginner-name-help">小写字母开头，可包含数字和中划线，最多 60 位。</small>
       <fieldset><legend>兼容的目标平台（至少选一项）</legend>
         <label v-for="platform in allowed" :key="platform" class="choice"><input v-model="platforms" type="checkbox" :value="platform" />{{ platform }}</label>
       </fieldset>
       <small>平台会保存在项目配置中；构建、签名与发布需要后续单独配置。</small>
-      <div class="actions"><button type="button" class="back" @click="step = 1">上一步</button><button type="button" :disabled="!valid || !variablesInput" @click="step = 3">继续 →</button></div>
+      <div class="actions"><button type="button" class="back" @click="step = 1">上一步</button><button type="button" data-testid="beginner-continue" :disabled="!valid || !variablesInput" @click="step = 3">继续 →</button></div>
     </section>
     <section v-else class="panel" aria-labelledby="create-heading">
       <h2 id="create-heading">创建项目</h2>
       <div class="summary"><div><span>名称</span><strong>{{ name }}</strong></div><div><span>模板</span><strong><TemplateIdentity :template="templateId" /></strong></div><div><span>目标平台</span><strong>{{ platforms.join('、') }}</strong></div></div>
       <p>保存项目配置，成功后打开项目详情。源码生成由现有本地 CLI 完成。</p>
-      <div class="actions"><button type="button" class="back" :disabled="busy" @click="step = 2">上一步</button><button type="button" :disabled="busy || !valid || !variablesInput" @click="create">{{ busy ? '正在创建…' : '创建项目配置' }}</button></div>
+      <div class="actions"><button type="button" class="back" :disabled="busy" @click="step = 2">上一步</button><button type="button" data-testid="beginner-create" :disabled="busy || !valid || !variablesInput" @click="create">{{ busy ? '正在创建…' : '创建项目配置' }}</button></div>
     </section>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <details class="panel ai-config"><summary>AI 配置（可选，自备 API Key）</summary>
