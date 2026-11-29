@@ -76,7 +76,7 @@ async function updateConfig(remove = false) {
 </script>
 
 <template>
-  <div class="content beginner-mode">
+  <div class="content beginner-mode" data-testid="beginner-page">
     <div class="eyebrow">NEW PROJECT</div>
     <h1>新手<span>模式</span></h1>
     <p class="intro">用一句中文或英文说出需求，确认建议后创建项目配置。</p>
@@ -87,7 +87,7 @@ async function updateConfig(remove = false) {
     <form v-if="step === 1" class="panel" @submit.prevent="classify">
       <h2>你想做什么？</h2>
       <label for="beginner-need">一句话需求 / What would you like to build?</label>
-      <textarea id="beginner-need" v-model="description" required maxlength="2000" rows="4" :disabled="busy" placeholder="例如：帮我做一个公司官网，能发文章" aria-describedby="need-help" />
+      <textarea id="beginner-need" data-testid="beginner-need" v-model="description" required maxlength="2000" rows="4" :disabled="busy" placeholder="例如：帮我做一个公司官网，能发文章" aria-describedby="need-help" />
       <small id="need-help">支持中文或英文，最多 2000 字。不配置 AI 也能按关键词推荐。</small>
       <div class="actions"><button type="submit" :disabled="busy || !description.trim()">{{ busy ? '正在推荐…' : '推荐模板 →' }}</button></div>
     </form>
@@ -98,9 +98,9 @@ async function updateConfig(remove = false) {
       <ul v-if="result?.warnings?.length"><li v-for="warning in result.warnings" :key="warning">{{ warning }}</li></ul>
       <TemplateIdentity :template="templateId" />
       <label for="beginner-template">项目模板</label>
-      <select id="beginner-template" v-model="templateId" @change="changeTemplate"><option v-for="t in templates" :key="t.id" :value="t.id" :style="{ color: getTemplateVisual(t.id).color }">{{ getTemplateVisual(t.id).label }}（{{ t.id }}） {{ getTemplateVisual(t.id).icon }}</option></select>
+      <select id="beginner-template" data-testid="beginner-template" v-model="templateId" @change="changeTemplate"><option v-for="t in templates" :key="t.id" :value="t.id" :style="{ color: getTemplateVisual(t.id).color }">{{ getTemplateVisual(t.id).label }}（{{ t.id }}） {{ getTemplateVisual(t.id).icon }}</option></select>
       <label for="beginner-name">项目名称</label>
-      <input id="beginner-name" v-model="name" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="beginner-name-help" />
+      <input id="beginner-name" data-testid="beginner-name" v-model="name" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="beginner-name-help" />
       <small id="beginner-name-help">小写字母开头，可包含数字和中划线，最多 60 位。</small>
       <fieldset><legend>兼容的目标平台（至少选一项）</legend>
         <label v-for="platform in allowed" :key="platform" class="choice"><input v-model="platforms" type="checkbox" :value="platform" />{{ platform }}</label>

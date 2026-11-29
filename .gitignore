@@ -7,6 +7,8 @@ dist/
 .env.*.local
 .env.oidc.dev
 coverage/
+/test-results/
+/playwright-report/
 # B27 local backups contain database and artifact data.
 /backups/
 *.tsbuildinfo

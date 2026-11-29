@@ -6,6 +6,8 @@
   "private": true,
   "packageManager": "pnpm@10.18.3",
   "scripts": {
+    "e2e": "playwright test --config e2e/playwright.config.ts",
+    "e2e:typecheck": "tsc --noEmit -p e2e/tsconfig.json",
     "dev": "pnpm --filter @forgekit/api^... --filter @forgekit/console^... --filter @forgekit/worker^... build && pnpm --parallel --filter @forgekit/console --filter @forgekit/api --filter @forgekit/worker dev",
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck",
@@ -18,5 +20,10 @@
     "db:migrations:check": "pnpm --filter @forgekit/db exec drizzle-kit check",
     "db:test:integration": "pnpm --filter @forgekit/db... build && pnpm --filter @forgekit/db exec vitest run test/integration.mysql.test.ts && pnpm --filter @forgekit/db exec vitest run test/build-repositories.mysql.test.ts test/environment-variables.mysql.test.ts test/weapp.mysql.test.ts test/alipay.mysql.test.ts test/android.mysql.test.ts test/beginner.mysql.test.ts"
   },
-  "engines": { "node": ">=22" }
+  "engines": { "node": ">=22" },
+  "devDependencies": {
+    "@playwright/test": "1.65.1",
+    "@types/node": "^22.20.5",
+    "typescript": "^5.9.3"
+  }
 }

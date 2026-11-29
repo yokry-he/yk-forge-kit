@@ -274,14 +274,14 @@ watch(() => route.params.slug, refresh);
 </script>
 
 <template>
-  <div class="content">
+  <div class="content" data-testid="project-detail-page">
     <div class="eyebrow">PROJECT DETAILS</div>
     <h1>项目<span>详情</span></h1>
     <p class="intro"><RouterLink class="inline-link" to="/projects">← 返回项目列表</RouterLink></p>
     <section v-if="loading" class="state-card" role="status">正在读取项目配置…</section>
     <section v-else-if="error" class="state-card" role="alert"><strong>无法读取项目</strong><p>{{ error }}</p><button class="subtle-button" @click="refresh">重试</button></section>
     <section v-if="project && !accessVerified" class="state-card" :role="accessError ? 'alert' : 'status'">{{ accessError || '正在核对项目访问权限…' }} <button v-if="accessError && !accessChecking" class="subtle-button" @click="refreshAccess">重试验证</button></section>
-    <section v-else-if="project" class="panel project-detail-panel">
+    <section v-else-if="project" class="panel project-detail-panel" data-testid="project-detail">
       <div class="project-card-top"><TemplateIdentity :template="project.template" /><span class="asset-tag verified">已保存元数据</span></div>
       <h2>{{ project.name }}</h2>
       <nav v-if="accessVerified" class="project-feature-nav" aria-label="项目功能">

@@ -263,3 +263,124 @@ jobs:
           docker cp forgekit-caddy-bin:/usr/bin/caddy "$RUNNER_TEMP/caddy"
           docker rm forgekit-caddy-bin
           PATH="$RUNNER_TEMP:$PATH" FORGEKIT_CADDY_INTEGRATION=1 corepack pnpm --filter @forgekit/worker exec vitest run test/domain-caddy.integration.test.ts
+
+  e2e:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      redis:
+        image: redis:7
+        ports: ['6379:6379']
+        options: >-
+          --health-cmd="redis-cli ping"
+          --health-interval=3s --health-timeout=3s --health-retries=30
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: ci_root_test_only
+          MYSQL_DATABASE: forgekit_test
+          MYSQL_USER: forgekit_test
+          MYSQL_PASSWORD: ci_user_test_only
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 --silent"
+          --health-interval=5s --health-timeout=5s --health-retries=30
+    env:
+      DATABASE_URL: mysql://forgekit_test:ci_user_test_only@127.0.0.1:3306/forgekit_test
+      REDIS_URL: redis://127.0.0.1:6379/15
+      FORGEKIT_KEYCLOAK_URL: http://127.0.0.1:18080
+      # Disposable CI-only administrator; never used for product login.
+      FORGEKIT_KEYCLOAK_ADMIN_USER: ci_admin
+      FORGEKIT_KEYCLOAK_ADMIN_PASSWORD: ci_admin_test_only
+      AUTH_MODE: oidc
+      API_HOST: 127.0.0.1
+      PORT: '3001'
+      CONSOLE_ORIGIN: http://127.0.0.1:5173
+      OIDC_ISSUER: http://127.0.0.1:18080/realms/forgekit-dev
+      OIDC_JWKS_URL: http://127.0.0.1:18080/realms/forgekit-dev/protocol/openid-connect/certs
+      OIDC_API_AUDIENCE: forgekit-api
+      OIDC_DEV_ALLOW_HTTP_LOOPBACK: 'true'
+      VITE_AUTH_MODE: oidc
+      VITE_OIDC_CLIENT_ID: forgekit-web
+      VITE_OIDC_AUTHORITY: http://127.0.0.1:18080/realms/forgekit-dev
+      VITE_OIDC_DEV_ALLOW_HTTP_LOOPBACK: 'true'
+      E2E_BASE_URL: http://127.0.0.1:5173
+      FORGEKIT_BUILD_RUNNER: docker
+      FORGEKIT_BUILD_IMAGE: node:22
+      FORGEKIT_BUILD_INSTALL_NETWORK: outbound
+      BUILD_TIMEOUT_MS: '300000'
+      WORKER_CONCURRENCY: '1'
+      FORGEKIT_PREVIEW_BASE_URL: http://preview.localhost:3002
+      FORGEKIT_PREVIEW_HOST: 127.0.0.1
+      FORGEKIT_PREVIEW_PORT: '3002'
+    steps:
+      - uses: actions/checkout@v4
+      - name: Start disposable Keycloak with the development realm
+        run: |
+          docker run -d --name keycloak -p 127.0.0.1:18080:18080 \
+            -e KC_BOOTSTRAP_ADMIN_USERNAME="$FORGEKIT_KEYCLOAK_ADMIN_USER" \
+            -e KC_BOOTSTRAP_ADMIN_PASSWORD="$FORGEKIT_KEYCLOAK_ADMIN_PASSWORD" \
+            -e KC_HOSTNAME=http://127.0.0.1:18080 \
+            -v "$PWD/infra/keycloak/forgekit-dev-realm.json:/opt/keycloak/data/import/forgekit-dev-realm.json:ro" \
+            quay.io/keycloak/keycloak:26.8.2 start-dev --import-realm --http-port=18080
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: corepack enable
+      - run: corepack pnpm install --frozen-lockfile
+      - name: Install Chromium and OS dependencies (E2E only)
+        run: corepack pnpm exec playwright install --with-deps chromium
+      - name: Pull trusted Node image before isolated builds
+        run: docker pull node:22
+      - name: Typecheck E2E and build workspace packages
+        run: |
+          corepack pnpm e2e:typecheck
+          corepack pnpm --filter @forgekit/api... --filter @forgekit/worker... --filter @forgekit/console^... build
+      - name: Migrate disposable database
+        run: corepack pnpm --filter @forgekit/db db:migrate
+      - name: Wait for Keycloak realm
+        run: |
+          for i in $(seq 1 90); do
+            if curl -fsS --connect-timeout 2 --max-time 5 http://127.0.0.1:18080/realms/forgekit-dev/.well-known/openid-configuration >/dev/null 2>&1; then exit 0; fi
+            sleep 2
+          done
+          echo 'Keycloak realm readiness timed out.'
+          exit 1
+      - name: Prepare private isolated stack directories and encryption key
+        run: |
+          stack_dir=$(mktemp -d "$RUNNER_TEMP/forgekit-e2e-XXXXXX")
+          install -d -m 0700 "$stack_dir/artifacts" "$stack_dir/work"
+          echo "E2E_STACK_DIR=$stack_dir" >> "$GITHUB_ENV"
+          echo "FORGEKIT_ARTIFACT_DIR=$stack_dir/artifacts" >> "$GITHUB_ENV"
+          echo "FORGEKIT_BUILD_WORKSPACE_DIR=$stack_dir/work" >> "$GITHUB_ENV"
+          node --input-type=module -e 'import { randomBytes } from "node:crypto"; import { appendFileSync } from "node:fs"; const key = randomBytes(32).toString("hex"); console.log(`::add-mask::${key}`); appendFileSync(process.env.GITHUB_ENV, `FORGEKIT_DEPLOY_ENCRYPTION_KEY=${key}\n`);'
+      - name: Start real API, Docker worker, console and preview server
+        run: |
+          # Runner user is non-root; Docker build containers inherit its UID/GID.
+          test "$(id -u)" -ne 0
+          nohup node apps/api/dist/main.js > "$E2E_STACK_DIR/api.log" 2>&1 &
+          echo $! >> "$E2E_STACK_DIR/pids"
+          nohup node apps/worker/dist/main.js > "$E2E_STACK_DIR/worker.log" 2>&1 &
+          echo $! >> "$E2E_STACK_DIR/pids"
+          nohup node apps/console/node_modules/vite/bin/vite.js apps/console --host 127.0.0.1 --port 5173 --strictPort > "$E2E_STACK_DIR/console.log" 2>&1 &
+          echo $! >> "$E2E_STACK_DIR/pids"
+          nohup node apps/api/dist/preview-main.js > "$E2E_STACK_DIR/preview.log" 2>&1 &
+          echo $! >> "$E2E_STACK_DIR/pids"
+          node e2e/wait-for-stack.mjs
+      - name: Run all three console flows
+        run: corepack pnpm e2e
+      - name: Upload failure traces and masked screenshots
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: e2e-failure-artifacts
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 3
+      - name: Stop disposable stack
+        if: always()
+        run: |
+          if [ -n "${E2E_STACK_DIR:-}" ] && [ -f "$E2E_STACK_DIR/pids" ]; then
+            xargs -r kill < "$E2E_STACK_DIR/pids" || true
+          fi
+          docker rm -f keycloak >/dev/null 2>&1 || true

@@ -19,7 +19,7 @@ const label = computed(() => statusLabels[props.status]);
 </script>
 
 <template>
-  <span class="build-status-badge" :class="`build-status-badge--${status}`">
+  <span data-testid="build-status" :data-status="status" class="build-status-badge" :class="`build-status-badge--${status}`">
     {{ label }}
   </span>
 </template>

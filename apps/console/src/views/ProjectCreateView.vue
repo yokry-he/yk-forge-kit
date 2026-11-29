@@ -47,7 +47,7 @@ async function copy(): Promise<void> {
 </script>
 
 <template>
-  <div class="content">
+  <div class="content" data-testid="project-create-page">
         <div class="eyebrow">NEW PROJECT</div>
         <h1>创建你的下一个<span>项目</span></h1>
         <p class="intro">选择模板和基础能力，生成标准、可维护、可自由修改的源码项目。</p>

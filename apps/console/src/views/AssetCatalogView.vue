@@ -41,7 +41,7 @@ async function copy(text: string): Promise<void> {
 </script>
 
 <template>
-  <div class="content assets-page">
+  <div class="content assets-page" data-testid="assets-page">
     <div class="eyebrow">ASSET REGISTRY</div>
     <h1>可组合的<span>项目资产</span></h1>
     <p class="intro">浏览经过验证的能力模块，了解依赖与变更范围，再决定是否加入项目。</p>
