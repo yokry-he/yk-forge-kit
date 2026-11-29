@@ -20,8 +20,8 @@ export default defineConfig({
     baseURL: process.env.E2E_BASE_URL ?? 'http://localhost:5173',
     actionTimeout: 20_000,
     navigationTimeout: 30_000,
-    // fixtures.ts retains UI-only traces and masked screenshots on failure.
-    // Automatic recording would capture OIDC credentials and preview bearer hosts.
+    // No traces: console/error/action events can expose SSE tickets and preview
+    // credentials even with snapshots disabled. fixtures.ts only saves masked screenshots.
     trace: 'off',
     screenshot: 'off',
     video: 'off',

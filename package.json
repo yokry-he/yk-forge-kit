@@ -8,6 +8,7 @@
   "scripts": {
     "e2e": "playwright test --config e2e/playwright.config.ts",
     "e2e:typecheck": "tsc --noEmit -p e2e/tsconfig.json",
+    "e2e:test:privacy": "playwright test --config e2e/privacy.config.ts",
     "dev": "pnpm --filter @forgekit/api^... --filter @forgekit/console^... --filter @forgekit/worker^... build && pnpm --parallel --filter @forgekit/console --filter @forgekit/api --filter @forgekit/worker dev",
     "build": "pnpm -r --if-present build",
     "typecheck": "pnpm -r --if-present typecheck",

@@ -5,7 +5,7 @@ import type { Page } from '@playwright/test';
 let happyProject: Awaited<ReturnType<typeof createVueProject>> | undefined;
 
 test('Flow 1：OIDC → 新手创建 Vue Web → Docker 构建 → 真实预览', async ({ consoleSession }) => {
-  const { page, stopTrace } = consoleSession;
+  const { page } = consoleSession;
   happyProject = await createVueProject(page);
   await triggerBuild(page, happyProject.slug, 'template:vue-web');
   await expect(page.getByTestId('build-status')).toHaveAttribute('data-status', 'succeeded', { timeout: 300_000 });
@@ -13,8 +13,6 @@ test('Flow 1：OIDC → 新手创建 Vue Web → Docker 构建 → 真实预览'
   await expect(page.getByTestId('build-log-entry').first()).toBeVisible();
   await expect(page.getByTestId('build-log-content')).toContainText(/vite|vue-tsc|pnpm/i);
 
-  // Never record creation responses, bearer hostnames or preview navigation in traces.
-  await stopTrace();
   let preview: Page | undefined;
   try {
     await page.getByTestId('create-preview').click();

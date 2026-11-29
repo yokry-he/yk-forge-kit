@@ -14,7 +14,7 @@ pnpm exec playwright install chromium
 pnpm e2e
 ```
 
-Linux 缺少浏览器系统库时，先由有权限的用户运行 `pnpm exec playwright install --with-deps chromium`。测试自身的类型检查为 `pnpm e2e:typecheck`，仅列出测试可运行 `pnpm e2e --list`。
+Linux 缺少浏览器系统库时，先由有权限的用户运行 `pnpm exec playwright install --with-deps chromium`。测试自身的类型检查为 `pnpm e2e:typecheck`，仅列出测试可运行 `pnpm e2e --list`。`pnpm e2e:test:privacy` 无需本机栈或账号，用哨兵凭据检查失败 SSE console 位置、操作错误与凭证字段的报告脱敏；该回归检查也在 E2E CI job 中执行。
 
 可设置 `PLAYWRIGHT_BROWSERS_PATH="$PWD/.playwright-browsers"` 使用仓库下的本地浏览器缓存（安装和运行时须保持一致）；该目录以及本地 `.corepack/`、`.corepack-home/`、`.cache/` 均已忽略，不得提交。
 
@@ -47,6 +47,6 @@ Linux 缺少浏览器系统库时，先由有权限的用户运行 `pnpm exec pl
 
 某些环境把 `preview.localhost` 及其子域解析为 `198.18.0.1`。配置中的 Chromium `--host-resolver-rules` 同时将基础域和 `*.preview.localhost` 映射到 `127.0.0.1`，并关闭浏览器代理；仅添加基础域的 hosts 记录无法覆盖带凭证的子域。控制台仍使用自己的 `localhost` / IPv4 地址。
 
-失败时 `test-results/` 保留界面操作跟踪及遮罩截图；CI 以 `e2e-failure-artifacts` 保存 3 天。跟踪从登录成功后开始，关闭 DOM/网络快照与源码收集，并在创建预览前停止；因此不包含登录与预览阶段的跟踪。错误报告隐藏预览地址，截图遮住输入框。不要启用 `--trace on`、`DEBUG=pw:api`、视频或其他完整网络记录后对外分享。
+所有流程在本地和 CI 均禁用 trace，不生成或保留跟踪归档。即使关闭 DOM/网络快照，Playwright 的 console、错误与操作事件仍可能记录含 SSE `ticket`、查询令牌或预览凭证的 URL；在完整归档脱敏实现前不能安全保留 trace。失败时 `test-results/` 仅保留遮罩截图及测试运行状态；CI 只允许上传 `console-failure.png`，以 `e2e-failure-artifacts` 保存 3 天。错误报告隐藏预览地址，并脱敏 `ticket`、访问/刷新令牌、API 密钥等查询参数与 JSON 凭证字段；原始浏览器输出不转发。截图遮住输入框、文本域、预览地址区域与登录表单，但不会自动识别其他页面内容中的任意秘密。不要启用 `--trace on`、`DEBUG=pw:api`、视频或其他完整网络记录后对外分享。
 
 **预览 URL 的子域本身就是访问凭证；预览地址、令牌、OIDC/管理员密码和 API 密钥均不得粘贴进 Git 或 PR。** 输出目录已被 Git 忽略，诊断产物仍只应在受限环境检查。英文对应指南待翻译，对外发布前补齐。
