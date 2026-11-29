@@ -16,6 +16,8 @@ pnpm e2e
 
 Linux 缺少浏览器系统库时，先由有权限的用户运行 `pnpm exec playwright install --with-deps chromium`。测试自身的类型检查为 `pnpm e2e:typecheck`，仅列出测试可运行 `pnpm e2e --list`。
 
+可设置 `PLAYWRIGHT_BROWSERS_PATH="$PWD/.playwright-browsers"` 使用仓库下的本地浏览器缓存（安装和运行时须保持一致）；该目录以及本地 `.corepack/`、`.corepack-home/`、`.cache/` 均已忽略，不得提交。
+
 测试账号通过环境变量提供，任选其一：
 
 | 变量 | 用途 |
@@ -34,6 +36,10 @@ Linux 缺少浏览器系统库时，先由有权限的用户运行 `pnpm exec pl
 3. 登录态用户中心、项目列表、手动创建、新手向导、资产中心、项目详情及主导航烟测；未捕获的页面异常和应用 console error 导致失败。忽略浏览器资源加载噪声与 Vite 连接噪声，页面关键内容仍须通过断言。
 
 三个测试单进程顺序执行，无自动重试；单次成功构建最多等待 5 分钟，套件总上限 9 分钟。可用 Playwright 的 `--grep` 单独运行任一流程。项目与构建记录保留用于排查；测试反复运行会增加本机测试数据库与制品数据，请仅使用可丢弃的开发环境并按既有管理流程清理。已有普通账号的可选 AI 设置可能参与推荐，向导确认时会明确选择 Vue Web；新建账号默认使用关键词推荐。
+
+创建 helper 在点击前监听 `POST /api/v1/projects`，分别检查 10 秒内发出请求、20 秒内收到响应，并在 HTTP 失败时报告状态与脱敏响应体、附带页面错误提示。详情路由及标题使用 API 返回的 slug/name，不假设输入名等于 slug。创建只保存配置，不等待 CLI；源码准备与真实 Docker 构建由后续构建流程验证。
+
+若 `BeginnerModeView` 的 `ElForm` 报 `renderSlot` 读取空对象的 `ce`，应核对浏览器模块图：应用 renderer 与 Element Plus 必须导入同一份 Vue runtime。曾复现运行中的 Vite 缓存混用两份 runtime，创建已返回 201 仍在组件卸载时报错。控制台配置显式去重 Vue，并将 Vue、路由、Pinia 与 Element Plus 一起预构建；更新配置后须让 Vite 重启并重新打开页面。若依赖安装或其他进程覆盖了运行中服务的 `node_modules/.vite`，先停掉共享缓存的进程，再以 `pnpm --filter @forgekit/console dev --force` 重建，勿靠延长详情等待掩盖渲染错误。`data-testid` 属性无需改变表单结构或中文文案。
 
 ## CI 与诊断产物
 

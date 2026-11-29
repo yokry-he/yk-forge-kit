@@ -2,12 +2,12 @@ import { test, expect } from './fixtures';
 import { createVueProject, triggerBuild } from './projects';
 import type { Page } from '@playwright/test';
 
-let happyProject: string | undefined;
+let happyProject: Awaited<ReturnType<typeof createVueProject>> | undefined;
 
 test('Flow 1：OIDC → 新手创建 Vue Web → Docker 构建 → 真实预览', async ({ consoleSession }) => {
   const { page, stopTrace } = consoleSession;
   happyProject = await createVueProject(page);
-  await triggerBuild(page, happyProject, 'template:vue-web');
+  await triggerBuild(page, happyProject.slug, 'template:vue-web');
   await expect(page.getByTestId('build-status')).toHaveAttribute('data-status', 'succeeded', { timeout: 300_000 });
   await expect(page.getByTestId('build-logs')).toBeVisible();
   await expect(page.getByTestId('build-log-entry').first()).toBeVisible();
@@ -26,7 +26,7 @@ test('Flow 1：OIDC → 新手创建 Vue Web → Docker 构建 → 真实预览'
     }
     preview = await page.context().newPage();
     await preview.goto(previewUrl, { waitUntil: 'domcontentloaded', timeout: 30_000 });
-    await expect(preview.getByRole('heading', { name: happyProject, exact: true })).toBeVisible();
+    await expect(preview.getByRole('heading', { name: happyProject.name, exact: true })).toBeVisible();
     await expect(preview.getByText('项目创建成功，开始构建你的应用吧。', { exact: true })).toBeVisible();
   } catch {
     // Playwright navigation/assertion errors include the URL and therefore cannot be forwarded.
@@ -36,7 +36,7 @@ test('Flow 1：OIDC → 新手创建 Vue Web → Docker 构建 → 真实预览'
 
 test('Flow 2：不支持的来源快速失败 → unknown 诊断 → 完整日志回退', async ({ consoleSession }) => {
   const { page } = consoleSession;
-  const slug = await createVueProject(page);
+  const { slug } = await createVueProject(page);
   // Existing signed-in API accepts a source reference; the real Docker source adapter
   // rejects it before installing anything. No global runner changes or test catalog.
   await triggerBuild(page, slug, 'e2e:unsupported-source');
@@ -67,9 +67,9 @@ test('Flow 3：主要控制台页面与项目详情，无应用异常', async ({
     if (path === '/projects') await expect(page.getByText('正在加载项目列表…', { exact: true })).toHaveCount(0);
     await expect(page.getByRole('alert')).toHaveCount(0);
   }
-  const slug = happyProject ?? await createVueProject(page);
+  const { slug, name } = happyProject ?? await createVueProject(page);
   await page.goto(`/projects/${slug}`);
-  await expect(page.getByTestId('project-detail').getByRole('heading', { name: slug, exact: true })).toBeVisible();
+  await expect(page.getByTestId('project-detail').getByRole('heading', { name, exact: true })).toBeVisible();
   await expect(page.getByRole('navigation', { name: '项目功能' })).toBeVisible();
   for (const [nav, landmark] of [['nav-projects', 'projects-page'], ['nav-create', 'project-create-page'],
     ['nav-assets', 'assets-page'], ['nav-account', 'account-page']] as const) {

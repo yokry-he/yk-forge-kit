@@ -1,13 +1,14 @@
 // @vitest-environment jsdom
-import { flushPromises, mount } from '@vue/test-utils';
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BeginnerModeView from '../src/views/BeginnerModeView.vue';
 import { classifyNeed, getBeginnerConfig, saveBeginnerConfig, deleteBeginnerConfig } from '../src/api/beginner';
 import { saveProject } from '../src/api/projects';
 import type { ProjectRecord } from '@forgekit/contracts';
 vi.mock('../src/api/beginner', () => ({ classifyNeed: vi.fn(), getBeginnerConfig: vi.fn(), saveBeginnerConfig: vi.fn(), deleteBeginnerConfig: vi.fn() }));
 vi.mock('../src/api/projects', () => ({ saveProject: vi.fn() }));
+enableAutoUnmount(afterEach);
 const record: ProjectRecord = { id: 'id', name: 'company-site', slug: 'company-site', template: 'nuxt-site', features: [], platforms: ['web'], createdAt: new Date().toISOString() };
 async function setup() {
   const router = createRouter({ history: createMemoryHistory(), routes: [
@@ -55,6 +56,29 @@ describe('新手模式向导', () => {
     expect(wrapper.findAll('button').find(b => b.text() === '继续 →')!.attributes('disabled')).toBeDefined();
     await wrapper.get('#beginner-name').setValue('safe'); await wrapper.get('input[type="checkbox"]').setValue(false);
     expect(wrapper.findAll('button').find(b => b.text() === '继续 →')!.attributes('disabled')).toBeDefined();
+  });
+  it('renders the optional Element Plus form while creating, surfaces failure and allows retry', async () => {
+    let fail!: (reason: Error) => void;
+    vi.mocked(saveProject).mockImplementationOnce(() => new Promise((_, reject) => { fail = reject; }));
+    const { wrapper, router } = await setup();
+    expect(wrapper.get('.ai-config .el-form').exists()).toBe(true);
+    expect(wrapper.findAll('.ai-config .el-form-item')).toHaveLength(4);
+    await wrapper.get('#beginner-need').setValue('公司官网');
+    await wrapper.get('form').trigger('submit'); await flushPromises();
+    await wrapper.findAll('button').find(b => b.text() === '继续 →')!.trigger('click');
+    await wrapper.findAll('button').find(b => b.text() === '创建项目配置')!.trigger('click');
+    const pending = wrapper.findAll('button').find(b => b.text() === '正在创建…')!;
+    expect(pending.attributes('disabled')).toBeDefined();
+    await pending.trigger('click');
+    expect(saveProject).toHaveBeenCalledOnce();
+    fail(new Error('private backend detail')); await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toBe('创建失败，请检查项目名是否重复、登录和后端连接后重试。');
+    expect(wrapper.text()).not.toContain('private backend detail');
+    const retry = wrapper.findAll('button').find(b => b.text() === '创建项目配置')!;
+    expect(retry.attributes('disabled')).toBeUndefined();
+    await retry.trigger('click'); await flushPromises();
+    expect(saveProject).toHaveBeenCalledTimes(2);
+    expect(router.currentRoute.value.path).toBe('/projects/company-site');
   });
   it('requests confirmation after a user switches even a confident template', async () => {
     const { wrapper } = await setup(); await wrapper.get('#beginner-need').setValue('company site');

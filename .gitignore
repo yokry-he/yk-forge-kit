@@ -9,6 +9,10 @@ dist/
 coverage/
 /test-results/
 /playwright-report/
+/.playwright-browsers/
+/.corepack/
+/.corepack-home/
+/.cache/
 # B27 local backups contain database and artifact data.
 /backups/
 *.tsbuildinfo
