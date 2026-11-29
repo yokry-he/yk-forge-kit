@@ -63,13 +63,13 @@ async function submitBuild(): Promise<void> {
 </script>
 
 <template>
-  <form class="build-trigger-form" @submit.prevent="submitBuild">
+  <form data-testid="build-trigger-form" class="build-trigger-form" @submit.prevent="submitBuild">
     <div class="build-trigger-form__field">
       <label for="build-source-ref" class="build-trigger-form__label">
         不可变来源
       </label>
       <input
-        id="build-source-ref"
+        id="build-source-ref" data-testid="build-source-ref"
         v-model="sourceRef"
         class="build-trigger-form__input"
         type="text"
@@ -98,7 +98,7 @@ async function submitBuild(): Promise<void> {
 
     <button
       type="submit"
-      class="build-trigger-form__submit"
+      class="build-trigger-form__submit" data-testid="trigger-build"
       :disabled="!canRun || submitting"
     >
       <span v-if="submitting" role="status">触发中…</span>

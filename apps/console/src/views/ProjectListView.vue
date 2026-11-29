@@ -20,7 +20,7 @@ onMounted(refresh);
 </script>
 
 <template>
-  <div class="content">
+  <div class="content" data-testid="projects-page">
     <div class="eyebrow">PROJECTS</div>
     <h1>我的<span>项目</span></h1>
     <p class="intro">统一查看已经登记的项目配置。源码生成仍由本地 CLI 完成。</p>
@@ -31,7 +31,7 @@ onMounted(refresh);
     <section v-if="loading" class="state-card" role="status">正在加载项目列表…</section>
     <section v-else-if="error" class="state-card" role="alert"><strong>暂时无法加载</strong><p>{{ error }}</p><button class="subtle-button" @click="refresh">重试</button></section>
     <section v-else-if="!projects.length" class="state-card"><strong>这里还没有项目</strong><p>从创建向导选择模板和能力，保存第一条项目记录。</p><RouterLink class="primary-link" to="/projects/new">创建第一个项目</RouterLink></section>
-    <div v-else class="project-grid">
+    <div v-else class="project-grid" data-testid="project-grid">
       <RouterLink v-for="project in projects" :key="project.id" class="project-card" :to="`/projects/${encodeURIComponent(project.slug)}`">
         <div class="project-card-top"><TemplateIdentity :template="project.template" short /></div>
         <strong>{{ project.name }}</strong>
