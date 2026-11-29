@@ -227,6 +227,13 @@ export async function fileMapDigest(files: TemplateFileMap): Promise<string> {
   let offset = 0; for (const chunk of chunks) { bytes.set(chunk, offset); offset += chunk.length; }
   return sha256(bytes);
 }
+/** Sort object keys recursively for MySQL JSON round trips; array order remains part of the schema. */
+export async function schemaDigest(groups: TemplateVariableGroup[]): Promise<string> {
+  return sha256(JSON.stringify(groups, (_key, value: unknown) =>
+    value !== null && typeof value === 'object' && !Array.isArray(value)
+      ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => order(a, b)))
+      : value));
+}
 export async function describeTemplateScan(scan: TemplateScan, identity: Omit<TemplateDescriptor, 'groups' | 'schemaDigest' | 'scannerVersion' | 'skippedFiles'>): Promise<TemplateDescriptor> {
-  return { ...identity, groups: scan.groups, schemaDigest: await sha256(JSON.stringify(scan.groups)), scannerVersion: SCANNER_VERSION, skippedFiles: scan.skippedFiles };
+  return { ...identity, groups: scan.groups, schemaDigest: await schemaDigest(scan.groups), scannerVersion: SCANNER_VERSION, skippedFiles: scan.skippedFiles };
 }

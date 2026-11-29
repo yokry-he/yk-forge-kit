@@ -1,20 +1,27 @@
 import { randomUUID } from 'node:crypto';
 import { eq } from 'drizzle-orm';
-import { describe, expect, it } from 'vitest';
-import { BuildRepository, projects, users, requireDisposableTestDatabase } from '@forgekit/db';
+import { describe, expect, it, vi } from 'vitest';
+import { BuildRepository, projects, users, requireDisposableTestDatabase, TemplateScanRepository } from '@forgekit/db';
 import { renderTemplateSource, resolveTemplateVariables } from '@forgekit/project-core';
 import { ProjectsService } from '../src/projects.service';
 import { DatabaseService } from '../src/database.service';
 
 describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B29 real project configuration flow', () => {
-  it('creates the fixture, edits revisioned values, and renders a queued snapshot with the original values', async () => {
+  it('hits the populated fixture cache, edits revisioned values, and renders a queued snapshot with the original values', async () => {
     requireDisposableTestDatabase(process.env);
     const database = new DatabaseService(), service = new ProjectsService(database), slug = 'b29-api-' + randomUUID();
     const auth = { mode: 'oidc' as const, issuer: 'https://forgekit-integration.example', subject: slug };
     let projectId: string | undefined;
     try {
       const input = { name: slug, template: 'var-fixture' as const, features: [], templateVariables: { 'app.message': 'queued message' } };
-      const descriptor = await resolveTemplateVariables(input);
+      const cache = new TemplateScanRepository(database.db);
+      const descriptor = await resolveTemplateVariables(input, cache);
+      expect(descriptor.groups.flatMap(group => group.fields).map(field => field.path)).toEqual([
+        'app.message', 'app.name', 'display.count', 'display.enabled', 'display.theme',
+      ]);
+      const write = vi.spyOn(cache, 'set');
+      expect(await resolveTemplateVariables(input, cache)).toEqual(descriptor);
+      expect(write).not.toHaveBeenCalled();
       const project = await service.create({ ...input, templateVersion: descriptor.templateVersion, templateDigest: descriptor.fileMapDigest }, auth);
       projectId = project.id;
       expect(project.templateConfiguration).toMatchObject({ revision: 1, templateVariables: { 'app.message': 'queued message' } });

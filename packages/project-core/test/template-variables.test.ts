@@ -2,8 +2,8 @@ import { EMBEDDED_SOURCE_DIGEST } from '../src/generated-source-fingerprint';
 import { embeddedSourceDigest } from '../../../scripts/template-descriptors.mjs';
 import { bundledTemplateDescriptors } from '../src/generated-template-descriptors';
 import { createHash } from 'node:crypto';
-import { describe, expect, it } from 'vitest';
-import { fileMapDigest, listProjectTemplates, renderPinnedProjectFiles, resolveTemplateVariables, scanTemplateVariables,
+import { describe, expect, it, vi } from 'vitest';
+import { fileMapDigest, listProjectTemplates, renderPinnedProjectFiles, resolveTemplateVariables, scanTemplateVariables, schemaDigest,
   sha256, substituteTemplateVariables, TemplateVariableError, validateTemplateValues } from '../src/index';
 const config = (source = '{"name": $M{app.name}}') => ({ 'src/template-config.json': source });
 const scan = (source: string) => scanTemplateVariables(config(source));
@@ -101,6 +101,23 @@ describe('auto-detected public JSON variables', () => {
     await expect(resolveTemplateVariables({ ...input, templateDigest: '0'.repeat(64) })).rejects.toMatchObject({ code: 'digest_conflict' });
   });
 
+  it('keeps group, field, occurrence and enum option array order in schema digests', async () => {
+    const files = { ...config('{"x":$M{app.name},"y":$M{app.name},"z":$M{app.mode},"n":$M{display.count}}'),
+      'forgekit.template.json': JSON.stringify({ schemaVersion: 1, variables: { 'app.mode': { type: 'enum', options: ['light', 'dark'] } } }) };
+    const groups = scanTemplateVariables(files).groups;
+    const digest = await schemaDigest(groups);
+    for (const change of [
+      (copy: typeof groups) => copy.reverse(),
+      (copy: typeof groups) => copy[0]!.fields.reverse(),
+      (copy: typeof groups) => copy[0]!.fields.find(field => field.path === 'app.name')!.occurrences.reverse(),
+      (copy: typeof groups) => copy[0]!.fields.find(field => field.path === 'app.mode')!.options!.reverse(),
+    ]) {
+      const copy = structuredClone(groups);
+      change(copy);
+      expect(await schemaDigest(copy)).not.toBe(digest);
+    }
+  });
+
   it('uses matching cache entries, repairs misses and rejects stale identities before cache lookup', async () => {
     const store = new Map<string, Awaited<ReturnType<typeof resolveTemplateVariables>>>();
     let hits = 0, writes = 0;
@@ -112,6 +129,24 @@ describe('auto-detected public JSON variables', () => {
     const key = [...store.keys()][0]!; store.set(key, { ...first, schemaDigest: '0'.repeat(64) });
     expect(await resolveTemplateVariables(input, cache)).toEqual(first); expect(writes).toBe(3);
     await expect(resolveTemplateVariables({ ...input, templateVersion: 'old' }, cache)).rejects.toMatchObject({ code: 'version_conflict' });
+  });
+  it('hits populated descriptor caches after JSON storage reorders nested object keys', async () => {
+    let stored: Awaited<ReturnType<typeof resolveTemplateVariables>> | null = null;
+    const cache = {
+      get: async (_key: string) => stored,
+      set: vi.fn(async (_key: string, descriptor: Awaited<ReturnType<typeof resolveTemplateVariables>>) => {
+        stored = JSON.parse(JSON.stringify(descriptor, (_key, value: unknown) =>
+          value !== null && typeof value === 'object' && !Array.isArray(value)
+            ? Object.fromEntries(Object.entries(value).sort(([a], [b]) => a.length - b.length || (a < b ? -1 : a > b ? 1 : 0)))
+            : value));
+      }),
+    };
+    const input = { name: 'cache-demo', template: 'var-fixture' as const, features: [] };
+    const first = await resolveTemplateVariables(input, cache);
+    expect(JSON.stringify(stored)).not.toBe(JSON.stringify(first));
+    expect(first.groups.flatMap(group => group.fields)).toHaveLength(5);
+    expect(await resolveTemplateVariables(input, cache)).toEqual(first);
+    expect(cache.set).toHaveBeenCalledTimes(1);
   });
   it('scans every official feature variant and retains descriptors', async () => {
     const descriptors = [];

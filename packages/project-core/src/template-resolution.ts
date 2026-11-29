@@ -4,7 +4,7 @@ import type { TemplateConfiguration, TemplateDescriptor } from '@forgekit/contra
 import { findProjectTemplate } from './registry.js';
 import { normalizeProjectOptions } from './options.js';
 import type { ProjectOptions } from './types.js';
-import { describeTemplateScan, fileMapDigest, SCANNER_VERSION, scanTemplateVariables, sha256,
+import { describeTemplateScan, fileMapDigest, SCANNER_VERSION, scanTemplateVariables, schemaDigest, sha256,
   substituteTemplateVariables, TemplateVariableError, validateTemplateValues } from './template-variables.js';
 
 /** Versioned embedded artifacts. Retaining an older version requires retaining its renderer too. */
@@ -33,7 +33,7 @@ export async function resolveTemplateVariables(input: ProjectOptions, cache?: Te
     const cached = await cache.get(key);
     if (cached && cached.templateId === template.id && cached.sampleId === null && cached.templateVersion === templateVersion &&
       cached.fileMapDigest === digest && cached.scannerVersion === SCANNER_VERSION &&
-      JSON.stringify(cached.features) === JSON.stringify(options.features) && cached.schemaDigest === await sha256(JSON.stringify(cached.groups))) return structuredClone(cached);
+      JSON.stringify(cached.features) === JSON.stringify(options.features) && cached.schemaDigest === await schemaDigest(cached.groups)) return structuredClone(cached);
   }
   const bundled = !ignoreBundled && bundledTemplateDescriptors.find(d => d.templateId === template.id && d.sampleId === null &&
     d.templateVersion === templateVersion && d.fileMapDigest === digest && d.scannerVersion === SCANNER_VERSION && JSON.stringify(d.features) === JSON.stringify(options.features));
@@ -76,7 +76,7 @@ async function renderWithDescriptor(input: ProjectOptions, descriptor: TemplateD
   const options = normalizeProjectOptions(input);
   const files = findProjectTemplate(options.template)!.render(options);
   const scan = scanTemplateVariables(files);
-  if (await sha256(JSON.stringify(scan.groups)) !== descriptor.schemaDigest) throw new TemplateVariableError('schema_conflict');
+  if (await schemaDigest(scan.groups) !== descriptor.schemaDigest) throw new TemplateVariableError('schema_conflict');
   return substituteTemplateVariables(files, scan, input.templateVariables ?? {});
 }
 /** Legacy callers keep their historical template behavior until a configuration has been saved. */
