@@ -175,7 +175,7 @@ async function createProject(args: string[]): Promise<void> {
   const featureArg = flags.get('--features');
   const features = featureArg === undefined ? [...template.defaultFeatures]
     : featureArg === 'none' ? [] : featureArg.split(',').filter(Boolean) as ProjectFeature[];
-  const plan = createProjectPlan({ name, template: template.id as ProjectTemplateId, features });
+  const plan = createProjectPlan({ name, template: template.id as ProjectTemplateId, features, ...(flags.has('--sample') ? { sampleId: flags.get('--sample') } : {}) });
   let templateVariables: unknown = {};
   const varsFile = flags.get('--vars-file');
   if (varsFile) {
@@ -231,6 +231,7 @@ function printTemplates(): void {
   for (const template of listProjectTemplates()) {
     const features = template.features.map((feature) => feature.id).join(',') || '无';
     console.log(`${template.id}\t${template.name}（${template.stack.join(' · ')}）\n  ${template.description}\n  目标端：${template.targets.join(', ')}；可选能力：${features}；默认：${template.defaultFeatures.join(',') || '无'}`);
+    for (const sample of template.samples ?? []) console.log(`  --sample ${sample.id}  ${sample.icon} ${sample.name}：${sample.description}`);
   }
 }
 

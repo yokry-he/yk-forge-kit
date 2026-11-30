@@ -1,0 +1,8 @@
+[
+  {"sampleId":"company-site","template":"nuxt-site","values":{"app.name":"青禾服务冒烟","site.url":"https://company.example.org","company.tagline":"为每一次认真交付","contact.email":"team@example.org"}},
+  {"sampleId":"operations-dashboard","template":"vue-admin","values":{"app.name":"星河运营冒烟","api.baseUrl":"https://operations.example.org/v2","api.mode":"live","table.pageSize":7,"features.export":true}},
+  {"sampleId":"editorial-blog","template":"nuxt-site","values":{"app.name":"纸上观察冒烟","site.url":"https://journal.example.org","author.name":"独立撰稿人","blog.pageSize":1}},
+  {"sampleId":"mini-program-storefront","template":"uniapp","values":{"app.name":"拾光商店冒烟","api.mode":"live","api.baseUrl":"https://shop.example.org/v2","shop.currency":"USD","weapp.appId":"wx0123456789abcdef"}},
+  {"sampleId":"h5-event","template":"vue-web","values":{"app.name":"创意相聚冒烟","event.startsAt":"2030-05-20T14:00:00+08:00","registration.url":"https://events.example.org/register","event.description":"在这里交换新的灵感"}},
+  {"sampleId":"desktop-utility","template":"tauri-desktop","values":{"app.name":"静心文字冒烟","desktop.identifier":"org.example.quiettext","appearance.theme":"dark","editor.fontSize":18}}
+]

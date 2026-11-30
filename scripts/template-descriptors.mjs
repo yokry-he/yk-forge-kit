@@ -23,12 +23,14 @@ if (process.argv[1] && new URL('file://' + process.argv[1]).href === import.meta
   await writeFile(new URL('../packages/project-core/src/generated-source-fingerprint.ts', import.meta.url),
     `/** Generated from engine, renderer, contracts and asset sources. */\nexport const EMBEDDED_SOURCE_DIGEST = '${digest}';\n`);
   execFileSync('corepack', ['pnpm', '--filter', '@forgekit/project-core', 'build'], { stdio: 'inherit', cwd: new URL('../', import.meta.url) });
-  const { listProjectTemplates, resolveTemplateVariables } = await import('../packages/project-core/dist/index.js');
+  const { listProjectTemplates, listProjectSamples, resolveTemplateVariables } = await import('../packages/project-core/dist/index.js');
   const descriptors = [];
   for (const template of listProjectTemplates()) {
-    for (let mask = 0; mask < 2 ** template.features.length; mask++) {
-      descriptors.push(await resolveTemplateVariables({ name: 'forgekit-template', template: template.id,
-        features: template.features.filter((_, index) => mask & (1 << index)).map(feature => feature.id) }, undefined, true));
+    for (const sampleId of [null, ...listProjectSamples(template.id).map(sample => sample.id)]) {
+      for (let mask = 0; mask < 2 ** template.features.length; mask++) {
+        descriptors.push(await resolveTemplateVariables({ name: 'forgekit-template', template: template.id,
+          sampleId, features: template.features.filter((_, index) => mask & (1 << index)).map(feature => feature.id) }, undefined, true));
+      }
     }
   }
   await writeFile(new URL('../packages/project-core/src/generated-template-descriptors.ts', import.meta.url),

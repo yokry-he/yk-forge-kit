@@ -3,7 +3,7 @@ import { embeddedSourceDigest } from '../../../scripts/template-descriptors.mjs'
 import { bundledTemplateDescriptors } from '../src/generated-template-descriptors';
 import { createHash } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
-import { fileMapDigest, listProjectTemplates, renderPinnedProjectFiles, resolveTemplateVariables, scanTemplateVariables, schemaDigest,
+import { fileMapDigest, listProjectSamples, listProjectTemplates, renderPinnedProjectFiles, resolveTemplateVariables, scanTemplateVariables, schemaDigest,
   sha256, substituteTemplateVariables, TemplateVariableError, validateTemplateValues } from '../src/index';
 const config = (source = '{"name": $M{app.name}}') => ({ 'src/template-config.json': source });
 const scan = (source: string) => scanTemplateVariables(config(source));
@@ -151,17 +151,19 @@ describe('auto-detected public JSON variables', () => {
   it('scans every official feature variant and retains descriptors', async () => {
     const descriptors = [];
     for (const template of listProjectTemplates()) {
-      for (let mask = 0; mask < 2 ** template.features.length; mask++) {
-        descriptors.push(await resolveTemplateVariables({ name: 'forgekit-template', template: template.id,
-          features: template.features.filter((_, index) => mask & (1 << index)).map(f => f.id) }));
+      for (const sampleId of [null, ...listProjectSamples(template.id).map(s => s.id)]) {
+        for (let mask = 0; mask < 2 ** template.features.length; mask++) {
+          descriptors.push(await resolveTemplateVariables({ name: 'forgekit-template', template: template.id, sampleId,
+            features: template.features.filter((_, index) => mask & (1 << index)).map(f => f.id) }));
+        }
       }
     }
     expect(EMBEDDED_SOURCE_DIGEST).toBe(await embeddedSourceDigest());
-    expect(descriptors).toHaveLength(13);
+    expect(descriptors).toHaveLength(26);
     expect(descriptors).toEqual(bundledTemplateDescriptors);
     const recomputed = [];
-    for (const descriptor of descriptors) recomputed.push(await resolveTemplateVariables({ name: 'forgekit-template', template: descriptor.templateId as 'vue-web', features: descriptor.features }, undefined, true));
+    for (const descriptor of descriptors) recomputed.push(await resolveTemplateVariables({ name: 'forgekit-template', template: descriptor.templateId as 'vue-web', sampleId: descriptor.sampleId, features: descriptor.features }, undefined, true));
     expect(recomputed).toEqual(bundledTemplateDescriptors);
-    expect(new Set(descriptors.filter(d => d.templateId === 'vue-web').map(d => d.fileMapDigest)).size).toBe(8);
+    expect(new Set(descriptors.filter(d => d.templateId === 'vue-web' && d.sampleId === null).map(d => d.fileMapDigest)).size).toBe(8);
   });
 });

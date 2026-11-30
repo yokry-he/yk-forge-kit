@@ -9,7 +9,7 @@ export const TemplateValidationSchema = z.strictObject({
   minLength: z.number().int().min(0).max(16384).optional(),
   maxLength: z.number().int().min(0).max(16384).optional(),
   min: z.number().finite().optional(), max: z.number().finite().optional(),
-  integer: z.boolean().optional(), format: z.enum(['http-url', 'email']).optional(),
+  integer: z.boolean().optional(), format: z.enum(['http-url', 'email', 'desktop-identifier', 'weapp-appid']).optional(),
 });
 export const TemplateEnrichmentSchema = z.strictObject({
   label: z.string().min(1).max(200).optional(), description: z.string().max(1000).optional(),
@@ -48,3 +48,8 @@ export type TemplateSourceSnapshot = z.infer<typeof TemplateSourceSnapshotSchema
 export const TemplateConfigurationUpdateSchema = z.strictObject({
   revision: z.number().int().min(1).max(4294967295), templateVariables: TemplateValuesSchema,
 });
+
+/** Public catalog data; sample IDs select composition without adding base template IDs. */
+export interface ProjectSampleMetadata {
+  id: string; templateId: string; name: string; description: string; icon: string;
+}

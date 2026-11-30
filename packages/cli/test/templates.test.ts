@@ -1,9 +1,12 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, readdir, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { listProjectTemplates, renderPinnedProjectFiles } from '@forgekit/project-core';
+import { listProjectSamples, listProjectTemplates, renderPinnedProjectFiles, type ProjectTemplateId } from '@forgekit/project-core';
+
+import samples from '../../../scripts/fixtures/template-samples.json';
+import type { TemplateValues } from '@forgekit/contracts';
 
 const cli = resolve('dist/index.js');
 let root: string;
@@ -11,7 +14,7 @@ const fixtureValues = { 'app.message': '非默认示例文案', 'app.name': '自
 const fixtureArgs = (id: string) => id === 'var-fixture' ? ['--vars-file', join(root, 'values.json')] : [];
 const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
 
-beforeAll(async () => { root = await mkdtemp(join(tmpdir(), 'forgekit-templates-')); await writeFile(join(root, 'values.json'), JSON.stringify(fixtureValues)); });
+beforeAll(async () => { root = await mkdtemp(join(tmpdir(), 'forgekit-templates-')); await writeFile(join(root, 'values.json'), JSON.stringify(fixtureValues)); for (const sample of samples) await writeFile(join(root, sample.sampleId + '.json'), JSON.stringify(sample.values)); });
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }); });
 
 describe('CLI template selection', () => {
@@ -19,6 +22,7 @@ describe('CLI template selection', () => {
     const result = run('templates');
     expect(result.status).toBe(0);
     for (const template of listProjectTemplates()) expect(result.stdout).toContain(template.id);
+    for (const sample of listProjectSamples()) expect(result.stdout).toContain('--sample ' + sample.id);
   });
 
   it('rejects unknown templates and features that the template does not offer', () => {
@@ -27,6 +31,17 @@ describe('CLI template selection', () => {
     expect(unknown.stderr).toContain('未知模板');
     expect(run('create', 'bad-feature', '--template', 'vue-web', '--features', 'auth', '--dir', root).status).toBe(1);
   });
+
+  it('creates all six official samples with vars-file inputs', async () => {
+    for (const sample of samples) {
+      const name = 'sample-' + sample.sampleId;
+      const result = run('create', name, '--template', sample.template, '--sample', sample.sampleId, '--vars-file', join(root, sample.sampleId + '.json'), '--dir', root);
+      expect(result.status, result.stderr).toBe(0);
+      const files = await renderPinnedProjectFiles({ name, template: sample.template as ProjectTemplateId, sampleId: sample.sampleId, features: listProjectTemplates().find(t => t.id === sample.template)!.defaultFeatures, templateVariables: sample.values as TemplateValues });
+      for (const [path, content] of Object.entries(files)) expect(await readFile(join(root, name, path), 'utf8'), path).toBe(content);
+      expect(Object.values(files).join('')).not.toContain('$M{');
+    }
+  }, 30_000);
 
   it('creates each template with its default features', async () => {
     for (const template of listProjectTemplates()) {
@@ -155,4 +170,56 @@ describe('B29 CLI public variable input', () => {
     expect(malformed.status).toBe(1); expect(malformed.stderr).toContain('不是有效 JSON'); expect(malformed.stderr).not.toContain('do-not-echo');
     await expect(readFile(join(root, 'unknown-vars/package.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
   });
+});
+
+async function artifactText(directory: string): Promise<string> {
+  const parts: string[] = [];
+  for (const entry of await readdir(directory, { withFileTypes: true })) {
+    const path = join(directory, entry.name);
+    if (entry.isDirectory()) parts.push(await artifactText(path));
+    else if (/\.(?:js|html|json|xml)$/.test(entry.name)) parts.push(await readFile(path, 'utf8'));
+  }
+  return parts.join('\n');
+}
+
+describe.skipIf(process.env.FORGEKIT_TEMPLATE_SMOKE !== '1')('official sample build smoke test', () => {
+  for (const sample of samples) it(`builds substituted ${sample.sampleId}`, async () => {
+    const name = 'smoke-sample-' + sample.sampleId;
+    const result = run('create', name, '--template', sample.template, '--sample', sample.sampleId, '--vars-file', join(root, sample.sampleId + '.json'), '--dir', root);
+    expect(result.status, result.stderr).toBe(0);
+    const dir = join(root, name);
+    const pnpm = (...args: string[]) => spawnSync('corepack', ['pnpm', ...args], { cwd: dir, encoding: 'utf8', timeout: 480_000, killSignal: 'SIGKILL', env: { ...process.env, CI: 'true' } });
+    for (const args of [['install', '--no-frozen-lockfile'], ['run', 'build'], ...(sample.template === 'nuxt-site' ? [['run', 'generate']] : []), ...(sample.template === 'uniapp' ? [['run', 'build:mp-weixin']] : [])]) {
+      const build = pnpm(...args);
+      expect(build.status, `${build.error ?? ''}\n${build.stdout}${build.stderr}`).toBe(0);
+    }
+    const output = listProjectTemplates().find(t => t.id === sample.template)!.build!.outputDirectory;
+    const artifacts = await artifactText(join(dir, output));
+    expect(artifacts).toContain(sample.values['app.name']);
+    expect(artifacts).not.toContain('$M{');
+    if (sample.sampleId === 'company-site') {
+      expect(await readFile(join(dir, output, 'services/index.html'), 'utf8')).toContain('品牌与内容');
+      expect(await readFile(join(dir, output, 'contact/index.html'), 'utf8')).toContain(sample.values['contact.email']);
+      expect(artifacts).toContain(sample.values['company.tagline']);
+      expect(await readFile(join(dir, output, 'sitemap.xml'), 'utf8')).toContain('https://company.example.org/services');
+    }
+    if (sample.sampleId === 'editorial-blog') {
+      const post = await readFile(join(dir, output, 'blog/field-notes/index.html'), 'utf8');
+      expect(post).toContain('<strong>先观察，再下结论。</strong>');
+      expect(post).toContain(sample.values['author.name']);
+      expect(await readFile(join(dir, output, 'author/index.html'), 'utf8')).toContain(sample.values['author.name']);
+    }
+    if (sample.sampleId === 'mini-program-storefront') {
+      expect(await artifactText(join(dir, 'dist/build/mp-weixin'))).toContain(sample.values['app.name']);
+      expect(JSON.parse(await readFile(join(dir, 'src/manifest.json'), 'utf8'))['mp-weixin'].appid).toBe(sample.values['weapp.appId']);
+      expect(artifacts).toContain('https://shop.example.org/v2');
+    }
+    if (sample.sampleId === 'h5-event') {
+      expect(artifacts).toContain(sample.values['event.description']);
+      expect(artifacts).toContain(sample.values['registration.url']);
+      await expect(readFile(join(dir, 'forgekit.template.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+    }
+    if (sample.sampleId === 'desktop-utility') expect(artifacts).toContain(sample.values['desktop.identifier']);
+    if (sample.sampleId === 'operations-dashboard') expect(artifacts).toContain(sample.values['api.baseUrl']);
+  }, 1_500_000);
 });

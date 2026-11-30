@@ -5,7 +5,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "vue-web",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-658718a7f58ba58df4a2273009bc45778d437b869ad47baffb6ae1773d062359",
+    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
     "fileMapDigest": "fe5b54b171e39db02576d8b4a26c859af0284f63aaee4de4267117866ca3f086",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -18,7 +18,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "theme"
     ],
-    "templateVersion": "b29-658718a7f58ba58df4a2273009bc45778d437b869ad47baffb6ae1773d062359",
+    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
     "fileMapDigest": "872c8fc454c9751f8cf3c28548540df12e2a1fe9d03c582c584773a612dd0f81",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -31,7 +31,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "router"
     ],
-    "templateVersion": "b29-658718a7f58ba58df4a2273009bc45778d437b869ad47baffb6ae1773d062359",
+    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
     "fileMapDigest": "7d2efbcc3dcfa03c2a15fdf8b693ffd52dbd576f58c599be84d0bf21524e3522",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -45,7 +45,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "theme",
       "router"
     ],
-    "templateVersion": "b29-658718a7f58ba58df4a2273009bc45778d437b869ad47baffb6ae1773d062359",
+    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
     "fileMapDigest": "146a8526b06df8c44aec1304e79bf58e4d00d494717d8efcaae3d52a18ab25f5",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -58,7 +58,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "pinia"
     ],
-    "templateVersion": "b29-658718a7f58ba58df4a2273009bc45778d437b869ad47baffb6ae1773d062359",
+    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
     "fileMapDigest": "6a00c8aa94c8f2b1699fe9b7985c8e1311eda15ac4620158a363e8b7c17bc117",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -72,7 +72,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "theme",
       "pinia"
     ],
-    "templateVersion": "b29-658718a7f58ba58df4a2273009bc45778d437b869ad47baffb6ae1773d062359",
+    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
     "fileMapDigest": "de31e113a978cf0b6e303bc6b8628ac05969e9d9851128ee9bba12ea6e63a444",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -86,7 +86,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "router",
       "pinia"
     ],
-    "templateVersion": "b29-658718a7f58ba58df4a2273009bc45778d437b869ad47baffb6ae1773d062359",
+    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
     "fileMapDigest": "1b81abefed8109e72601269e13f1a105db1263ea1017739438415ad7719305bf",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -101,7 +101,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "router",
       "pinia"
     ],
-    "templateVersion": "b29-658718a7f58ba58df4a2273009bc45778d437b869ad47baffb6ae1773d062359",
+    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
     "fileMapDigest": "fadc2820335b0512d085d4228cd5e6109c98e7c57592b6ad895e1e3eb83afa00",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -109,10 +109,661 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "skippedFiles": 1
   },
   {
+    "templateId": "vue-web",
+    "sampleId": "h5-event",
+    "features": [],
+    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
+    "fileMapDigest": "65b99d64548ef3faa762651ba24abf76f4d4679f964f87fb4888614d389db1f8",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "app.name",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "event",
+        "fields": [
+          {
+            "path": "event.description",
+            "label": "event.description",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 18
+              }
+            ]
+          },
+          {
+            "path": "event.startsAt",
+            "label": "event.startsAt",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 15
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "registration",
+        "fields": [
+          {
+            "path": "registration.url",
+            "label": "registration.url",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 22
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "2fc7a2d15f987be005ab382a249550269a96cff142a1415eeb17e8c260cc1293",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 0
+  },
+  {
+    "templateId": "vue-web",
+    "sampleId": "h5-event",
+    "features": [
+      "theme"
+    ],
+    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
+    "fileMapDigest": "aaedb8dd0b7d7a509ef27b605318bfa03e5f8b320002b22dad40b44436b9d3b7",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "app.name",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "event",
+        "fields": [
+          {
+            "path": "event.description",
+            "label": "event.description",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 18
+              }
+            ]
+          },
+          {
+            "path": "event.startsAt",
+            "label": "event.startsAt",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 15
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "registration",
+        "fields": [
+          {
+            "path": "registration.url",
+            "label": "registration.url",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 22
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "2fc7a2d15f987be005ab382a249550269a96cff142a1415eeb17e8c260cc1293",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
+    "templateId": "vue-web",
+    "sampleId": "h5-event",
+    "features": [
+      "router"
+    ],
+    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
+    "fileMapDigest": "c818b5bedf6b609c7cd2329488b21ad85134e20d783d12e9753ce9e6fa3d9504",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "app.name",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "event",
+        "fields": [
+          {
+            "path": "event.description",
+            "label": "event.description",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 18
+              }
+            ]
+          },
+          {
+            "path": "event.startsAt",
+            "label": "event.startsAt",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 15
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "registration",
+        "fields": [
+          {
+            "path": "registration.url",
+            "label": "registration.url",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 22
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "2fc7a2d15f987be005ab382a249550269a96cff142a1415eeb17e8c260cc1293",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 0
+  },
+  {
+    "templateId": "vue-web",
+    "sampleId": "h5-event",
+    "features": [
+      "theme",
+      "router"
+    ],
+    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
+    "fileMapDigest": "d4d67876269d937da08303aa489d99b60f0366fd3181f9a7234db755b1adc796",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "app.name",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "event",
+        "fields": [
+          {
+            "path": "event.description",
+            "label": "event.description",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 18
+              }
+            ]
+          },
+          {
+            "path": "event.startsAt",
+            "label": "event.startsAt",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 15
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "registration",
+        "fields": [
+          {
+            "path": "registration.url",
+            "label": "registration.url",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 22
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "2fc7a2d15f987be005ab382a249550269a96cff142a1415eeb17e8c260cc1293",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
+    "templateId": "vue-web",
+    "sampleId": "h5-event",
+    "features": [
+      "pinia"
+    ],
+    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
+    "fileMapDigest": "7c4edffaf3e6881d9ffad35e7e4fd989bbfc16a4e4b67e6c8205f3215ad0ee58",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "app.name",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "event",
+        "fields": [
+          {
+            "path": "event.description",
+            "label": "event.description",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 18
+              }
+            ]
+          },
+          {
+            "path": "event.startsAt",
+            "label": "event.startsAt",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 15
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "registration",
+        "fields": [
+          {
+            "path": "registration.url",
+            "label": "registration.url",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 22
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "2fc7a2d15f987be005ab382a249550269a96cff142a1415eeb17e8c260cc1293",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 0
+  },
+  {
+    "templateId": "vue-web",
+    "sampleId": "h5-event",
+    "features": [
+      "theme",
+      "pinia"
+    ],
+    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
+    "fileMapDigest": "97eb327c903d4cd9375ec32acdfba1202dfc3fd6b1359363ad22be8842e69eb2",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "app.name",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "event",
+        "fields": [
+          {
+            "path": "event.description",
+            "label": "event.description",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 18
+              }
+            ]
+          },
+          {
+            "path": "event.startsAt",
+            "label": "event.startsAt",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 15
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "registration",
+        "fields": [
+          {
+            "path": "registration.url",
+            "label": "registration.url",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 22
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "2fc7a2d15f987be005ab382a249550269a96cff142a1415eeb17e8c260cc1293",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
+    "templateId": "vue-web",
+    "sampleId": "h5-event",
+    "features": [
+      "router",
+      "pinia"
+    ],
+    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
+    "fileMapDigest": "3c8e47267841c90e7a843c3861645d61c19968026dc873f1002d220de5b84080",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "app.name",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "event",
+        "fields": [
+          {
+            "path": "event.description",
+            "label": "event.description",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 18
+              }
+            ]
+          },
+          {
+            "path": "event.startsAt",
+            "label": "event.startsAt",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 15
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "registration",
+        "fields": [
+          {
+            "path": "registration.url",
+            "label": "registration.url",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 22
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "2fc7a2d15f987be005ab382a249550269a96cff142a1415eeb17e8c260cc1293",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 0
+  },
+  {
+    "templateId": "vue-web",
+    "sampleId": "h5-event",
+    "features": [
+      "theme",
+      "router",
+      "pinia"
+    ],
+    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
+    "fileMapDigest": "d1ced1066004eb941923a5687aa9c0ff8fba9f70903e442f4d737cc5b2c1d2bb",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "app.name",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "event",
+        "fields": [
+          {
+            "path": "event.description",
+            "label": "event.description",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 18
+              }
+            ]
+          },
+          {
+            "path": "event.startsAt",
+            "label": "event.startsAt",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 15
+              }
+            ]
+          }
+        ]
+      },
+      {
+        "name": "registration",
+        "fields": [
+          {
+            "path": "registration.url",
+            "label": "registration.url",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 22
+              }
+            ]
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "2fc7a2d15f987be005ab382a249550269a96cff142a1415eeb17e8c260cc1293",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
     "templateId": "vue-admin",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-736bb98f26da543a5e95bccae3cbf6c63f4df05610c48abdade0c995b48ce8a5",
+    "templateVersion": "b29-14bbde1ff2400ae322ab2f976c55182561b51a4fb99ca550c9db3105bbc0dc85",
     "fileMapDigest": "760f35a65a1492ad7bcd691d9a10d67d6d3b8039738fafff357bd60646b7f41c",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -120,10 +771,124 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "skippedFiles": 0
   },
   {
+    "templateId": "vue-admin",
+    "sampleId": "operations-dashboard",
+    "features": [],
+    "templateVersion": "b29-4c3deed3ca9bc30ecaaed959cc880af925fe7127ec69f140932cfa460a10ef28",
+    "fileMapDigest": "a5ada5e61f92418c6e902410befc1d73946f41a65e80de4eddbd53a19eac1801",
+    "groups": [
+      {
+        "name": "api",
+        "fields": [
+          {
+            "path": "api.baseUrl",
+            "label": "接口地址",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 14
+              }
+            ],
+            "default": "https://api.example.com",
+            "validation": {
+              "format": "http-url"
+            }
+          },
+          {
+            "path": "api.mode",
+            "label": "接口模式",
+            "type": "enum",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 11
+              }
+            ],
+            "default": "mock",
+            "options": [
+              "mock",
+              "live"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "应用名称",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ],
+            "default": "运营工作台"
+          }
+        ]
+      },
+      {
+        "name": "features",
+        "fields": [
+          {
+            "path": "features.export",
+            "label": "允许导出",
+            "type": "boolean",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 6,
+                "column": 18
+              }
+            ],
+            "default": false
+          }
+        ]
+      },
+      {
+        "name": "table",
+        "fields": [
+          {
+            "path": "table.pageSize",
+            "label": "每页条数",
+            "type": "number",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 15
+              }
+            ],
+            "default": 20,
+            "validation": {
+              "min": 1,
+              "max": 100,
+              "integer": true
+            }
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "487dc80df5e6b08654dd3b2476492cf6f262b93b0d3fd64910f9b12d98f46d0f",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
     "templateId": "nuxt-site",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-f73a164864644e5a8fc2ef496db72316957ddcbc9db3985c5d68c2c174dd03b6",
+    "templateVersion": "b29-e0ee7323f97bca33d30236d0c74f2ac741ed3deaa712e6e22b8b7a1df9043b67",
     "fileMapDigest": "bad7d7ada47398a9b00920c2310aea4cd83430bf854bcb13e1e86080397e05b4",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -131,10 +896,203 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "skippedFiles": 0
   },
   {
+    "templateId": "nuxt-site",
+    "sampleId": "company-site",
+    "features": [],
+    "templateVersion": "b29-4f32087f95aa1cfc516c20c1720546b780f7bdb0cb317a8ab1e3634f622a78a7",
+    "fileMapDigest": "add5270e5d07e2f94c9a932bf2bd0f6163cf7ada92a4825df40d1350d7199e0f",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "应用名称",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "app/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ],
+            "default": "远山工作室",
+            "validation": {
+              "maxLength": 80
+            }
+          }
+        ]
+      },
+      {
+        "name": "company",
+        "fields": [
+          {
+            "path": "company.tagline",
+            "label": "公司标语",
+            "type": "string",
+            "required": false,
+            "occurrences": [
+              {
+                "file": "app/template-config.json",
+                "line": 4,
+                "column": 14
+              }
+            ],
+            "default": "让好想法成为可靠的产品"
+          }
+        ]
+      },
+      {
+        "name": "contact",
+        "fields": [
+          {
+            "path": "contact.email",
+            "label": "联系邮箱",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "app/template-config.json",
+                "line": 5,
+                "column": 12
+              }
+            ],
+            "default": "hello@example.com",
+            "validation": {
+              "format": "email"
+            }
+          }
+        ]
+      },
+      {
+        "name": "site",
+        "fields": [
+          {
+            "path": "site.url",
+            "label": "站点地址",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "app/template-config.json",
+                "line": 3,
+                "column": 10
+              }
+            ],
+            "default": "https://example.com",
+            "validation": {
+              "format": "http-url"
+            }
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "9e1ea8621aea871a6c5fcaac17fb9420ccccb3fd3c96da35502084af1a7d6f19",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
+    "templateId": "nuxt-site",
+    "sampleId": "editorial-blog",
+    "features": [],
+    "templateVersion": "b29-9cf8356f448df96d43801c54ed581928a6a8de3282b14413b5892f515eb80625",
+    "fileMapDigest": "e05228ddd97534cff09e502432d8f97b76acb5952aa8c2056732418272654734",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "博客名称",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "app/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ],
+            "default": "山间编辑部"
+          }
+        ]
+      },
+      {
+        "name": "author",
+        "fields": [
+          {
+            "path": "author.name",
+            "label": "作者名称",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "app/template-config.json",
+                "line": 4,
+                "column": 13
+              }
+            ],
+            "default": "编辑团队"
+          }
+        ]
+      },
+      {
+        "name": "blog",
+        "fields": [
+          {
+            "path": "blog.pageSize",
+            "label": "每页文章数",
+            "type": "number",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "app/template-config.json",
+                "line": 5,
+                "column": 15
+              }
+            ],
+            "default": 10,
+            "validation": {
+              "min": 1,
+              "max": 100,
+              "integer": true
+            }
+          }
+        ]
+      },
+      {
+        "name": "site",
+        "fields": [
+          {
+            "path": "site.url",
+            "label": "站点地址",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "app/template-config.json",
+                "line": 3,
+                "column": 10
+              }
+            ],
+            "default": "https://example.com",
+            "validation": {
+              "format": "http-url"
+            }
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "01b6b2e7e1221133e953db9c72f21c3702e73c9367a5a6c1c24ff5d37798c3d7",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
     "templateId": "uniapp",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-4d4dbf1b5d1f8a3d6c6a0abb6e36358338eca4f12ef251d250b0f40791dc2112",
+    "templateVersion": "b29-ef3e4e757dfacd1781eff6914fd3f62b4a23fdde2f245b284eab2b9078e89d71",
     "fileMapDigest": "0ad6c08d34dc1a321fc550e5eed9d73bb3c09af4a81622cf0df2b1fe48512bf7",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -142,10 +1100,146 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "skippedFiles": 0
   },
   {
+    "templateId": "uniapp",
+    "sampleId": "mini-program-storefront",
+    "features": [],
+    "templateVersion": "b29-235806c9bd67e2c0f8a89af26f6758afd005668a77faf050bbfdbf6ba8c7cc2a",
+    "fileMapDigest": "819255b65ba7b79d1b57aa1c3159e9bc2caecc8ad5ecd2eb9165407737ec4ee8",
+    "groups": [
+      {
+        "name": "api",
+        "fields": [
+          {
+            "path": "api.baseUrl",
+            "label": "接口地址",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 14
+              }
+            ],
+            "default": "https://api.example.com",
+            "validation": {
+              "format": "http-url"
+            }
+          },
+          {
+            "path": "api.mode",
+            "label": "接口模式",
+            "type": "enum",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 11
+              }
+            ],
+            "default": "mock",
+            "options": [
+              "mock",
+              "live"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "应用名称",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/manifest.json",
+                "line": 2,
+                "column": 11
+              },
+              {
+                "file": "src/manifest.json",
+                "line": 39,
+                "column": 14
+              },
+              {
+                "file": "src/pages.json",
+                "line": 30,
+                "column": 31
+              },
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ],
+            "default": "日常好物"
+          }
+        ]
+      },
+      {
+        "name": "shop",
+        "fields": [
+          {
+            "path": "shop.currency",
+            "label": "商店币种",
+            "type": "enum",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 15
+              }
+            ],
+            "default": "CNY",
+            "options": [
+              "CNY",
+              "USD"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "weapp",
+        "fields": [
+          {
+            "path": "weapp.appId",
+            "label": "微信小程序 AppID",
+            "type": "string",
+            "required": false,
+            "occurrences": [
+              {
+                "file": "src/manifest.json",
+                "line": 28,
+                "column": 14
+              },
+              {
+                "file": "src/template-config.json",
+                "line": 6,
+                "column": 12
+              }
+            ],
+            "default": "",
+            "validation": {
+              "format": "weapp-appid"
+            }
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "4443c3e19d1e1cb9eb1a9bc73ded9def5c28fcfdeeac1673d1fa8fbfe6febb22",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
     "templateId": "tauri-desktop",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-44a99e23f6fce45af0cf7b1fcb219ccacc2c2dc0c4526c2e8556608f1ae0a882",
+    "templateVersion": "b29-1d76d408bf29249e1ce6cd70a9ef6125cf8847a217c0c4896779911f4a7b1a83",
     "fileMapDigest": "8916ca0e7cfddb7c2c4a3fe1efd00901de6eb5957323e119ce7b31b4d245751d",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -153,10 +1247,127 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "skippedFiles": 0
   },
   {
+    "templateId": "tauri-desktop",
+    "sampleId": "desktop-utility",
+    "features": [],
+    "templateVersion": "b29-3ac63267b49f1bbddaf4d4ed3cfb79833fe1a192878137426f9595da87ca319d",
+    "fileMapDigest": "db0f297a187f89f1cc7ca5f6ce7d9090a87b93bd6c8a08ef4d0c798ac8d44fa8",
+    "groups": [
+      {
+        "name": "app",
+        "fields": [
+          {
+            "path": "app.name",
+            "label": "应用名称",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src-tauri/tauri.conf.json",
+                "line": 3,
+                "column": 18
+              },
+              {
+                "file": "src-tauri/tauri.conf.json",
+                "line": 17,
+                "column": 18
+              },
+              {
+                "file": "src/template-config.json",
+                "line": 2,
+                "column": 11
+              }
+            ],
+            "default": "文字工坊"
+          }
+        ]
+      },
+      {
+        "name": "appearance",
+        "fields": [
+          {
+            "path": "appearance.theme",
+            "label": "外观主题",
+            "type": "enum",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 4,
+                "column": 12
+              }
+            ],
+            "default": "system",
+            "options": [
+              "system",
+              "light",
+              "dark"
+            ]
+          }
+        ]
+      },
+      {
+        "name": "desktop",
+        "fields": [
+          {
+            "path": "desktop.identifier",
+            "label": "应用标识",
+            "type": "string",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src-tauri/tauri.conf.json",
+                "line": 5,
+                "column": 17
+              },
+              {
+                "file": "src/template-config.json",
+                "line": 3,
+                "column": 17
+              }
+            ],
+            "default": "com.example.textutility",
+            "validation": {
+              "maxLength": 200,
+              "format": "desktop-identifier"
+            }
+          }
+        ]
+      },
+      {
+        "name": "editor",
+        "fields": [
+          {
+            "path": "editor.fontSize",
+            "label": "编辑字号",
+            "type": "number",
+            "required": true,
+            "occurrences": [
+              {
+                "file": "src/template-config.json",
+                "line": 5,
+                "column": 15
+              }
+            ],
+            "default": 14,
+            "validation": {
+              "min": 10,
+              "max": 32,
+              "integer": true
+            }
+          }
+        ]
+      }
+    ],
+    "schemaDigest": "b1bf4d290dc03fe89c3d67c27941ec59e76b1ed0ac0800541096a141e7e241f9",
+    "scannerVersion": "b29-json-v1",
+    "skippedFiles": 1
+  },
+  {
     "templateId": "var-fixture",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-45ebce1a8032fe8b1b66798be4a60c2b428f5e40c95a2707d341a6ec2d953a6e",
+    "templateVersion": "b29-672d4d029826c5c8e0c151b58a34776bc96751ed382ba2ab112edfc9924a7a2c",
     "fileMapDigest": "620cbdd2b7863aba13c38d7a5ffc80023429fe131fa1420683e919ba3a0ee71f",
     "groups": [
       {

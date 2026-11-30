@@ -64,6 +64,16 @@ describe('B21 HTTP and optional AI', () => {
     await expect(app.get(BeginnerService).classify('web', { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     expect(config).not.toHaveBeenCalled(); expect(consume).not.toHaveBeenCalled();
   });
+  it('exposes compatible official samples without extending classifier output', async () => {
+    expect((await request('/catalog', 'GET', undefined, null)).status).toBe(401);
+    const response = await request('/catalog', 'GET', undefined);
+    expect(response.status).toBe(200);
+    const catalog = await response.json();
+    expect(catalog).toHaveLength(5);
+    expect(catalog.flatMap((template: { samples: unknown[] }) => template.samples)).toHaveLength(6);
+    expect(catalog.find((template: { id: string }) => template.id === 'vue-web').samples[0]).toMatchObject({ id: 'h5-event', name: 'H5 活动专题' });
+    expect(suggest).not.toHaveBeenCalled();
+  });
   it('returns an allowlisted AI result without prompts, raw output or credentials', async () => {
     const response = await request(); expect(response.status).toBe(200);
     expect(await response.json()).toEqual({ templateId: 'nuxt-site', name: 'company-site', platforms: ['web'], source: 'ai', warnings: [] });

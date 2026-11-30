@@ -1,7 +1,8 @@
+import { sampleProcessingPolicy } from './samples/index.js';
 import { EMBEDDED_SOURCE_DIGEST } from './generated-source-fingerprint.js';
 import { bundledTemplateDescriptors } from './generated-template-descriptors.js';
 import type { TemplateConfiguration, TemplateDescriptor } from '@forgekit/contracts';
-import { findProjectTemplate } from './registry.js';
+import { findProjectTemplate, renderUnresolvedProjectFiles } from './registry.js';
 import { normalizeProjectOptions } from './options.js';
 import type { ProjectOptions } from './types.js';
 import { describeTemplateScan, fileMapDigest, SCANNER_VERSION, scanTemplateVariables, schemaDigest, sha256,
@@ -16,26 +17,25 @@ const pending = new Map<string, Promise<TemplateDescriptor>>();
 const authoringFailures = new Map<string, TemplateVariableError>();
 export async function resolveTemplateVariables(input: ProjectOptions, cache?: TemplateDescriptorCache, ignoreBundled = false): Promise<TemplateDescriptor> {
   const options = normalizeProjectOptions(input), template = findProjectTemplate(options.template)!;
-  if (input.sampleId !== undefined && input.sampleId !== null) throw new TemplateVariableError('unsupported_sample');
-  const canonical = template.render({ ...options, name: 'forgekit-template' });
+  const canonical = renderUnresolvedProjectFiles({ ...options, name: 'forgekit-template' });
   // Source fingerprint pins implementation; canonical variants also cover composed output and enrichment.
   const variants: string[] = [];
   for (let mask = 0; mask < 2 ** template.features.length; mask++) {
     const features = template.features.filter((_, index) => mask & (1 << index)).map(f => f.id);
-    variants.push(await fileMapDigest(template.render({ name: 'forgekit-template', template: template.id, features })));
+    variants.push(await fileMapDigest(renderUnresolvedProjectFiles({ name: 'forgekit-template', template: template.id, sampleId: options.sampleId, features })));
   }
   const templateVersion = 'b29-' + await sha256(JSON.stringify([SCANNER_VERSION, EMBEDDED_SOURCE_DIGEST, variants]));
   if (input.templateVersion !== undefined && input.templateVersion !== templateVersion) throw new TemplateVariableError('version_conflict');
   const digest = await fileMapDigest(canonical);
   if (input.templateDigest !== undefined && input.templateDigest !== digest) throw new TemplateVariableError('digest_conflict');
-  const key = await sha256(JSON.stringify([template.id, null, templateVersion, digest, SCANNER_VERSION]));
+  const key = await sha256(JSON.stringify([template.id, options.sampleId ?? null, templateVersion, digest, SCANNER_VERSION]));
   if (cache) {
     const cached = await cache.get(key);
-    if (cached && cached.templateId === template.id && cached.sampleId === null && cached.templateVersion === templateVersion &&
+    if (cached && cached.templateId === template.id && cached.sampleId === (options.sampleId ?? null) && cached.templateVersion === templateVersion &&
       cached.fileMapDigest === digest && cached.scannerVersion === SCANNER_VERSION &&
       JSON.stringify(cached.features) === JSON.stringify(options.features) && cached.schemaDigest === await schemaDigest(cached.groups)) return structuredClone(cached);
   }
-  const bundled = !ignoreBundled && bundledTemplateDescriptors.find(d => d.templateId === template.id && d.sampleId === null &&
+  const bundled = !ignoreBundled && bundledTemplateDescriptors.find(d => d.templateId === template.id && d.sampleId === (options.sampleId ?? null) &&
     d.templateVersion === templateVersion && d.fileMapDigest === digest && d.scannerVersion === SCANNER_VERSION && JSON.stringify(d.features) === JSON.stringify(options.features));
   if (bundled) { if (cache) await cache.set(key, bundled); return structuredClone(bundled); }
   const failure = authoringFailures.get(key);
@@ -43,7 +43,7 @@ export async function resolveTemplateVariables(input: ProjectOptions, cache?: Te
   let task = pending.get(key);
   if (!task) {
     try {
-      task = describeTemplateScan(scanTemplateVariables(canonical), { templateId: template.id, sampleId: null,
+      task = describeTemplateScan(scanTemplateVariables(canonical, sampleProcessingPolicy(options.sampleId)), { templateId: template.id, sampleId: options.sampleId ?? null,
         features: options.features, templateVersion, fileMapDigest: digest });
     } catch (error) {
       if (error instanceof TemplateVariableError) {
@@ -74,8 +74,8 @@ export async function renderPinnedProjectFiles(input: ProjectOptions): Promise<R
 }
 async function renderWithDescriptor(input: ProjectOptions, descriptor: TemplateDescriptor): Promise<Record<string, string>> {
   const options = normalizeProjectOptions(input);
-  const files = findProjectTemplate(options.template)!.render(options);
-  const scan = scanTemplateVariables(files);
+  const files = renderUnresolvedProjectFiles(options);
+  const scan = scanTemplateVariables(files, sampleProcessingPolicy(options.sampleId));
   if (await schemaDigest(scan.groups) !== descriptor.schemaDigest) throw new TemplateVariableError('schema_conflict');
   return substituteTemplateVariables(files, scan, input.templateVariables ?? {});
 }
@@ -83,8 +83,8 @@ async function renderWithDescriptor(input: ProjectOptions, descriptor: TemplateD
 export async function renderTemplateSource(source: { name: string; template: ProjectOptions['template']; features: ProjectOptions['features']; configuration?: TemplateConfiguration | null }): Promise<Record<string, string>> {
   if (!source.configuration) {
     const options = normalizeProjectOptions(source);
-    const files = findProjectTemplate(options.template)!.render(options);
-    return substituteTemplateVariables(files, scanTemplateVariables(files), {});
+    const files = renderUnresolvedProjectFiles(options);
+    return substituteTemplateVariables(files, scanTemplateVariables(files, sampleProcessingPolicy(options.sampleId)), {});
   }
   const { configuration } = source;
   const descriptor = await resolveTemplateVariables({ ...source, ...configuration });

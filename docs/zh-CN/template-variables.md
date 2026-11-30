@@ -2,7 +2,7 @@
 
 模板变量在创建源码或构建前，把公开配置写入模板。字段由文件里的 `$M{...}` 自动发现，不必手写变量清单。可选的 `forgekit.template.json` 只能补充已有字段的标签、类型、默认值与校验。
 
-B29 PR 1 提供引擎、创建表单、配置修订、构建快照和一个“模板变量示例”。设计决策见 [ADR-0023](../adr/0023-template-variables.md)。六个产品样板不在本期范围内；当前不支持非空 `sampleId`，也没有外部模板上传或文件名替换。英文指南待对外发布前补齐。
+B29 PR 1 提供引擎、创建表单、配置修订、构建快照和一个“模板变量示例”。设计决策见 [ADR-0023](../adr/0023-template-variables.md)。B29 PR 2 增加[六个官方样板](template-samples.md)，通过 `sampleId` 选择；仍没有外部模板上传或文件名替换。英文指南待对外发布前补齐。
 
 ## 在控制台体验
 
@@ -77,7 +77,7 @@ path    := segment ("." segment)+
 
 支持 `string`、有限 `number`、`boolean` 和字符串 `enum`，枚举通过 `options` 字符串数组声明。没有对象、数组或隐式转换。默认值和提交值用同一规则校验；`required: false` 必须有有效默认值，可以显式使用空字符串。必填字符串拒绝空白，`false` 和 `0` 是有效值。
 
-`validation` 支持 `minLength`、`maxLength`（字符串），`min`、`max`、`integer`（数字）和 `format: "http-url" | "email"`。HTTP URL 仅接受 HTTP(S)，拒绝内嵌账号密码。不支持自定义正则。业务中的导航、请求等使用位置还应自行校验 URL 等业务约束。
+`validation` 支持 `minLength`、`maxLength`（字符串），`min`、`max`、`integer`（数字）和 `format: "http-url" | "email" | "desktop-identifier" | "weapp-appid"`。HTTP URL 仅接受 HTTP(S)，拒绝内嵌账号密码。桌面标识须为至少两段以点分隔的标识，每段字母开头，可含字母、数字与中划线；小程序 AppID 允许空值，非空须为 `wx` 加 16 位十六进制字符。不支持自定义正则。业务中的导航、请求等使用位置还应自行校验 URL 等业务约束。
 
 不支持 secret 类型、secret 声明和外部密钥引用；凭据用途的路径段（例如 `password`、`credentials`、`apiKey`）会被拒绝。名称检查不能识别所有凭据，作者和使用者都需遵循公开配置边界。
 
@@ -96,6 +96,8 @@ GET /api/v1/project-templates/:templateId/variables?sampleId=&version=&features=
 ```
 
 遵循现有认证。未指定样板表示基础模板，未指定版本表示当前支持版本，未指定能力使用模板默认能力；`features=` 明确表示不启用可选能力。返回规范能力、版本、fileMapDigest、schemaDigest 和有序 groups/fields，支持 ETag。模板编写错误返回失败，不能当作空表单。
+
+目录接口 `GET /api/v1/project-templates` 和 `GET /api/v1/beginner/catalog` 返回基础模板及兼容样板的中文名称、说明与图标；`GET /api/v1/project-templates/:templateId/samples` 返回兼容样板。目录信息不代替自动检测。
 
 创建 `POST /api/v1/projects` 可以带 `sampleId`、`templateVersion`、`templateDigest` 和扁平的 `templateVariables`：
 
@@ -126,7 +128,7 @@ GET 按项目读取权限返回 configuration/descriptor，旧项目未配置时
 node packages/cli/dist/index.js create variables-demo --template var-fixture --vars-file template-values.json
 ```
 
-可用 `--template-version` 固定版本；`--sample` 保留参数但当前没有可用产品样板。CLI 与 API 共用发现、校验及渲染逻辑。交互终端会询问缺失值；非交互执行失败并列出缺失路径。值从文件读取，不拼接到 shell 命令。变量文件上限 64 KiB；不要把凭据放进文件或提交到仓库。
+可用 `--template-version` 固定版本；`--sample` 选择兼容的[官方样板](template-samples.md)。CLI 与 API 共用发现、校验及渲染逻辑。交互终端会询问缺失值；非交互执行失败并列出缺失路径。值从文件读取，不拼接到 shell 命令。变量文件上限 64 KiB；不要把凭据放进文件或提交到仓库。
 
 再次生成应使用新的目标目录，不会覆盖已有源码或修改本地手工编辑的文件。控制台提供公开 JSON 与固定文件名的 CLI 交接命令。
 
@@ -134,7 +136,7 @@ node packages/cli/dist/index.js create variables-demo --template var-fixture --v
 
 fileMapDigest 是排序路径和长度分隔的未替换内容的 SHA-256，包含补充清单。templateVersion 覆盖 project-core、contracts、asset-core 及描述符生成策略的源码指纹、扫描语义与所有能力组合的规范文件映射。受支持的历史版本必须保留对应渲染器；当前只提供当前内嵌版本，不可用版本明确报冲突。
 
-所有正式模板及变量示例的能力组合都有随包保留的描述符，测试逐一重算校验。修改相关源码后先构建依赖，再执行 `node scripts/template-descriptors.mjs` 更新源码指纹和描述符，重新构建并运行 project-core 测试。测试同时检查指纹没有过期，渲染器中仅影响其他项目名的实现变化也会产生新版本。
+所有正式基础模板、六个样板及变量示例的能力组合都有随包保留的描述符，测试逐一重算校验。修改相关源码后先构建依赖，再执行 `node scripts/template-descriptors.mjs` 更新源码指纹和描述符，重新构建并运行 project-core 测试。测试同时检查指纹没有过期，渲染器中仅影响其他项目名的实现变化也会产生新版本。
 
 数据库缓存只保存推导的字段描述符，不保存用户值。缓存键包含模板、样板或 null、版本、fileMapDigest、scannerVersion；能力选择通过结果摘要与规范能力校验区分。表单读取缓存缺失时使用匹配的随包描述符或同一个扫描引擎。
 

@@ -1,9 +1,10 @@
 import { Inject, BadRequestException, Body, Controller, Get, Param, Post, Put, Req, UseGuards } from '@nestjs/common';
-import { isProjectTemplateId, normalizeProjectOptions, ProjectValidationError, type ProjectOptions } from '@forgekit/project-core';
+import { isProjectTemplateId, normalizeProjectOptions, type ProjectOptions } from '@forgekit/project-core';
 import { BeginnerProjectPlatformsSchema, beginnerPlatforms, TemplateValuesSchema } from '@forgekit/contracts';
 import { ProjectsService, type CreateProjectInput } from './projects.service';
 import { ProjectApiGuard } from './project-api.guard';
 import { requireProjectAuth, type ProjectAuthRequest } from './project-auth-context';
+import { templateVariablesError } from './template-variables-error';
 
 @Controller('api/v1/projects')
 @UseGuards(ProjectApiGuard)
@@ -64,7 +65,6 @@ export function parseCreateProject(value: unknown): CreateProjectInput {
       }
       return { ...options, platforms: parsed.data };
     } catch (error) {
-      if (error instanceof ProjectValidationError) throw new BadRequestException(error.message);
-      throw error;
+      templateVariablesError(error);
     }
 }
