@@ -28,6 +28,7 @@ export interface ProjectFeatureOption {
 
 /** Serializable template metadata; safe to send to UIs and the API. */
 export interface ProjectTemplateMetadata {
+  samples?: import('@forgekit/contracts').ProjectSampleMetadata[];
   id: ProjectTemplateId;
   name: string;
   description: string;

@@ -170,6 +170,8 @@ function validValue(field: TemplateField, value: TemplateScalar): boolean {
   if (typeof value === 'number' && v && ((v.integer && !Number.isInteger(value)) || (v.min !== undefined && value < v.min) || (v.max !== undefined && value > v.max))) return false;
   if (typeof value === 'string' && v) {
     if ((v.minLength !== undefined && value.length < v.minLength) || (v.maxLength !== undefined && value.length > v.maxLength)) return false;
+    if (v.format === 'desktop-identifier' && !/^[A-Za-z][A-Za-z0-9-]*(?:\.[A-Za-z][A-Za-z0-9-]*)+$/.test(value)) return false;
+    if (v.format === 'weapp-appid' && value !== '' && !/^wx[a-fA-F0-9]{16}$/.test(value)) return false;
     if (v.format === 'email' && !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value)) return false;
     if (v.format === 'http-url') {
       try { const url = new URL(value); if (!['http:', 'https:'].includes(url.protocol) || url.username || url.password) return false; } catch { return false; }

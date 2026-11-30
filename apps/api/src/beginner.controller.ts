@@ -1,5 +1,6 @@
 import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, Inject, Post, Put, Req, UseGuards } from '@nestjs/common';
-import { BeginnerConfigInputSchema, BeginnerDescriptionSchema } from '@forgekit/contracts';
+import { listProjectTemplates } from '@forgekit/project-core';
+import { BeginnerTemplateSchema, BeginnerConfigInputSchema, BeginnerDescriptionSchema } from '@forgekit/contracts';
 import { BeginnerService } from './beginner.service';
 import { ProjectApiGuard } from './project-api.guard';
 import { requireProjectAuth, type ProjectAuthRequest } from './project-auth-context';
@@ -10,6 +11,11 @@ function parse<T>(schema: { parse(value: unknown): T }, value: unknown): T {
 @UseGuards(ProjectApiGuard)
 export class BeginnerController {
   constructor(@Inject(BeginnerService) private readonly beginner: BeginnerService) {}
+  @Get('catalog')
+  catalog(@Req() req: ProjectAuthRequest) {
+    requireProjectAuth(req);
+    return listProjectTemplates().filter(template => BeginnerTemplateSchema.safeParse(template.id).success);
+  }
   @Post('classify') @HttpCode(200) @Header('Cache-Control', 'no-store')
   classify(@Body() body: unknown, @Req() req: ProjectAuthRequest) {
     const input = parse(BeginnerDescriptionSchema, body);

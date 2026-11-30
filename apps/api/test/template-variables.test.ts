@@ -56,6 +56,18 @@ describe('B29 detected-variable HTTP contract', () => {
     expect(cacheGet).toHaveBeenCalledOnce(); expect(cacheSet).toHaveBeenCalledOnce();
     expect((await request(path, 'viewer', 'GET', undefined, { 'if-none-match': response.headers.get('etag')! })).status).toBe(304);
   });
+  it('lists Chinese samples and resolves H5 without enrichment through HTTP', async () => {
+    expect((await request('/project-templates', null)).status).toBe(401);
+    const templates = await (await request('/project-templates')).json();
+    expect(templates.flatMap((t: { samples: unknown[] }) => t.samples)).toHaveLength(6);
+    const samples = await (await request('/project-templates/nuxt-site/samples')).json();
+    expect(samples.map((s: { id: string }) => s.id)).toEqual(['company-site', 'editorial-blog']);
+    expect(samples[0]).toMatchObject({ name: '企业服务官网', icon: '▤' });
+    const h5 = await (await request('/project-templates/vue-web/variables?sampleId=h5-event')).json();
+    const fields = h5.groups.flatMap((g: { fields: { path: string; label: string; required: boolean; default?: unknown }[] }) => g.fields);
+    expect(fields).toHaveLength(4);
+    for (const field of fields) { expect(field.label).toBe(field.path); expect(field.required).toBe(true); expect(field.default).toBeUndefined(); }
+  });
   it('rejects stale versions, unsupported samples and invalid features instead of returning an empty form', async () => {
     expect((await request('/project-templates/var-fixture/variables?version=old')).status).toBe(409);
     expect((await request('/project-templates/var-fixture/variables?sampleId=missing')).status).toBe(400);

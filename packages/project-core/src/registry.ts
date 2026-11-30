@@ -1,3 +1,4 @@
+import { composeProjectSample, listProjectSamples } from './samples/index.js';
 import { renderVariableFixture } from './var-fixture.js';
 import type { ProjectFeatureOption, ProjectTemplateDefinition, ProjectTemplateId, ProjectTemplateMetadata } from './types.js';
 import { renderVueAdmin } from './vue-admin.js';
@@ -98,7 +99,7 @@ const templates: ProjectTemplateDefinition[] = [
 ];
 
 function toMetadata({ render: _render, ...metadata }: ProjectTemplateDefinition): ProjectTemplateMetadata {
-  return JSON.parse(JSON.stringify(metadata)) as ProjectTemplateMetadata;
+  return JSON.parse(JSON.stringify({ ...metadata, samples: listProjectSamples(metadata.id) })) as ProjectTemplateMetadata;
 }
 
 /** All registered templates, in display order. Returned objects are copies. */
@@ -118,4 +119,9 @@ export function findProjectTemplate(id: string): ProjectTemplateDefinition | und
 export function getProjectTemplate(id: string): ProjectTemplateMetadata | undefined {
   const template = findProjectTemplate(id);
   return template ? toMetadata(template) : undefined;
+}
+
+/** Base renderer followed by the selected official composition. */
+export function renderUnresolvedProjectFiles(options: import('./types.js').ProjectOptions): Record<string, string> {
+  return composeProjectSample(findProjectTemplate(options.template)!.render(options), options);
 }

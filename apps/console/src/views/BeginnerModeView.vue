@@ -1,8 +1,9 @@
 <script setup lang="ts">
+import TemplateSamplePicker from '../components/TemplateSamplePicker.vue';
 import TemplateVariablesForm from '../components/TemplateVariablesForm.vue';
 import type { ProjectOptions } from '@forgekit/project-core';
 import TemplateIdentity from '../components/TemplateIdentity.vue';
-import { computed, onMounted, onUnmounted, ref } from 'vue';
+import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
 import { BeginnerNameSchema, BeginnerTemplateSchema, DEFAULT_AI_CONFIG, beginnerDefaults, beginnerPlatforms, type BeginnerPlatform, type BeginnerResult, type BeginnerTemplate } from '@forgekit/contracts';
 import { ElForm, ElFormItem, ElInput } from 'element-plus';
@@ -11,12 +12,14 @@ import { getProjectTemplate, listProjectTemplates } from '@forgekit/project-core
 import { saveProject } from '../api/projects';
 import { classifyNeed, getBeginnerConfig, saveBeginnerConfig, deleteBeginnerConfig } from '../api/beginner';
 
+const sampleId = ref<string>();
 const variablesInput = ref<Pick<ProjectOptions, 'templateVersion' | 'templateDigest' | 'templateVariables' | 'sampleId'>>();
 const selectedFeatures = computed(() => [...(getProjectTemplate(templateId.value)?.defaultFeatures ?? [])]);
 const router = useRouter();
 const step = ref(1), description = ref(''), busy = ref(false), error = ref('');
 const result = ref<BeginnerResult>();
 const templateId = ref<BeginnerTemplate>('vue-web'), name = ref(''), platforms = ref<BeginnerPlatform[]>(['web']);
+watch(templateId, () => { sampleId.value = undefined; variablesInput.value = undefined; });
 const corrected = ref(false);
 const templates = listProjectTemplates().filter(template => BeginnerTemplateSchema.safeParse(template.id).success);
 const allowed = computed(() => beginnerPlatforms[templateId.value]);
@@ -30,6 +33,7 @@ async function classify() {
   try {
     const suggestion = await classifyNeed(description.value.trim());
     if (!active) return;
+    sampleId.value = undefined;
     result.value = suggestion; templateId.value = suggestion.templateId; name.value = suggestion.name;
     platforms.value = [...suggestion.platforms]; corrected.value = false; step.value = 2;
   } catch { if (active) error.value = '暂时无法推荐，请稍后重试或使用手动创建。'; }
@@ -88,7 +92,6 @@ async function updateConfig(remove = false) {
     <div class="steps" aria-label="新手模式步骤">
       <div v-for="(label, i) in ['一句话需求', '确认推荐', '创建项目']" :key="label" :class="{ selected: step === i + 1, done: step > i + 1 }" :aria-current="step === i + 1 ? 'step' : undefined"><em>{{ i + 1 }}</em>{{ label }}</div>
     </div>
-    <TemplateVariablesForm v-if="step >= 2" :template-id="templateId" :features="selectedFeatures" @change="variablesInput = $event" />
     <form v-if="step === 1" class="panel" @submit.prevent="classify">
       <h2>你想做什么？</h2>
       <label for="beginner-need">一句话需求 / What would you like to build?</label>
@@ -104,6 +107,7 @@ async function updateConfig(remove = false) {
       <TemplateIdentity :template="templateId" />
       <label for="beginner-template">项目模板</label>
       <select id="beginner-template" data-testid="beginner-template" v-model="templateId" @change="changeTemplate"><option v-for="t in templates" :key="t.id" :value="t.id" :style="{ color: getTemplateVisual(t.id).color }">{{ getTemplateVisual(t.id).label }}（{{ t.id }}） {{ getTemplateVisual(t.id).icon }}</option></select>
+      <TemplateSamplePicker v-model="sampleId" :template-id="templateId" />
       <label for="beginner-name">项目名称</label>
       <input id="beginner-name" data-testid="beginner-name" v-model="name" maxlength="60" autocomplete="off" spellcheck="false" aria-describedby="beginner-name-help" />
       <small id="beginner-name-help">小写字母开头，可包含数字和中划线，最多 60 位。</small>
@@ -111,14 +115,16 @@ async function updateConfig(remove = false) {
         <label v-for="platform in allowed" :key="platform" class="choice"><input v-model="platforms" type="checkbox" :value="platform" />{{ platform }}</label>
       </fieldset>
       <small>平台会保存在项目配置中；构建、签名与发布需要后续单独配置。</small>
-      <div class="actions"><button type="button" class="back" @click="step = 1">上一步</button><button type="button" data-testid="beginner-continue" :disabled="!valid || !variablesInput" @click="step = 3">继续 →</button></div>
     </section>
     <section v-else class="panel" aria-labelledby="create-heading">
       <h2 id="create-heading">创建项目</h2>
       <div class="summary"><div><span>名称</span><strong>{{ name }}</strong></div><div><span>模板</span><strong><TemplateIdentity :template="templateId" /></strong></div><div><span>目标平台</span><strong>{{ platforms.join('、') }}</strong></div></div>
+      <p>样板：{{ getProjectTemplate(templateId)?.samples?.find(s => s.id === sampleId)?.name || '基础模板' }}</p>
       <p>保存项目配置，成功后打开项目详情。源码生成由现有本地 CLI 完成。</p>
-      <div class="actions"><button type="button" class="back" :disabled="busy" @click="step = 2">上一步</button><button type="button" data-testid="beginner-create" :disabled="busy || !valid || !variablesInput" @click="create">{{ busy ? '正在创建…' : '创建项目配置' }}</button></div>
     </section>
+    <TemplateVariablesForm v-if="step >= 2" :template-id="templateId" :features="selectedFeatures" :sample-id="sampleId" @change="variablesInput = $event" />
+      <div v-if="step === 2" class="actions"><button type="button" class="back" @click="step = 1">上一步</button><button type="button" data-testid="beginner-continue" :disabled="!valid || !variablesInput" @click="step = 3">继续 →</button></div>
+      <div v-if="step === 3" class="actions"><button type="button" class="back" :disabled="busy" @click="step = 2">上一步</button><button type="button" data-testid="beginner-create" :disabled="busy || !valid || !variablesInput" @click="create">{{ busy ? '正在创建…' : '创建项目配置' }}</button></div>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <details class="panel ai-config"><summary>AI 配置（可选，自备 API Key）</summary>
       <p role="status">{{ configured ? '已配置（仅可替换）' : '未配置，使用关键词推荐' }}</p>

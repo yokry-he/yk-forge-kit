@@ -1,4 +1,5 @@
 <script setup lang="ts">
+import TemplateSamplePicker from '../components/TemplateSamplePicker.vue';
 import TemplateVariablesForm from '../components/TemplateVariablesForm.vue';
 import TemplateIdentity from '../components/TemplateIdentity.vue';
 import { computed, ref, watch } from 'vue';
@@ -7,6 +8,7 @@ import { RouterLink } from 'vue-router';
 import { saveProject } from '../api/projects';
 
 const variablesInput = ref<Pick<ProjectOptions, 'templateVersion' | 'templateDigest' | 'templateVariables' | 'sampleId'>>();
+const sampleId = ref<string>();
 const step = ref(1);
 const name = ref('my-forge-app');
 const templates = listProjectTemplates();
@@ -17,18 +19,19 @@ const copyStatus = ref('');
 const saving = ref(false);
 const saveError = ref('');
 const savedSlug = ref('');
-watch([name, features, templateId], () => { savedSlug.value = ''; saveError.value = ''; });
+watch([name, features, templateId, sampleId], () => { savedSlug.value = ''; saveError.value = ''; });
 const options = computed(() => template.value.features);
 function selectTemplate(id: ProjectTemplateId): void {
   if (id === templateId.value) return;
+  sampleId.value = undefined; variablesInput.value = undefined;
   templateId.value = id;
   features.value = [...template.value.defaultFeatures];
 }
 const plan = computed(() => {
-  try { return createProjectPlan({ name: name.value.trim(), template: templateId.value, features: features.value }); }
+  try { return createProjectPlan({ name: name.value.trim(), template: templateId.value, features: features.value, sampleId: sampleId.value }); }
   catch { return null; }
 });
-const command = computed(() => plan.value ? `node packages/cli/dist/index.js create ${plan.value.options.name} --template ${plan.value.options.template} --features ${plan.value.options.features.join(',') || 'none'}${variablesInput.value && Object.keys(variablesInput.value.templateVariables ?? {}).length ? ' --vars-file template-values.json' : ''}${variablesInput.value?.templateVersion ? ` --template-version ${variablesInput.value.templateVersion}` : ''}` : '');
+const command = computed(() => plan.value ? `node packages/cli/dist/index.js create ${plan.value.options.name} --template ${plan.value.options.template} ${sampleId.value ? `--sample ${sampleId.value} ` : ''}--features ${plan.value.options.features.join(',') || 'none'}${variablesInput.value && Object.keys(variablesInput.value.templateVariables ?? {}).length ? ' --vars-file template-values.json' : ''}${variablesInput.value?.templateVersion ? ` --template-version ${variablesInput.value.templateVersion}` : ''}` : '');
 function toggle(id: ProjectFeature): void {
   savedSlug.value = '';
   features.value = features.value.includes(id) ? features.value.filter((x) => x !== id) : [...features.value, id];
@@ -71,6 +74,7 @@ async function copy(): Promise<void> {
               <div><TemplateIdentity :template="item.id" /><small>{{ item.stack.join(' · ') }}</small><small>{{ item.description }}</small></div><span v-if="item.id === templateId">✓ 已选择</span>
             </button>
           </div>
+          <TemplateSamplePicker v-model="sampleId" :template-id="templateId" />
           <div class="coming">根据目标选择模板；构建、签名和发布需在创建后单独配置。</div>
         </section>
 
@@ -90,6 +94,7 @@ async function copy(): Promise<void> {
           <div class="summary">
             <div><span>名称</span><strong>{{ name }}</strong></div>
             <div><span>模板</span><strong><TemplateIdentity :template="template.id" /></strong></div>
+            <div><span>样板</span><strong>{{ template.samples?.find(s => s.id === sampleId)?.name || '基础模板' }}</strong></div>
             <div><span>能力</span><strong>{{ features.join('、') || '无' }}</strong></div>
             <div><span>文件数</span><strong>{{ plan?.files.length }}</strong></div>
           </div>
@@ -106,7 +111,7 @@ async function copy(): Promise<void> {
           </div>
           <details><summary>查看即将生成的文件</summary><ul><li v-for="file in plan?.files" :key="file">{{ file }}</li></ul></details>
         </section>
-        <TemplateVariablesForm v-show="step >= 2" :template-id="templateId" :features="features" @change="variablesInput = $event; savedSlug = ''" />
+        <TemplateVariablesForm v-show="step >= 2" :template-id="templateId" :features="features" :sample-id="sampleId" @change="variablesInput = $event; savedSlug = ''" />
         <div class="actions"><button v-if="step > 1" class="back" @click="step--">上一步</button><span></span><button v-if="step < 3" data-testid="project-create-continue" :disabled="step === 1 && !plan" @click="step++">继续 →</button><button v-else @click="step = 1; copyStatus = ''">创建另一个项目</button></div>
   </div>
 </template>

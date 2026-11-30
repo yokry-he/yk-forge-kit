@@ -1,5 +1,5 @@
 import { BadRequestException, Controller, Get, Inject, Param, Query, Req, Res, UseGuards } from '@nestjs/common';
-import { getProjectTemplate, resolveTemplateVariables, type ProjectFeature } from '@forgekit/project-core';
+import { getProjectTemplate, listProjectTemplates, listProjectSamples, resolveTemplateVariables, type ProjectFeature } from '@forgekit/project-core';
 import { TemplateScanRepository } from '@forgekit/db';
 import { DatabaseService } from './database.service';
 import { ProjectApiGuard } from './project-api.guard';
@@ -10,6 +10,14 @@ import { templateVariablesError } from './template-variables-error';
 @UseGuards(ProjectApiGuard)
 export class ProjectTemplatesController {
   constructor(@Inject(DatabaseService) private readonly database: DatabaseService) {}
+  @Get()
+  list(@Req() request: ProjectAuthRequest) { requireProjectAuth(request); return listProjectTemplates(); }
+  @Get(':templateId/samples')
+  samples(@Param('templateId') templateId: string, @Req() request: ProjectAuthRequest) {
+    requireProjectAuth(request);
+    if (!getProjectTemplate(templateId)) throw new BadRequestException('不支持的项目模板。');
+    return listProjectSamples(templateId);
+  }
   @Get(':templateId/variables')
   async variables(@Param('templateId') templateId: string, @Query() query: Record<string, unknown>,
     @Req() request: ProjectAuthRequest & { headers: Record<string, string | string[] | undefined> },
