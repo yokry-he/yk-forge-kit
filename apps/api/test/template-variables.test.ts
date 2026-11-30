@@ -74,6 +74,28 @@ describe('B29 detected-variable HTTP contract', () => {
     expect((await request('/project-templates/var-fixture/variables?features=router')).status).toBe(400);
     expect((await request('/project-templates/unknown/variables')).status).toBe(400);
   });
+  it.each([
+    { template: 'vue-web', sampleId: 'unknown-sample' },
+    { template: 'vue-web', sampleId: 'company-site' },
+    { template: 'vue-web', sampleId: 123 },
+  ])('rejects invalid sample selection with HTTP 400: %j', async (selection) => {
+    const response = await request('/projects', 'owner', 'POST', { name: input.name, features: [], ...selection });
+    expect(response.status).toBe(400);
+    expect(await response.json()).toMatchObject({ code: 'unsupported_sample' });
+    expect(transaction).not.toHaveBeenCalled();
+  });
+  it.each([
+    { template: 'nuxt-site' as const, sampleId: 'company-site' },
+    { template: 'vue-web' as const },
+  ])('creates a project with a valid sample or no sample: %j', async (selection) => {
+    const payload = { name: input.name, features: [], ...selection };
+    const descriptor = await resolveTemplateVariables(payload), writes: unknown[] = [];
+    transaction.mockImplementationOnce(async (run: (tx: unknown) => Promise<void>) => run({ insert: () => ({ values: async (row: unknown) => { writes.push(row); } }) }));
+    const response = await request('/projects', 'owner', 'POST', { ...payload, templateVersion: descriptor.templateVersion, templateDigest: descriptor.fileMapDigest });
+    expect(response.status).toBe(201);
+    expect(transaction).toHaveBeenCalledOnce();
+    expect(writes[0]).toMatchObject({ template: selection.template, templateConfiguration: { sampleId: selection.sampleId ?? null } });
+  });
   it('validates identity, types and unknown/missing fields before any create transaction', async () => {
     const descriptor = await resolveTemplateVariables(input);
     const payload = { ...input, templateVersion: descriptor.templateVersion, templateDigest: descriptor.fileMapDigest };
