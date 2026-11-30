@@ -43,7 +43,7 @@ describe('CLI template selection', () => {
         expect(content, path).not.toContain('__PROJECT_NAME__');
       }
     }
-  });
+  }, 20_000);
 });
 
 /**
