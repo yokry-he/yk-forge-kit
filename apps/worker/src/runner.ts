@@ -6,7 +6,7 @@ import type { ArtifactMetadata } from './artifact-store';
 export type { ArtifactStore } from './artifact-store';
 
 type PersistedBuild = NonNullable<Awaited<ReturnType<BuildRepository['get']>>>;
-export type BuildRecord = Omit<PersistedBuild, 'target'> & { target?: PersistedBuild['target'] };
+export type BuildRecord = Omit<PersistedBuild, 'target' | 'sourceSnapshot'> & { target?: PersistedBuild['target']; sourceSnapshot?: PersistedBuild['sourceSnapshot'] };
 export interface BuildLogSink {
   write(stream: BuildLogEvent['stream'], content: string): Promise<void>;
 }

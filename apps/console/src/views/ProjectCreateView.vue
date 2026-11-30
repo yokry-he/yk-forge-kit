@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import TemplateVariablesForm from '../components/TemplateVariablesForm.vue';
 import TemplateIdentity from '../components/TemplateIdentity.vue';
 import { computed, ref, watch } from 'vue';
-import { createProjectPlan, listProjectTemplates, type ProjectFeature, type ProjectTemplateId } from '@forgekit/project-core';
+import { createProjectPlan, listProjectTemplates, type ProjectFeature, type ProjectTemplateId, type ProjectOptions } from '@forgekit/project-core';
 import { RouterLink } from 'vue-router';
 import { saveProject } from '../api/projects';
 
+const variablesInput = ref<Pick<ProjectOptions, 'templateVersion' | 'templateDigest' | 'templateVariables' | 'sampleId'>>();
 const step = ref(1);
 const name = ref('my-forge-app');
 const templates = listProjectTemplates();
@@ -26,17 +28,17 @@ const plan = computed(() => {
   try { return createProjectPlan({ name: name.value.trim(), template: templateId.value, features: features.value }); }
   catch { return null; }
 });
-const command = computed(() => plan.value ? `node packages/cli/dist/index.js create ${plan.value.options.name} --template ${plan.value.options.template} --features ${plan.value.options.features.join(',') || 'none'}` : '');
+const command = computed(() => plan.value ? `node packages/cli/dist/index.js create ${plan.value.options.name} --template ${plan.value.options.template} --features ${plan.value.options.features.join(',') || 'none'}${variablesInput.value && Object.keys(variablesInput.value.templateVariables ?? {}).length ? ' --vars-file template-values.json' : ''}${variablesInput.value?.templateVersion ? ` --template-version ${variablesInput.value.templateVersion}` : ''}` : '');
 function toggle(id: ProjectFeature): void {
   savedSlug.value = '';
   features.value = features.value.includes(id) ? features.value.filter((x) => x !== id) : [...features.value, id];
 }
 async function save(): Promise<void> {
-  if (!plan.value || saving.value) return;
+  if (!plan.value || saving.value || !variablesInput.value) return;
   saving.value = true;
   saveError.value = '';
   savedSlug.value = '';
-  try { savedSlug.value = (await saveProject(plan.value.options)).slug; }
+  try { savedSlug.value = (await saveProject({ ...plan.value.options, ...variablesInput.value })).slug; }
   catch (reason) { saveError.value = reason instanceof Error ? reason.message : '保存失败，请稍后重试。'; }
   finally { saving.value = false; }
 }
@@ -93,15 +95,18 @@ async function copy(): Promise<void> {
           </div>
           <label>本地创建命令</label>
           <div class="command"><code>{{ command }}</code><button @click="copy">复制</button></div>
+          <p v-if="variablesInput && Object.keys(variablesInput.templateVariables ?? {}).length">本地创建前，将以下公开配置保存为 template-values.json：</p>
+          <pre v-if="variablesInput && Object.keys(variablesInput.templateVariables ?? {}).length">{{ JSON.stringify(variablesInput.templateVariables, null, 2) }}</pre>
           <small role="status">{{ copyStatus || '需要先构建并连接本仓库 CLI；此操作不会直接写入浏览器所在设备。' }}</small>
           <div class="save-record">
-            <button class="save-button" type="button" :disabled="saving || !!savedSlug || !plan" @click="save">{{ saving ? '正在保存…' : savedSlug ? '项目配置已保存' : '保存项目配置到 MySQL' }}</button>
+            <button class="save-button" data-testid="project-create-submit" type="button" :disabled="saving || !!savedSlug || !plan || !variablesInput" @click="save">{{ saving ? '正在保存…' : savedSlug ? '项目配置已保存' : '保存项目配置到 MySQL' }}</button>
             <p v-if="saveError" class="form-error" role="alert">{{ saveError }}</p>
             <p v-if="savedSlug" class="form-success" role="status">项目记录已保存。<RouterLink :to="`/projects/${encodeURIComponent(savedSlug)}`">查看项目详情 →</RouterLink></p>
             <small v-if="!savedSlug && !saveError">需要后端 API 已连接，并完成数据库迁移。</small>
           </div>
           <details><summary>查看即将生成的文件</summary><ul><li v-for="file in plan?.files" :key="file">{{ file }}</li></ul></details>
         </section>
-        <div class="actions"><button v-if="step > 1" class="back" @click="step--">上一步</button><span></span><button v-if="step < 3" :disabled="step === 1 && !plan" @click="step++">继续 →</button><button v-else @click="step = 1; copyStatus = ''">创建另一个项目</button></div>
+        <TemplateVariablesForm v-show="step >= 2" :template-id="templateId" :features="features" @change="variablesInput = $event; savedSlug = ''" />
+        <div class="actions"><button v-if="step > 1" class="back" @click="step--">上一步</button><span></span><button v-if="step < 3" data-testid="project-create-continue" :disabled="step === 1 && !plan" @click="step++">继续 →</button><button v-else @click="step = 1; copyStatus = ''">创建另一个项目</button></div>
   </div>
 </template>

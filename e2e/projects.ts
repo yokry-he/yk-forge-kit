@@ -18,7 +18,17 @@ export async function createVueProject(page: Page): Promise<{ slug: string; name
   // existing optional AI configuration recommends another supported template.
   await page.getByTestId('beginner-template').selectOption('vue-web');
   await page.getByTestId('beginner-name').fill(name);
-  await page.getByRole('button', { name: '继续', exact: false }).click();
+  // Detection is asynchronous. Zero fields and valid defaults both become ready
+  // without extra input; an empty section has no height and is not visible.
+  // Authoring/validation errors must not be bypassed.
+  const variables = page.getByTestId('template-variables-form');
+  await expect(variables).toBeAttached();
+  await expect(variables).toHaveAttribute('aria-busy', 'false');
+  await expect(variables).toHaveAttribute('data-ready', 'true');
+  const next = page.getByTestId('beginner-continue');
+  await expect(next).toBeEnabled();
+  await next.click();
+  await expect(page.getByRole('heading', { name: '创建项目', exact: true })).toBeVisible();
   await assertNoCreateAlert(page);
   const isCreate = (request: { method(): string; url(): string }) =>
     request.method() === 'POST' && new URL(request.url()).pathname === '/api/v1/projects';
@@ -28,7 +38,7 @@ export async function createVueProject(page: Page): Promise<{ slug: string; name
   const responded = page.waitForResponse(response => isCreate(response.request()), { timeout: 20_000 })
     .catch(() => undefined);
   try {
-    await page.getByRole('button', { name: '创建项目配置', exact: true }).click();
+    await page.getByTestId('beginner-create').click();
     const request = await requested;
     if (!request) {
       await assertNoCreateAlert(page);

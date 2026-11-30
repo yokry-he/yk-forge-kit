@@ -5,7 +5,7 @@ import { dirname, join } from 'node:path';
 import { checkedPath, safeRelativePath, type LocalFsArtifactStore } from '@forgekit/artifact-store';
 import { AndroidArtifactSchema, AndroidSettingsSchema, AndroidJobInputSchema, type AndroidArtifact } from '@forgekit/contracts';
 import type { AndroidJobRow } from '@forgekit/db';
-import { renderProjectFiles } from '@forgekit/project-core';
+import { renderTemplateSource } from '@forgekit/project-core';
 import { CappedBuildLogs, redactBuildLog } from './build-logs';
 import { buildDockerArgs, removeWorkspace, type DockerRunnerOptions } from './docker-runner';
 import { DockerCli, type DockerCommand } from './docker-cli';
@@ -59,7 +59,7 @@ export class DockerAndroidRunner implements AndroidRunner {
         for (const dir of ['workspace', 'resources', 'unsigned', 'signed', 'publish']) await mkdir(join(work, dir), { mode: 0o700 });
         const workspace = join(work, 'workspace');
         // Same template-only source boundary as B09. No host paths, arbitrary Gradle or uploaded plugins.
-        const files = renderProjectFiles({ name: job.source.name, template: 'uniapp', features: job.source.features });
+        const files = await renderTemplateSource({ ...job.source, template: 'uniapp' });
         const manifest = JSON.parse(files['src/manifest.json']!) as Record<string, unknown>;
         Object.assign(manifest, { appid: settings.appId, versionName: settings.versionName, versionCode: String(settings.versionCode) });
         files['src/manifest.json'] = JSON.stringify(manifest);

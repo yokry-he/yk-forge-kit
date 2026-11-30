@@ -41,14 +41,17 @@ export class BuildRepository {
     const row: BuildRow = {
       ...input, target: input.target ?? 'h5', id: randomUUID(), number: 1, status: 'queued', queuedAt: now, startedAt: null,
       finishedAt: null, exitCode: null, errorMessage: null, artifactKey: null, artifactSize: null,
-      artifactSha256: null, logStorageKey: null, runnerInfo: null, diagnosis: null, createdAt: now, updatedAt: now,
+      artifactSha256: null, logStorageKey: null, runnerInfo: null, diagnosis: null, sourceSnapshot: null, createdAt: now, updatedAt: now,
     };
     BuildSchema.parse({ ...row, queuedAt: now.toISOString(), createdAt: now.toISOString(), updatedAt: now.toISOString() });
     return this.db.transaction(async (tx) => {
       // A parent row always exists, including when this is the project's first build.
-      const [project] = await tx.select({ id: projects.id }).from(projects)
+      const [project] = await tx.select().from(projects)
         .where(eq(projects.id, input.projectId)).for('update');
       if (!project) throw new BuildNotFoundError();
+      if (project.template !== input.template) throw new BuildTransitionError();
+      row.sourceSnapshot = { name: project.slug, template: project.template, features: project.features,
+        configuration: project.templateConfiguration };
       // READ COMMITTED avoids shared index-gap locks between different projects' first builds.
       const [last] = await tx.select({ number: builds.number }).from(builds)
         .where(eq(builds.projectId, input.projectId)).orderBy(desc(builds.number)).limit(1).for('update');

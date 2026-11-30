@@ -2,7 +2,7 @@
 export type ProjectFeature = 'theme' | 'router' | 'pinia';
 
 /** Registered template IDs. Add an ID here together with its definition in the registry. */
-export type ProjectTemplateId = 'vue-web' | 'vue-admin' | 'nuxt-site' | 'uniapp' | 'tauri-desktop';
+export type ProjectTemplateId = 'vue-web' | 'vue-admin' | 'nuxt-site' | 'uniapp' | 'tauri-desktop' | 'var-fixture';
 
 /** Delivery targets, aligned with the `targets` field in @forgekit/contracts. */
 export type ProjectTarget = 'web' | 'h5' | 'mobile' | 'miniapp' | 'desktop';
@@ -11,6 +11,10 @@ export type ProjectTarget = 'web' | 'h5' | 'mobile' | 'miniapp' | 'desktop';
 export type ProjectKind = 'web-app' | 'admin' | 'content-site' | 'full-stack' | 'miniapp' | 'mobile' | 'desktop';
 
 export interface ProjectOptions {
+  sampleId?: string | null;
+  templateVersion?: string;
+  templateDigest?: string;
+  templateVariables?: import('@forgekit/contracts').TemplateValues;
   name: string;
   template: ProjectTemplateId;
   features: ProjectFeature[];

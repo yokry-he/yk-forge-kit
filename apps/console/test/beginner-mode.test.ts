@@ -1,11 +1,13 @@
 // @vitest-environment jsdom
+import { getTemplateVariables } from '../src/api/template-variables';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import BeginnerModeView from '../src/views/BeginnerModeView.vue';
 import { classifyNeed, getBeginnerConfig, saveBeginnerConfig, deleteBeginnerConfig } from '../src/api/beginner';
 import { saveProject } from '../src/api/projects';
-import type { ProjectRecord } from '@forgekit/contracts';
+import type { ProjectRecord, TemplateDescriptor } from '@forgekit/contracts';
+vi.mock('../src/api/template-variables', () => ({ getTemplateVariables: vi.fn(async (templateId, features) => ({ templateId, sampleId: null, templateVersion: 'test-version', features, fileMapDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64), scannerVersion: 'b29-json-v1', groups: [], skippedFiles: 0 })) }));
 vi.mock('../src/api/beginner', () => ({ classifyNeed: vi.fn(), getBeginnerConfig: vi.fn(), saveBeginnerConfig: vi.fn(), deleteBeginnerConfig: vi.fn() }));
 vi.mock('../src/api/projects', () => ({ saveProject: vi.fn() }));
 enableAutoUnmount(afterEach);
@@ -31,16 +33,58 @@ beforeEach(() => {
 describe('新手模式向导', () => {
   it('describes a need, edits the suggestion, creates through the existing API and opens detail', async () => {
     const { wrapper, router } = await setup();
-    await wrapper.get('#beginner-need').setValue('公司官网');
+    expect(wrapper.get('[data-testid="beginner-page"]').exists()).toBe(true);
+    await wrapper.get('[data-testid="beginner-need"]').setValue('公司官网');
     await wrapper.get('form').trigger('submit'); await flushPromises();
     expect(classifyNeed).toHaveBeenCalledWith('公司官网'); expect(wrapper.text()).toContain('AI（ai）');
-    await wrapper.get('#beginner-name').setValue('edited-site');
-    const next = wrapper.findAll('button').find(b => b.text() === '继续 →')!;
+    expect(wrapper.get('[data-testid="beginner-template"]').element).toHaveProperty('value', 'nuxt-site');
+    await wrapper.get('[data-testid="beginner-name"]').setValue('edited-site');
+    expect(wrapper.get('[data-testid="template-variables-form"]').attributes('data-ready')).toBe('true');
+    expect(wrapper.findAll('.template-variables .el-form-item')).toHaveLength(0);
+    const next = wrapper.get('[data-testid="beginner-continue"]');
+    expect(next.attributes('disabled')).toBeUndefined();
     await next.trigger('click');
     expect(wrapper.text()).toContain('源码生成由现有本地 CLI 完成');
-    await wrapper.findAll('button').find(b => b.text() === '创建项目配置')!.trigger('click'); await flushPromises();
-    expect(saveProject).toHaveBeenCalledWith({ name: 'edited-site', template: 'nuxt-site', features: [], platforms: ['web'] });
+    await wrapper.get('[data-testid="beginner-create"]').trigger('click'); await flushPromises();
+    expect(saveProject).toHaveBeenCalledWith({ name: 'edited-site', template: 'nuxt-site', features: [], platforms: ['web'], sampleId: null, templateVersion: 'test-version', templateDigest: 'a'.repeat(64), templateVariables: {} });
     expect(router.currentRoute.value.path).toBe('/projects/company-site');
+  });
+  it.each([false, true])('waits for detection, then creates Vue Web with zero fields or valid defaults (defaults: %s)', async withDefaults => {
+    let resolveDetection!: (value: TemplateDescriptor) => void;
+    vi.mocked(getTemplateVariables).mockReturnValueOnce(new Promise(resolve => { resolveDetection = resolve; }));
+    vi.mocked(classifyNeed).mockResolvedValue({ templateId: 'vue-web', name: 'web-app', platforms: ['web'], source: 'keywords' });
+    const { wrapper, router } = await setup();
+    await wrapper.get('[data-testid="beginner-need"]').setValue('Vue Web 工具');
+    await wrapper.get('form').trigger('submit'); await flushPromises();
+    const form = wrapper.get('[data-testid="template-variables-form"]');
+    const next = wrapper.get('[data-testid="beginner-continue"]');
+    expect(form.attributes('aria-busy')).toBe('true');
+    expect(form.attributes('data-ready')).toBe('false');
+    expect(next.attributes('disabled')).toBeDefined();
+    expect(saveProject).not.toHaveBeenCalled();
+    resolveDetection({ templateId: 'vue-web', sampleId: null, templateVersion: 'test-version', features: [],
+      fileMapDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64), scannerVersion: 'b29-json-v1', skippedFiles: 0,
+      groups: withDefaults ? [{ name: 'app', fields: [{ path: 'app.name', label: '名称', type: 'string', required: true, default: '默认应用', occurrences: [] }] }] : [] });
+    await flushPromises();
+    expect(form.attributes('aria-busy')).toBe('false');
+    expect(form.attributes('data-ready')).toBe('true');
+    expect(next.attributes('disabled')).toBeUndefined();
+    await next.trigger('click');
+    await wrapper.get('[data-testid="beginner-create"]').trigger('click'); await flushPromises();
+    expect(saveProject).toHaveBeenCalledWith(expect.objectContaining({ template: 'vue-web', templateVariables: withDefaults ? { 'app.name': '默认应用' } : {} }));
+    expect(router.currentRoute.value.path).toBe('/projects/company-site');
+  });
+  it('renders zero-manifest dotted fields from detection without asking the classifier for variable names', async () => {
+    vi.mocked(getTemplateVariables).mockResolvedValueOnce({ templateId: 'nuxt-site', sampleId: null, templateVersion: 'test-version', features: [], fileMapDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64), scannerVersion: 'b29-json-v1', skippedFiles: 0,
+      groups: [{ name: 'app', fields: [{ path: 'app.naem', label: 'app.naem', type: 'string', required: true, occurrences: [] }] }] });
+    const { wrapper } = await setup();
+    await wrapper.get('#beginner-need').setValue('公司官网'); await wrapper.get('form').trigger('submit'); await flushPromises();
+    expect(wrapper.get('label[for="template-var-app.naem"]').text()).toContain('app.naem');
+    await wrapper.get('input[id="template-var-app.naem"]').setValue('用户填写'); await flushPromises();
+    await wrapper.findAll('button').find(b => b.text() === '继续 →')!.trigger('click');
+    await wrapper.findAll('button').find(b => b.text() === '创建项目配置')!.trigger('click'); await flushPromises();
+    expect(saveProject).toHaveBeenCalledWith(expect.objectContaining({ templateVariables: { 'app.naem': '用户填写' } }));
+    expect(classifyNeed).toHaveBeenCalledWith('公司官网'); wrapper.unmount();
   });
   it('shows keyword fallback and uncertainty, resets compatible platforms on template change', async () => {
     vi.mocked(classifyNeed).mockResolvedValue({ templateId: 'vue-web', name: 'web-app', platforms: ['web'], source: 'keywords', lowConfidence: true, warnings: ['请确认推荐'] });

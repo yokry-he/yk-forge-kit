@@ -1,4 +1,4 @@
-import type { BeginnerPlatform, RunnerInfo, BuildDiagnosis } from '@forgekit/contracts';
+import type { BeginnerPlatform, RunnerInfo, BuildDiagnosis, TemplateConfiguration, TemplateSourceSnapshot, TemplateDescriptor } from '@forgekit/contracts';
 import { bigint, boolean, index, int, json, mediumtext, mysqlEnum, mysqlTable, primaryKey, foreignKey, text, timestamp, uniqueIndex, varchar } from 'drizzle-orm/mysql-core';
 
 /** Initial metadata only; no user/auth schema is assumed at this stage. */
@@ -9,6 +9,7 @@ export const projects = mysqlTable('projects', {
   template: varchar('template', { length: 32 }).notNull().default('vue-web'),
   features: json('features').$type<Array<'theme' | 'router' | 'pinia'>>().notNull(),
   platforms: json('platforms').$type<BeginnerPlatform[]>(),
+  templateConfiguration: json('template_configuration').$type<TemplateConfiguration>(),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });
 
@@ -127,6 +128,7 @@ export const builds = mysqlTable('builds', {
   number: int('number', { unsigned: true }).notNull(),
   template: varchar('template', { length: 32 }).notNull(),
   sourceRef: varchar('source_ref', { length: 1024 }).notNull(),
+  sourceSnapshot: json('source_snapshot').$type<TemplateSourceSnapshot>(),
   status: mysqlEnum('status', ['queued', 'running', 'succeeded', 'failed', 'canceled', 'timed_out']).notNull().default('queued'),
   triggeredBy: varchar('triggered_by', { length: 36 }).notNull().references(() => users.id),
   queuedAt: timestamp('queued_at', { fsp: 3 }).notNull().defaultNow(),
@@ -389,7 +391,7 @@ export const androidJobs = mysqlTable('android_jobs', {
   id: varchar('id', { length: 36 }).primaryKey(),
   projectId: varchar('project_id', { length: 36 }).notNull(),
   settings: json('settings').$type<import('@forgekit/contracts').AndroidSettings>().notNull(),
-  source: json('source').$type<{ name: string; features: Array<'theme' | 'router' | 'pinia'> }>().notNull(),
+  source: json('source').$type<{ name: string; features: Array<'theme' | 'router' | 'pinia'>; configuration?: TemplateConfiguration | null }>().notNull(),
   input: json('input').$type<import('@forgekit/contracts').AndroidJobInput>().notNull(),
   status: mysqlEnum('status', ['queued', 'running', 'succeeded', 'failed']).notNull().default('queued'),
   triggeredBy: varchar('triggered_by', { length: 36 }).notNull(),
@@ -467,4 +469,19 @@ export const beginnerAiConfigs = mysqlTable('beginner_ai_configs', {
   model: varchar('model', { length: 128 }).notNull(),
   encryptedApiKey: text('encrypted_api_key').notNull(),
   updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow(),
+});
+
+/** Derived descriptors only; never contains submitted values. */
+export const templateScanCache = mysqlTable('template_scan_cache', {
+  cacheKey: varchar('cache_key', { length: 64 }).primaryKey(),
+  descriptor: json('descriptor').$type<TemplateDescriptor>().notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
+});
+export const templateConfigurationAudit = mysqlTable('template_configuration_audit', {
+  id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  projectId: varchar('project_id', { length: 36 }).notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  actorUserId: varchar('actor_user_id', { length: 36 }).notNull(),
+  revision: int('revision', { unsigned: true }).notNull(),
+  changedKeys: json('changed_keys').$type<string[]>().notNull(),
+  createdAt: timestamp('created_at').notNull().defaultNow(),
 });

@@ -1,3 +1,4 @@
+import { getTemplateVariables, getTemplateConfiguration, updateTemplateConfiguration } from '../src/api/template-variables';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { ProjectApiError, listProjects, saveProject } from '../src/api/projects';
 import { listProjectAssets, planProjectAsset, upgradeProjectAssetPlan } from '../src/api/project-assets';
@@ -126,5 +127,19 @@ describe('project API client', () => {
     expect(fetch).toHaveBeenNthCalledWith(2, '/api/v1/projects/my-app/invitations', expect.any(Object));
     expect(fetch).toHaveBeenNthCalledWith(3, '/api/v1/invitations/redeem', expect.objectContaining({ method: 'POST', body: JSON.stringify({ code: 'a'.repeat(43) }) }));
     expect(fetch).toHaveBeenNthCalledWith(4, '/api/v1/projects/my-app/invitations/invitation-id', expect.objectContaining({ method: 'DELETE' }));
+  });
+});
+
+describe('B29 template variables client', () => {
+  it('preserves explicit empty features and version/sample selection in discovery', async () => {
+    const fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ groups: [] }) }); vi.stubGlobal('fetch', fetch);
+    await getTemplateVariables('var-fixture', [], 'sample', 'version');
+    expect(fetch).toHaveBeenCalledWith('/api/v1/project-templates/var-fixture/variables?features=&sampleId=sample&version=version', expect.anything());
+  });
+  it('reads empty legacy configuration and sends values with the expected revision', async () => {
+    const fetch = vi.fn().mockResolvedValueOnce({ ok: true, text: async () => '' }).mockResolvedValueOnce({ ok: true, json: async () => ({ revision: 2 }) }); vi.stubGlobal('fetch', fetch);
+    expect(await getTemplateConfiguration('demo')).toBeNull();
+    await updateTemplateConfiguration('demo', 1, { 'app.name': '公开值' });
+    expect(fetch).toHaveBeenLastCalledWith('/api/v1/projects/demo/template-configuration', expect.objectContaining({ method: 'PUT', body: JSON.stringify({ revision: 1, templateVariables: { 'app.name': '公开值' } }) }));
   });
 });

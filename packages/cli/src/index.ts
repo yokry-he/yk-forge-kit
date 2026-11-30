@@ -3,7 +3,7 @@ import { existsSync } from 'node:fs';
 import { createHash } from 'node:crypto';
 import { lstat, mkdir, mkdtemp, readFile, rename, rm, writeFile } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
-import { createProjectPlan, getProjectTemplate, listProjectTemplates, renderProjectFiles, ProjectValidationError, type ProjectFeature, type ProjectTemplateId } from '@forgekit/project-core';
+import { createProjectPlan, getProjectTemplate, listProjectTemplates, renderPinnedProjectFiles, resolveTemplateVariables, validateTemplateValues, TemplateVariableError, ProjectValidationError, type ProjectFeature, type ProjectTemplateId } from '@forgekit/project-core';
 import type { AssetVerificationReceipt } from '@forgekit/contracts';
 import {
   listAssets, parseAssetLock, planAssetInstall, planAssetUpgrade, planAssetUninstall,
@@ -157,13 +157,13 @@ async function assetCommand(args: string[]): Promise<void> {
 async function createProject(args: string[]): Promise<void> {
   const name = args[0];
   if (!name || name.startsWith('--')) throw new ProjectValidationError('请提供项目名称，例如：forgekit create my-app');
-  const allowedFlags = new Set(['--template', '--features', '--dir']);
+  const allowedFlags = new Set(['--template', '--features', '--dir', '--sample', '--template-version', '--vars-file']);
   const flags = new Map<string, string>();
   for (let index = 1; index < args.length; index += 2) {
     const key = args[index];
     const value = args[index + 1];
     if (!key || !allowedFlags.has(key) || !value || value.startsWith('--') || flags.has(key)) {
-      throw new ProjectValidationError('无效参数。支持 --template、--features 和 --dir，且每个参数只能出现一次。');
+      throw new ProjectValidationError('无效参数。支持 --template、--features、--dir、--sample、--template-version 和 --vars-file，且每个参数只能出现一次。');
     }
     flags.set(key, value);
   }
@@ -176,6 +176,37 @@ async function createProject(args: string[]): Promise<void> {
   const features = featureArg === undefined ? [...template.defaultFeatures]
     : featureArg === 'none' ? [] : featureArg.split(',').filter(Boolean) as ProjectFeature[];
   const plan = createProjectPlan({ name, template: template.id as ProjectTemplateId, features });
+  let templateVariables: unknown = {};
+  const varsFile = flags.get('--vars-file');
+  if (varsFile) {
+    const path = resolve(varsFile), stat = await lstat(path);
+    if (!stat.isFile() || stat.isSymbolicLink() || stat.size > 65536) throw new ProjectValidationError('变量文件须为不超过 64 KiB 的普通 JSON 文件。');
+    try { templateVariables = JSON.parse(await readFile(path, 'utf8')); }
+    catch { throw new ProjectValidationError('变量文件不是有效 JSON。'); }
+  }
+  const selection = { ...plan.options, ...(flags.has('--sample') ? { sampleId: flags.get('--sample') } : {}),
+    ...(flags.has('--template-version') ? { templateVersion: flags.get('--template-version') } : {}) };
+  const descriptor = await resolveTemplateVariables(selection);
+  try { templateVariables = validateTemplateValues(descriptor.groups, templateVariables); }
+  catch (error) {
+    if (!(error instanceof TemplateVariableError) || error.code !== 'missing_keys' || !process.stdin.isTTY || !process.stdout.isTTY) throw error;
+    const { createInterface } = await import('node:readline/promises');
+    const prompt = createInterface({ input: process.stdin, output: process.stdout });
+    const values = { ...templateVariables as Record<string, string | number | boolean> };
+    try {
+      console.log('模板变量将作为公开配置写入源码，请勿填写凭证。');
+      for (const path of error.paths) {
+        const field = descriptor.groups.flatMap(group => group.fields).find(field => field.path === path)!;
+        const answer = await prompt.question(`${field.label} (${path})：`);
+        if (field.type === 'number' || field.type === 'boolean') {
+          try { values[path] = JSON.parse(answer) as number | boolean; } catch { throw new ProjectValidationError(`字段格式无效：${path}`); }
+        } else values[path] = answer;
+      }
+      templateVariables = validateTemplateValues(descriptor.groups, values);
+    } finally { prompt.close(); }
+  }
+  const rendered = await renderPinnedProjectFiles({ ...selection, templateVersion: descriptor.templateVersion,
+    templateDigest: descriptor.fileMapDigest, templateVariables: templateVariables as import('@forgekit/contracts').TemplateValues });
   const parent = resolve(flags.get('--dir') ?? process.cwd());
   const target = join(parent, plan.options.name);
   if (existsSync(target)) throw new ProjectValidationError(`目标目录已存在：${target}`);
@@ -183,7 +214,7 @@ async function createProject(args: string[]): Promise<void> {
   // Stage beside the destination so that the final rename is atomic on one filesystem.
   const staging = await mkdtemp(join(parent, '.forgekit-'));
   try {
-    for (const [path, contents] of Object.entries(renderProjectFiles(plan.options))) {
+    for (const [path, contents] of Object.entries(rendered)) {
       const output = join(staging, path);
       await mkdir(dirname(output), { recursive: true });
       await writeFile(output, contents, { flag: 'wx' });
@@ -207,7 +238,7 @@ const [command] = process.argv.slice(2);
 if (command === 'version' || command === '--version') {
   console.log('YKForgeKit CLI 0.0.0');
 } else if (command === 'help' || command === '--help' || !command) {
-  console.log('YKForgeKit CLI\n\nCommands:\n  templates\n  create <name> [--template vue-web] [--features theme,router,pinia|none] [--dir parent-directory]\n  asset list\n  asset plan/add <id> [--dir project-directory]\n  asset verify <id> [--dir project-directory] [--json]\n  asset upgrade/remove <id> [--dir project-directory] [--dry-run] [--yes]\n  version\n  help');
+  console.log('YKForgeKit CLI\n\nCommands:\n  templates\n  create <name> [--template vue-web] [--features theme,router,pinia|none] [--dir parent-directory] [--vars-file values.json] [--sample id] [--template-version version]\n  asset list\n  asset plan/add <id> [--dir project-directory]\n  asset verify <id> [--dir project-directory] [--json]\n  asset upgrade/remove <id> [--dir project-directory] [--dry-run] [--yes]\n  version\n  help');
 } else if (command === 'templates') {
   printTemplates();
 } else if (command === 'create') {

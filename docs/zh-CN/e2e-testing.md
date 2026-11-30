@@ -16,6 +16,8 @@ pnpm e2e
 
 Linux 缺少浏览器系统库时，先由有权限的用户运行 `pnpm exec playwright install --with-deps chromium`。测试自身的类型检查为 `pnpm e2e:typecheck`，仅列出测试可运行 `pnpm e2e --list`。`pnpm e2e:test:privacy` 无需本机栈或账号，用哨兵凭据检查失败 SSE console 位置、操作错误与凭证字段的报告脱敏；该回归检查也在 E2E CI job 中执行。
 
+`pnpm e2e projects.spec.ts` 使用 Chromium 和页面/API 桩直接验证创建 helper，无需本机栈或账号；覆盖检测完成后隐藏的零字段表单与可见的默认值字段。helper 等待表单挂载、`aria-busy="false"` 和 `data-ready="true"`，再确认继续按钮可用；不要求空表单可见。这些回归测试也包含在 `pnpm e2e` 中。
+
 可设置 `PLAYWRIGHT_BROWSERS_PATH="$PWD/.playwright-browsers"` 使用仓库下的本地浏览器缓存（安装和运行时须保持一致）；该目录以及本地 `.corepack/`、`.corepack-home/`、`.cache/` 均已忽略，不得提交。
 
 测试账号通过环境变量提供，任选其一：
@@ -36,6 +38,8 @@ Linux 缺少浏览器系统库时，先由有权限的用户运行 `pnpm exec pl
 3. 登录态用户中心、项目列表、手动创建、新手向导、资产中心、项目详情及主导航烟测；未捕获的页面异常和应用 console error 导致失败。忽略浏览器资源加载噪声与 Vite 连接噪声，页面关键内容仍须通过断言。
 
 三个测试单进程顺序执行，无自动重试；单次成功构建最多等待 5 分钟，套件总上限 9 分钟。可用 Playwright 的 `--grep` 单独运行任一流程。项目与构建记录保留用于排查；测试反复运行会增加本机测试数据库与制品数据，请仅使用可丢弃的开发环境并按既有管理流程清理。已有普通账号的可选 AI 设置可能参与推荐，向导确认时会明确选择 Vue Web；新建账号默认使用关键词推荐。
+
+新手创建继续使用普通 `vue-web` 模板。创建 helper 等待变量表单结束检测且配置有效后再继续：零字段无需填写，有字段且默认值合法时直接使用默认值；不依赖 `var-fixture`，也不绕过检测或校验错误。
 
 创建 helper 在点击前监听 `POST /api/v1/projects`，分别检查 10 秒内发出请求、20 秒内收到响应，并在 HTTP 失败时报告状态与脱敏响应体、附带页面错误提示。详情路由及标题使用 API 返回的 slug/name，不假设输入名等于 slug。创建只保存配置，不等待 CLI；源码准备与真实 Docker 构建由后续构建流程验证。
 

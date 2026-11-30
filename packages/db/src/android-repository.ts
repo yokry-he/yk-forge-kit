@@ -42,7 +42,7 @@ export class AndroidRepository {
       const [busy] = await tx.select({ id: androidJobs.id }).from(androidJobs).where(and(eq(androidJobs.projectId, projectId), inArray(androidJobs.status, ['queued', 'running']))).limit(1);
       if (project?.template !== 'uniapp' || !config || (input.buildType === 'release' && !config.encryptedSigning) || busy) throw new AndroidConflictError();
       const now = new Date();
-      const row: AndroidJobRow = { id: randomUUID(), projectId, settings: config.settings, source: { name: project.slug, features: project.features }, input,
+      const row: AndroidJobRow = { id: randomUUID(), projectId, settings: config.settings, source: { name: project.slug, features: project.features, configuration: project.templateConfiguration }, input,
         triggeredBy: actor, status: 'queued', errorCode: null, artifactKey: null, artifact: null, createdAt: now, updatedAt: now, startedAt: null, finishedAt: null };
       await tx.insert(androidJobs).values(row);
       await tx.insert(androidAudit).values({ projectId, jobId: row.id, actorUserId: actor, action: 'triggered' }); return row;

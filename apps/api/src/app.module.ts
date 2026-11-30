@@ -1,3 +1,4 @@
+import { ProjectTemplatesController } from './project-templates.controller';
 import { BeginnerController } from './beginner.controller';
 import { BeginnerService } from './beginner.service';
 import { BeginnerAiClient, OpenAiCompatibleBeginnerClient } from './beginner-ai';
@@ -67,7 +68,7 @@ import { InvitationRateLimiter } from './invitation-rate-limiter';
 import { IdentityAccountsService } from './identity-accounts.service';
 
 @Module({
-  controllers: [BeginnerController, AlipayController, AlipayStreamsController, AndroidController, AndroidStreamsController, WeappController, WeappStreamsController, RuntimeLogsController, RuntimeStreamsController, EnvironmentVariablesController, DomainsController, DomainStreamsController, DeploysController, DeployStreamsController, PreviewLinksController, BuildStreamsController, BuildsController, HealthController, ReadyController, ProjectsController, ProjectAssetsController, ProjectMembersController, ProjectInvitationsController, InvitationRedemptionController, AuthController],
+  controllers: [ProjectTemplatesController, BeginnerController, AlipayController, AlipayStreamsController, AndroidController, AndroidStreamsController, WeappController, WeappStreamsController, RuntimeLogsController, RuntimeStreamsController, EnvironmentVariablesController, DomainsController, DomainStreamsController, DeploysController, DeployStreamsController, PreviewLinksController, BuildStreamsController, BuildsController, HealthController, ReadyController, ProjectsController, ProjectAssetsController, ProjectMembersController, ProjectInvitationsController, InvitationRedemptionController, AuthController],
   providers: [BeginnerService, { provide: BeginnerAiClient, useClass: OpenAiCompatibleBeginnerClient }, AlipayService, AlipayQueueService, AlipayStreamsService, AlipayStreamTickets, AndroidService, AndroidQueueService, AndroidStreamsService, AndroidStreamTickets, WeappService, WeappQueueService, WeappStreamsService, WeappStreamTickets, RuntimeLogsService, RuntimeLogQueueService, RuntimeStreamTickets, RuntimeStreamsService, EnvironmentVariablesService, DomainsService, DomainQueueService, DomainStreamsService, DomainStreamTickets, DeploysService, DeployQueueService, DeployStreamsService, DeployStreamTickets, PreviewLinksService, PreviewArtifactsService, BuildStreamsService, BuildStreamTickets, BuildsService, BuildQueueService, DatabaseService, IdentityAccountsService, ProjectsService, ProjectAssetsService, ProjectMembersService, ProjectInvitationsService, InvitationRateLimiter, AuthService, ProjectApiGuard],
 })
 export class AppModule {}

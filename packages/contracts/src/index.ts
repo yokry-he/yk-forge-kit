@@ -23,6 +23,7 @@ export interface ProjectRecord {
   template: string;
   features: Array<'theme' | 'router' | 'pinia'>;
   platforms?: import('./beginner').BeginnerPlatform[] | null;
+  templateConfiguration?: import('./template-variables').TemplateConfiguration | null;
   createdAt: string;
 }
 
@@ -104,3 +105,5 @@ export * from './android';
 export * from './alipay';
 
 export * from './beginner';
+
+export * from './template-variables';

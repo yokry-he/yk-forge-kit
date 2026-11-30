@@ -14,6 +14,7 @@ import { listProjectMembers } from '../src/api/project-members';
 import { getTemplateVisual } from '../src/utils/template-visuals';
 import { projectFeatureLinks } from '../src/utils/project-features';
 
+vi.mock('../src/api/template-variables', () => ({ getTemplateVariables: vi.fn(async (templateId, features) => ({ templateId, sampleId: null, templateVersion: 'test-version', features, fileMapDigest: 'a'.repeat(64), schemaDigest: 'b'.repeat(64), scannerVersion: 'b29-json-v1', groups: [], skippedFiles: 0 })) }));
 vi.mock('../src/api/projects', () => ({ getProject: vi.fn(), listProjects: vi.fn(), saveProject: vi.fn() }));
 vi.mock('../src/api/project-assets', () => ({ listProjectAssets: vi.fn(), planProjectAsset: vi.fn(), upgradeProjectAssetPlan: vi.fn() }));
 vi.mock('../src/api/project-members', () => ({ listProjectMembers: vi.fn(), updateProjectMemberRole: vi.fn() }));

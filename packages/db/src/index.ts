@@ -49,3 +49,4 @@ export * from './alipay-repository';
 export * from './alipay-log-repository';
 
 export * from './beginner-repository';
+export * from './template-configuration-repository';

@@ -1,13 +1,15 @@
 import { randomUUID } from 'node:crypto';
-import { Inject, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { externalIdentities, projectMemberships, projects } from '@forgekit/db';
+import { externalIdentities, projectMemberships, projects, templateConfigurationAudit, TemplateConfigurationRepository, TemplateConfigurationConflict } from '@forgekit/db';
 import { canAccessProject, type ProjectPermission } from '@forgekit/identity-core';
 import { DatabaseService } from './database.service';
 import type { ProjectAuthContext } from './project-auth-context';
 import { IdentityAccountsService, identityMatches } from './identity-accounts.service';
 
-import type { ProjectOptions } from '@forgekit/project-core';
+import { resolveTemplateConfiguration, resolveTemplateVariables, type ProjectOptions } from '@forgekit/project-core';
+import { TemplateConfigurationUpdateSchema, type TemplateConfiguration } from '@forgekit/contracts';
+import { templateVariablesError } from './template-variables-error';
 
 export type CreateProjectInput = ProjectOptions & { platforms?: import('@forgekit/contracts').BeginnerPlatform[] };
 
@@ -17,6 +19,12 @@ export class ProjectsService {
     @Inject(IdentityAccountsService) private readonly identities: IdentityAccountsService = new IdentityAccountsService(database)) {}
 
   async create(input: CreateProjectInput, auth: ProjectAuthContext) {
+    let configuration: TemplateConfiguration;
+    try {
+      const descriptor = await resolveTemplateVariables(input);
+      if (descriptor.groups.length && (!input.templateVersion || !input.templateDigest)) throw new BadRequestException('请先加载模板变量表单并提交模板版本与摘要。');
+      configuration = await resolveTemplateConfiguration(input);
+    } catch (error) { templateVariablesError(error); }
     const db = this.database.db;
     const ownerId = auth.mode === 'oidc' ? await this.ensureUser(auth) : null;
     try {
@@ -24,9 +32,10 @@ export class ProjectsService {
         const projectId = randomUUID();
         await tx.insert(projects).values({
           id: projectId, slug: input.name, name: input.name,
-          template: input.template, features: input.features, platforms: input.platforms,
+          template: input.template, features: input.features, platforms: input.platforms, templateConfiguration: configuration,
         });
         if (ownerId) await tx.insert(projectMemberships).values({ projectId, userId: ownerId, role: 'owner' });
+        await tx.insert(templateConfigurationAudit).values({ projectId, actorUserId: ownerId ?? 'local', revision: 1, changedKeys: Object.keys(configuration.templateVariables).sort() });
       });
     } catch (error) {
       // mysql2 errors may be wrapped by Drizzle. Only translate the known unique constraint error.
@@ -34,6 +43,34 @@ export class ProjectsService {
       throw error;
     }
     return this.findBySlug(input.name, auth);
+  }
+
+  async templateConfiguration(slug: string, auth: ProjectAuthContext) {
+    const project = await this.findBySlug(slug, auth);
+    const configuration = project.templateConfiguration;
+    if (!configuration) return null;
+    try {
+      const descriptor = await resolveTemplateVariables({ name: project.slug, template: project.template as ProjectOptions['template'], features: project.features, ...configuration });
+      if (descriptor.schemaDigest !== configuration.schemaDigest) throw new ConflictException('模板字段版本不匹配。');
+      return { configuration, descriptor };
+    } catch (error) { templateVariablesError(error); }
+  }
+
+  async updateTemplateConfiguration(slug: string, input: unknown, auth: ProjectAuthContext) {
+    const project = await this.findBySlug(slug, auth, 'project:update');
+    const parsed = TemplateConfigurationUpdateSchema.safeParse(input);
+    if (!parsed.success) throw new BadRequestException('模板配置或修订号格式无效。');
+    if (!project.templateConfiguration || project.templateConfiguration.revision !== parsed.data.revision) throw new ConflictException('模板配置已变化，请刷新后重试。');
+    const actor = auth.mode === 'oidc' ? await this.findUserId(auth) : 'local';
+    if (!actor) throw new ForbiddenException('项目成员身份不存在。');
+    try {
+      const configuration = await resolveTemplateConfiguration({ name: project.slug, template: project.template as ProjectOptions['template'], features: project.features,
+        ...project.templateConfiguration, templateVariables: parsed.data.templateVariables }, parsed.data.revision + 1);
+      return await new TemplateConfigurationRepository(this.database.db).update(project.id, parsed.data.revision, configuration, actor);
+    } catch (error) {
+      if (error instanceof TemplateConfigurationConflict) throw new ConflictException(error.message);
+      templateVariablesError(error);
+    }
   }
 
   async list(auth: ProjectAuthContext) {

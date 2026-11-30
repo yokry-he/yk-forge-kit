@@ -3,13 +3,15 @@ import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { listProjectTemplates, renderProjectFiles } from '@forgekit/project-core';
+import { listProjectTemplates, renderPinnedProjectFiles } from '@forgekit/project-core';
 
 const cli = resolve('dist/index.js');
 let root: string;
+const fixtureValues = { 'app.message': '非默认示例文案', 'app.name': '自定义标题', 'display.count': 0, 'display.enabled': false, 'display.theme': 'dark' };
+const fixtureArgs = (id: string) => id === 'var-fixture' ? ['--vars-file', join(root, 'values.json')] : [];
 const run = (...args: string[]) => spawnSync(process.execPath, [cli, ...args], { encoding: 'utf8' });
 
-beforeAll(async () => { root = await mkdtemp(join(tmpdir(), 'forgekit-templates-')); });
+beforeAll(async () => { root = await mkdtemp(join(tmpdir(), 'forgekit-templates-')); await writeFile(join(root, 'values.json'), JSON.stringify(fixtureValues)); });
 afterAll(async () => { if (root) await rm(root, { recursive: true, force: true }); });
 
 describe('CLI template selection', () => {
@@ -29,19 +31,19 @@ describe('CLI template selection', () => {
   it('creates each template with its default features', async () => {
     for (const template of listProjectTemplates()) {
       const name = `tpl-${template.id}`;
-      const result = run('create', name, '--template', template.id, '--dir', root);
+      const result = run('create', name, '--template', template.id, '--dir', root, ...fixtureArgs(template.id));
       expect(result.status, result.stderr).toBe(0);
       const pkg = JSON.parse(await readFile(join(root, name, 'package.json'), 'utf8')) as { name: string; scripts: Record<string, string> };
       expect(pkg.name).toBe(name);
       expect(pkg.scripts.build).toBeTruthy();
-      const files = renderProjectFiles({ name, template: template.id, features: template.defaultFeatures });
+      const files = await renderPinnedProjectFiles({ name, template: template.id, features: template.defaultFeatures, ...(template.id === 'var-fixture' ? { templateVariables: fixtureValues } : {}) });
       for (const path of Object.keys(files)) {
         const content = await readFile(join(root, name, path), 'utf8');
         expect(content, path).toBe(files[path]);
         expect(content, path).not.toContain('__PROJECT_NAME__');
       }
     }
-  });
+  }, 20_000);
 });
 
 /**
@@ -52,7 +54,7 @@ describe.skipIf(process.env.FORGEKIT_TEMPLATE_SMOKE !== '1')('generated project 
   for (const template of listProjectTemplates()) {
     it(`installs and builds ${template.id}`, async () => {
       const name = `smoke-${template.id}`;
-      expect(run('create', name, '--template', template.id, '--dir', root).status).toBe(0);
+      expect(run('create', name, '--template', template.id, '--dir', root, ...fixtureArgs(template.id)).status).toBe(0);
       const dir = join(root, name);
       if (template.id === 'nuxt-site') {
         // Oldest post is absent from the home page; explicit prerender routes must still include it.
@@ -64,6 +66,13 @@ describe.skipIf(process.env.FORGEKIT_TEMPLATE_SMOKE !== '1')('generated project 
       expect(install.status, `${install.error ?? ''}\n${install.stdout}${install.stderr}`).toBe(0);
       const build = pnpm('run', 'build');
       expect(build.status, `${build.error ?? ''}\n${build.stdout}${build.stderr}`).toBe(0);
+      if (template.id === 'var-fixture') {
+        expect(JSON.parse(await readFile(join(dir, 'src/template-config.json'), 'utf8'))).toMatchObject({ title: '自定义标题', message: '非默认示例文案', count: 0, enabled: false, theme: 'dark' });
+        expect(await readFile(join(dir, 'src/App.vue'), 'utf8')).toContain('{{ config.title }}');
+        const { readdir } = await import('node:fs/promises');
+        const bundle = (await Promise.all((await readdir(join(dir, 'dist/assets'))).filter(p => p.endsWith('.js')).map(p => readFile(join(dir, 'dist/assets', p), 'utf8')))).join('');
+        expect(bundle).toContain('非默认示例文案');
+      }
       if (template.id === 'tauri-desktop') {
         expect(await readFile(join(dir, 'dist/index.html'), 'utf8')).toContain('<div id="app">');
         expect(await readFile(join(dir, '.github/workflows/release-desktop.yml'), 'utf8')).toContain('matrix:');
@@ -127,4 +136,23 @@ describe.skipIf(process.env.FORGEKIT_TEMPLATE_SMOKE !== '1')('generated project 
       }
     }, 1_500_000);
   }
+});
+
+describe('B29 CLI public variable input', () => {
+  it('fails noninteractively with missing keys, rejects stale versions and unsupported samples', () => {
+    const missing = run('create', 'missing-vars', '--template', 'var-fixture', '--dir', root);
+    expect(missing.status).toBe(1); expect(missing.stderr).toContain('missing_keys'); expect(missing.stderr).toContain('app.message');
+    expect(run('create', 'old-vars', '--template', 'var-fixture', '--template-version', 'old', '--vars-file', join(root, 'values.json'), '--dir', root).stderr).toContain('version_conflict');
+    expect(run('create', 'sample-vars', '--sample', 'company-site', '--dir', root).stderr).toContain('unsupported_sample');
+  });
+  it('rejects unknown keys and malformed JSON without echoing values or creating a destination', async () => {
+    const file = join(root, 'invalid-values.json');
+    await writeFile(file, JSON.stringify({ 'app.typo': 'do-not-echo-value' }));
+    const unknown = run('create', 'unknown-vars', '--template', 'var-fixture', '--vars-file', file, '--dir', root);
+    expect(unknown.status).toBe(1); expect(unknown.stderr).toContain('unknown_keys'); expect(unknown.stderr).not.toContain('do-not-echo-value');
+    await writeFile(file, '{not-json-do-not-echo}');
+    const malformed = run('create', 'malformed-vars', '--template', 'var-fixture', '--vars-file', file, '--dir', root);
+    expect(malformed.status).toBe(1); expect(malformed.stderr).toContain('不是有效 JSON'); expect(malformed.stderr).not.toContain('do-not-echo');
+    await expect(readFile(join(root, 'unknown-vars/package.json'), 'utf8')).rejects.toMatchObject({ code: 'ENOENT' });
+  });
 });

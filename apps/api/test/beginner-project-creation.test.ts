@@ -1,6 +1,6 @@
 import 'reflect-metadata';
 import { describe, expect, it, vi } from 'vitest';
-import { projects, projectMemberships } from '@forgekit/db';
+import { projects, projectMemberships, templateConfigurationAudit } from '@forgekit/db';
 import { ProjectsController } from '../src/projects.controller';
 import { ProjectsService } from '../src/projects.service';
 import type { DatabaseService } from '../src/database.service';
@@ -20,6 +20,7 @@ describe('B21 reuses project creation', () => {
     expect(writes).toEqual([
       { table: projects, row: expect.objectContaining({ name: 'my-miniapp', template: 'uniapp', features: [], platforms: ['weapp', 'alipay'] }) },
       { table: projectMemberships, row: expect.objectContaining({ userId: 'actor-uuid', role: 'owner' }) },
+      { table: templateConfigurationAudit, row: expect.objectContaining({ actorUserId: 'actor-uuid', revision: 1, changedKeys: [] }) },
     ]);
     expect(transaction).toHaveBeenCalledOnce(); expect(find).toHaveBeenCalledWith('my-miniapp', auth);
     expect(result).toEqual({ slug: 'my-miniapp' });

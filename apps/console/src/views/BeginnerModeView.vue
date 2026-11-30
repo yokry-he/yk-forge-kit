@@ -1,20 +1,24 @@
 <script setup lang="ts">
+import TemplateVariablesForm from '../components/TemplateVariablesForm.vue';
+import type { ProjectOptions } from '@forgekit/project-core';
 import TemplateIdentity from '../components/TemplateIdentity.vue';
 import { computed, onMounted, onUnmounted, ref } from 'vue';
 import { RouterLink, useRouter } from 'vue-router';
-import { BeginnerNameSchema, DEFAULT_AI_CONFIG, beginnerDefaults, beginnerPlatforms, type BeginnerPlatform, type BeginnerResult, type BeginnerTemplate } from '@forgekit/contracts';
+import { BeginnerNameSchema, BeginnerTemplateSchema, DEFAULT_AI_CONFIG, beginnerDefaults, beginnerPlatforms, type BeginnerPlatform, type BeginnerResult, type BeginnerTemplate } from '@forgekit/contracts';
 import { ElForm, ElFormItem, ElInput } from 'element-plus';
 import { getTemplateVisual } from '../utils/template-visuals';
 import { getProjectTemplate, listProjectTemplates } from '@forgekit/project-core';
 import { saveProject } from '../api/projects';
 import { classifyNeed, getBeginnerConfig, saveBeginnerConfig, deleteBeginnerConfig } from '../api/beginner';
 
+const variablesInput = ref<Pick<ProjectOptions, 'templateVersion' | 'templateDigest' | 'templateVariables' | 'sampleId'>>();
+const selectedFeatures = computed(() => [...(getProjectTemplate(templateId.value)?.defaultFeatures ?? [])]);
 const router = useRouter();
 const step = ref(1), description = ref(''), busy = ref(false), error = ref('');
 const result = ref<BeginnerResult>();
 const templateId = ref<BeginnerTemplate>('vue-web'), name = ref(''), platforms = ref<BeginnerPlatform[]>(['web']);
 const corrected = ref(false);
-const templates = listProjectTemplates();
+const templates = listProjectTemplates().filter(template => BeginnerTemplateSchema.safeParse(template.id).success);
 const allowed = computed(() => beginnerPlatforms[templateId.value]);
 const valid = computed(() => BeginnerNameSchema.safeParse(name.value).success && platforms.value.length > 0 && platforms.value.every(p => allowed.value.includes(p)));
 const uncertain = computed(() => result.value?.lowConfidence || corrected.value);
@@ -36,11 +40,11 @@ function changeTemplate() {
   corrected.value = true;
 }
 async function create() {
-  if (busy.value || !valid.value) return;
+  if (busy.value || !valid.value || !variablesInput.value) return;
   busy.value = true; error.value = '';
   try {
     const project = await saveProject({ name: name.value, template: templateId.value,
-      features: [...(getProjectTemplate(templateId.value)?.defaultFeatures ?? [])], platforms: [...platforms.value] });
+      ...variablesInput.value, features: selectedFeatures.value, platforms: [...platforms.value] });
     if (active) await router.push(`/projects/${encodeURIComponent(project.slug)}`);
   } catch { if (active) error.value = '创建失败，请检查项目名是否重复、登录和后端连接后重试。'; }
   finally { if (active) busy.value = false; }
@@ -84,6 +88,7 @@ async function updateConfig(remove = false) {
     <div class="steps" aria-label="新手模式步骤">
       <div v-for="(label, i) in ['一句话需求', '确认推荐', '创建项目']" :key="label" :class="{ selected: step === i + 1, done: step > i + 1 }" :aria-current="step === i + 1 ? 'step' : undefined"><em>{{ i + 1 }}</em>{{ label }}</div>
     </div>
+    <TemplateVariablesForm v-if="step >= 2" :template-id="templateId" :features="selectedFeatures" @change="variablesInput = $event" />
     <form v-if="step === 1" class="panel" @submit.prevent="classify">
       <h2>你想做什么？</h2>
       <label for="beginner-need">一句话需求 / What would you like to build?</label>
@@ -106,13 +111,13 @@ async function updateConfig(remove = false) {
         <label v-for="platform in allowed" :key="platform" class="choice"><input v-model="platforms" type="checkbox" :value="platform" />{{ platform }}</label>
       </fieldset>
       <small>平台会保存在项目配置中；构建、签名与发布需要后续单独配置。</small>
-      <div class="actions"><button type="button" class="back" @click="step = 1">上一步</button><button type="button" :disabled="!valid" @click="step = 3">继续 →</button></div>
+      <div class="actions"><button type="button" class="back" @click="step = 1">上一步</button><button type="button" data-testid="beginner-continue" :disabled="!valid || !variablesInput" @click="step = 3">继续 →</button></div>
     </section>
     <section v-else class="panel" aria-labelledby="create-heading">
       <h2 id="create-heading">创建项目</h2>
       <div class="summary"><div><span>名称</span><strong>{{ name }}</strong></div><div><span>模板</span><strong><TemplateIdentity :template="templateId" /></strong></div><div><span>目标平台</span><strong>{{ platforms.join('、') }}</strong></div></div>
       <p>保存项目配置，成功后打开项目详情。源码生成由现有本地 CLI 完成。</p>
-      <div class="actions"><button type="button" class="back" :disabled="busy" @click="step = 2">上一步</button><button type="button" :disabled="busy || !valid" @click="create">{{ busy ? '正在创建…' : '创建项目配置' }}</button></div>
+      <div class="actions"><button type="button" class="back" :disabled="busy" @click="step = 2">上一步</button><button type="button" data-testid="beginner-create" :disabled="busy || !valid || !variablesInput" @click="create">{{ busy ? '正在创建…' : '创建项目配置' }}</button></div>
     </section>
     <p v-if="error" class="form-error" role="alert">{{ error }}</p>
     <details class="panel ai-config"><summary>AI 配置（可选，自备 API Key）</summary>

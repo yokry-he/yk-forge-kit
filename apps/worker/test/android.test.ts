@@ -1,3 +1,4 @@
+import { resolveTemplateConfiguration } from '@forgekit/project-core';
 import { randomBytes, randomUUID, createHash } from 'node:crypto';
 import { chmod, mkdtemp, mkdir, writeFile, readFile, readdir, rm, stat, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -83,6 +84,8 @@ describe('B18 Docker adapter', () => {
   it.each(['success', 'failed', 'symlink', 'cleanup-failed', 'abort', 'restricted-000', 'restricted-0555', 'workspace-cleanup-failed'] as const)('runs isolated phases, verifies artifact metadata and cleans containers: %s', async mode => {
     vi.spyOn(process, 'getuid').mockReturnValue(1000); vi.spyOn(process, 'getgid').mockReturnValue(1000);
     const root = await mkdtemp(join(tmpdir(), 'b18-runner-')), controller = new AbortController();
+    const configuration = await resolveTemplateConfiguration({ name: job.source.name, template: 'uniapp', features: [] });
+    const pinnedJob = { ...job, source: { ...job.source, configuration } };
     const store = new LocalFsArtifactStore(join(root, 'artifacts')); const sink = { write: vi.fn() };
     const put = vi.spyOn(store, 'put'), remove = vi.spyOn(store, 'remove');
     const restricted = mode === 'restricted-000' || mode === 'restricted-0555';
@@ -131,9 +134,9 @@ describe('B18 Docker adapter', () => {
     } };
     try {
       const runner = new DockerAndroidRunner(store, { ...options, build: { ...options.build, workspaceRoot: root } }, docker);
-      if (mode !== 'success' && !restricted) await expect(runner.run(job, secret, sink, controller.signal)).rejects.toThrow(mode === 'workspace-cleanup-failed' ? 'injected_workspace_cleanup_failure' : undefined);
+      if (mode !== 'success' && !restricted) await expect(runner.run(pinnedJob, secret, sink, controller.signal)).rejects.toThrow(mode === 'workspace-cleanup-failed' ? 'injected_workspace_cleanup_failure' : undefined);
       else {
-        const result = await runner.run(job, secret, sink, controller.signal); expect(result.artifact).toEqual(artifact);
+        const result = await runner.run(pinnedJob, secret, sink, controller.signal); expect(result.artifact).toEqual(artifact);
         expect(await readdir(join(root, 'artifacts', result.key))).toEqual(['app.apk']);
         expect(JSON.stringify(sink.write.mock.calls)).not.toContain(signing.storePassword); expect(JSON.stringify(sink.write.mock.calls)).toContain('[REDACTED]');
         expect(remove).not.toHaveBeenCalled();
