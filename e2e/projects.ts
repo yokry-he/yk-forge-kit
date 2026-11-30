@@ -19,9 +19,10 @@ export async function createVueProject(page: Page): Promise<{ slug: string; name
   await page.getByTestId('beginner-template').selectOption('vue-web');
   await page.getByTestId('beginner-name').fill(name);
   // Detection is asynchronous. Zero fields and valid defaults both become ready
-  // without extra input; authoring/validation errors must not be bypassed.
+  // without extra input; an empty section has no height and is not visible.
+  // Authoring/validation errors must not be bypassed.
   const variables = page.getByTestId('template-variables-form');
-  await expect(variables).toBeVisible();
+  await expect(variables).toBeAttached();
   await expect(variables).toHaveAttribute('aria-busy', 'false');
   await expect(variables).toHaveAttribute('data-ready', 'true');
   const next = page.getByTestId('beginner-continue');

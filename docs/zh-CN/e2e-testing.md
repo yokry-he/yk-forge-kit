@@ -16,6 +16,8 @@ pnpm e2e
 
 Linux 缺少浏览器系统库时，先由有权限的用户运行 `pnpm exec playwright install --with-deps chromium`。测试自身的类型检查为 `pnpm e2e:typecheck`，仅列出测试可运行 `pnpm e2e --list`。`pnpm e2e:test:privacy` 无需本机栈或账号，用哨兵凭据检查失败 SSE console 位置、操作错误与凭证字段的报告脱敏；该回归检查也在 E2E CI job 中执行。
 
+`pnpm e2e projects.spec.ts` 使用 Chromium 和页面/API 桩直接验证创建 helper，无需本机栈或账号；覆盖检测完成后隐藏的零字段表单与可见的默认值字段。helper 等待表单挂载、`aria-busy="false"` 和 `data-ready="true"`，再确认继续按钮可用；不要求空表单可见。这些回归测试也包含在 `pnpm e2e` 中。
+
 可设置 `PLAYWRIGHT_BROWSERS_PATH="$PWD/.playwright-browsers"` 使用仓库下的本地浏览器缓存（安装和运行时须保持一致）；该目录以及本地 `.corepack/`、`.corepack-home/`、`.cache/` 均已忽略，不得提交。
 
 测试账号通过环境变量提供，任选其一：
