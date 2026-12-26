@@ -1056,7 +1056,7 @@ import { useLabels } from '../composables/useLabels'
 import type { Field, Criteria, Option } from './dataTable'
 import YkSelect from './YkSelect.vue'
 
-defineProps<{ fields:Field[]; columns:number }>()
+defineProps<{ fields:Field[]; columns:number; visibleCount:number }>()
 const draft = defineModel<Criteria>({ required:true })
 const { tr } = useLabels()
 const narrow = matchMedia('(max-width: 680px)')
@@ -1082,8 +1082,9 @@ function setDates(key:string,range:string[] | null) {
 }
 </script>
 <template>
-  <div class="yk-fields" :style="{ '--columns':columns }">
-    <div v-for="field in fields" :key="field.key" class="yk-field">
+  <div class="yk-fields" :style="{ '--columns':columns }"
+    :class="{ 'yk-full-rows':visibleCount % columns === 0,'yk-full-pairs':visibleCount % 2 === 0 }">
+    <div v-for="(field,index) in fields" v-show="index < visibleCount" :key="field.key" class="yk-field">
       <span class="yk-field-label">{{ field.label }}</span>
       <YkSelect v-if="field.type === 'select'" :label="field.label" :options="options(field)"
         :model-value="draft[field.key] || ''" @update:model-value="draft[field.key] = $event" />
@@ -1101,6 +1102,7 @@ function setDates(key:string,range:string[] | null) {
           :aria-label="field.label + tr('上限',' to')" :placeholder="tr('最大','Max')" step="any" />
       </div>
     </div>
+    <slot />
   </div>
 </template>
 `,
@@ -1119,7 +1121,6 @@ const emit = defineEmits<{ reset:[] }>()
 const { tr } = useLabels()
 const draft = ref({ ...applied.value })
 const form = ref<HTMLFormElement>()
-const firstRow = ref<HTMLElement>()
 const rowHeight = ref(0)
 const trigger = ref<HTMLElement>()
 const expanded = ref(false)
@@ -1129,8 +1130,8 @@ const active = computed(() => props.filters.filter(f => applied.value[f.key]?.tr
 const count = computed(() => active.value.filter(f => extra.value.includes(f)).length)
 watch(applied,value => { draft.value = { ...value }; expanded.value = false })
 onDeactivated(() => { expanded.value = false })
-// 浮层始终使用原表单。只为首行留位，换行或缩放时同步高度，展开不会推开工具栏。
-watch(() => floating.value && firstRow.value,(row,_,cleanup) => {
+// 收起时测量整个网格（窄屏可能有多行），展开期间冻结占位高度，避免推开工具栏。
+watch(() => floating.value && !expanded.value && form.value,(row,_,cleanup) => {
   if (!row) return
   const measure = () => { rowHeight.value = row.getBoundingClientRect().height }
   const observer = new ResizeObserver(measure)
@@ -1180,8 +1181,8 @@ function describe(field:Field) {
   <div class="yk-query" :style="{ paddingTop:floating ? rowHeight + 'px' : undefined }">
     <form ref="form" class="yk-query-form" :class="{ 'yk-floating':floating,'yk-filter-panel':floating && expanded }"
       @submit.prevent="applied = { ...draft }">
-      <div ref="firstRow" class="yk-query-row">
-        <YkQueryFields v-model="draft" :fields="filters.slice(0,defaultVisibleCount)" :columns="Math.min(columnsPerRow,defaultVisibleCount)" />
+      <YkQueryFields v-model="draft" :fields="filters" :columns="columnsPerRow"
+        :visible-count="expanded ? filters.length : Math.min(defaultVisibleCount,filters.length)">
         <div class="actions yk-query-actions">
           <el-button type="primary" :icon="Search" native-type="submit">{{ tr('查询','Search') }}</el-button>
           <el-button @click="emit('reset')">{{ tr('重置','Reset') }}</el-button>
@@ -1194,10 +1195,7 @@ function describe(field:Field) {
             <el-icon><component :is="expanded ? ArrowUp : ArrowDown" /></el-icon>
           </el-button>
         </div>
-      </div>
-      <div v-if="extra.length" class="yk-reveal yk-extra" :class="{ shown:expanded }" :inert="!expanded">
-        <div class="yk-extra-clip"><YkQueryFields v-model="draft" :fields="extra" :columns="columnsPerRow" /></div>
-      </div>
+      </YkQueryFields>
     </form>
     <div v-if="active.length || $slots.chips" class="actions yk-chips">
       <el-tag v-for="field in active" :key="field.key" closable @close="remove(field.key)">
@@ -1322,7 +1320,7 @@ const props = withDefaults(defineProps<{
   tableKey:string; rows:T[]; columns:Column<T>[]; filters:Filter<T>[]
   heightMode?:'fill'|'auto'; defaultVisibleCount?:number; columnsPerRow?:3|4; expandMode?:'popover'|'inline'
   query?:Criteria; pageSize?:number; loading?:boolean; emptyText?:string; selectable?:boolean
-}>(),{ heightMode:'fill',defaultVisibleCount:3,columnsPerRow:3,expandMode:'popover',pageSize:20 })
+}>(),{ heightMode:'fill',defaultVisibleCount:3,columnsPerRow:4,expandMode:'popover',pageSize:20 })
 const emit = defineEmits<{ refresh:[] }>()
 defineSlots<{
   toolbar?(props:{ selected:T[]; filtered:T[]; clearSelection:()=>void }):unknown
@@ -2208,7 +2206,7 @@ function exportOrders(data:Sale[]) {
 </script>
 <template>
   <YkDataTable table-key="orders" :rows="admin.db.orders" :columns="columns" :filters="filters" :query="query"
-    :default-visible-count="3" :columns-per-row="3" expand-mode="popover" :page-size="admin.db.settings.pageSize"
+    :default-visible-count="3" :columns-per-row="4" expand-mode="popover" :page-size="admin.db.settings.pageSize"
     :loading="admin.busy" :empty-text="tr('暂无匹配订单','No matching orders')" @refresh="admin.load"
     :selectable="(mock && canAny(['orders:approve','orders:ship','orders:refund'])) || (config.allowExport && can('orders:export'))">
     <template #toolbar="{ selected,filtered,clearSelection }">
@@ -2760,7 +2758,10 @@ html[data-layout='topnav'] { --side: 0px; }
 .ops-title { font-size:1.65rem; }
 
 .ops-heading { font-size:1.06rem; }
-.ops-card { min-width:0; padding:var(--gap); border-radius:calc(var(--radius) * 1.2); box-shadow:var(--shadow); }
+.ops-card {
+  --card-padding:var(--gap); --card-radius:calc(var(--radius) * 1.2);
+  min-width:0; padding:var(--card-padding); border-radius:var(--card-radius); box-shadow:var(--shadow);
+}
 .ops-note { font-size:.8rem; color:var(--muted); }
 .ops-link { color:var(--brand); font-size:.85rem; font-weight:600; gap:.2rem; }
 .filters { flex-wrap:wrap; }
@@ -2851,7 +2852,6 @@ html[data-layout='topnav'] { --side: 0px; }
 }
 @media (max-width:380px) {
   .kpi .kpi-icon { display:none; }
-  .ops-card { padding:.65rem; }
   .ops-main { padding-inline:.6rem; }
 }
 
@@ -3005,7 +3005,8 @@ html:root {
   padding-block:1rem; gap:1rem;
 }
 .yk-table {
-  display:flex; flex-direction:column; min-height:0; gap:1rem; padding-bottom:.8rem;
+  --table-pad-y:var(--card-padding);
+  display:flex; flex-direction:column; min-height:0; gap:1rem; padding-block:var(--table-pad-y) .8rem;
   --select-padding:.36rem .72rem; --row-space:.64rem; --el-checkbox-height:24px;
 }
 .yk-table[data-table-density='compact'] { --row-space:.3rem; }
@@ -3013,7 +3014,8 @@ html:root {
 .yk-fill,.yk-fill .yk-body,.yk-table-fullscreen .yk-body { flex:1; min-height:0; }
 html:has(.yk-table-fullscreen) { overflow:hidden; }
 .ops-main .yk-table.yk-table-fullscreen {
-  position:fixed; inset:0; z-index:90; max-width:none; border-radius:0; background:var(--surface);
+  --card-radius:0px;
+  position:fixed; inset:0; z-index:90; max-width:none; background:var(--surface);
 }
 .yk-popover {
   position:fixed; z-index:1900; max-width:calc(100vw - 20px); max-height:calc(100dvh - 20px);
@@ -3033,30 +3035,43 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-toolbar,.yk-tools,.yk-pager,.yk-setting,.yk-heading-inner,.yk-sort,.yk-funnel,.yk-detail-inner {
   display:flex; align-items:center; gap:.6rem;
 }
-.yk-query-form { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:1.15rem; }
-.yk-query-row { display:grid; grid-column:1 / -1; grid-template-columns:subgrid; align-items:end; row-gap:.75rem; }
 .yk-floating {
-  position:absolute; top:0; left:0; right:0; width:100%; z-index:25; border-radius:var(--radius);
-  transition:box-shadow var(--duration) var(--ease),background-color 0s var(--duration);
+  position:absolute; top:0; inset-inline:0; z-index:25;
 }
+/* 浮层填满卡片内沿，负偏移与内边距相抵，保持网格的原点和可用宽度。 */
 .yk-filter-panel {
-  background:var(--surface); transition-delay:0s;
-  box-shadow:0 1px var(--line),0 14px 28px -10px #0b133633,0 4px 6px -3px #0b133611;
+  top:calc(-1 * var(--table-pad-y)); inset-inline:calc(-1 * var(--card-padding));
+  padding:var(--table-pad-y) var(--card-padding) .75rem;
+  background:var(--surface); border-radius:var(--card-radius) var(--card-radius) 0 0;
+  border-bottom:1px solid var(--line); box-shadow:0 14px 32px -12px #0b133633;
 }
-.yk-fields { flex:1; display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); gap:.85rem; min-width:0; }
+.yk-fields {
+  display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); align-items:start;
+  gap:.75rem .85rem; min-width:0;
+}
 .yk-field { display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:.32rem; }
 .yk-field-label { color:var(--muted); font-size:.8rem; font-weight:550; }
 .yk-field .el-input,.yk-query-actions .el-button { min-height:2.25rem; }
 .yk-field .yk-trigger { overflow:hidden; text-align:left; white-space:normal; line-height:1.3; }
 .yk-field .yk-list { max-width:100%; }
-.yk-range { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:.3rem; color:var(--muted); }
+.yk-range { display:grid; min-width:0; align-items:center; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:.3rem; color:var(--muted); }
+.yk-range .el-input { min-width:0; }
 .yk-field .yk-dates { width:100%; min-width:0; min-height:2.25rem; }
 .yk-date-popper { --el-border-color-extra-light:var(--tint); --el-disabled-border-color:var(--line); }
 @media (max-width:340px) {
   .yk-date-popper { max-width:calc(100vw - 12px); overflow:auto; }
 }
-.yk-query-actions { margin-left:auto; gap:.5rem; }
-.yk-query-actions .el-button.is-text { padding-inline:.45rem; }
+/* 仅指定末列，让网格按字段顺序自动选行，末行已满时才另起一行。 */
+.yk-query-actions {
+  grid-column:-2 / -1; justify-self:end; align-self:end; justify-content:flex-end;
+  width:max-content; max-width:100%; gap:.35rem;
+}
+.yk-query-actions .el-button { padding-inline:.6rem; }
+.yk-query-actions .el-button.is-text { padding-inline:.3rem; }
+/* 独占新行时，按钮可向左利用整行空间，避免在窄列中折行。 */
+@container (width > 610px) {
+  .yk-full-rows .yk-query-actions { max-width:100cqi; }
+}
 .yk-toggle-label { display:grid; }
 .yk-label-option { grid-area:1 / 1; }
 .yk-label-option.hidden { visibility:hidden; }
@@ -3067,18 +3082,6 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; overscroll-behavior-x:contain; }
 .yk-reveal { display:grid; grid-template-rows:0fr; transition:grid-template-rows var(--duration) var(--ease); }
 .yk-reveal.shown { grid-template-rows:1fr; }
-.yk-extra {
-  grid-column:1 / -1; opacity:0; visibility:hidden;
-  transition:grid-template-rows var(--duration) var(--ease),opacity var(--duration) var(--ease),visibility var(--duration);
-}
-.yk-floating .yk-extra { grid-column:1; }
-.yk-extra.shown { opacity:1; visibility:visible; }
-.yk-extra-clip { min-height:0; overflow:hidden; }
-/* 展开结束后再放开裁剪，允许下拉菜单超出筛选区域。 */
-.yk-extra.shown .yk-extra-clip { overflow:visible; animation:yk-unfurl var(--duration); }
-@keyframes yk-unfurl { from,to { overflow:hidden; } }
-.yk-extra .yk-fields { padding-top:.75rem; }
-.yk-floating .yk-extra .yk-fields { padding-bottom:1rem; }
 .yk-toolbar { flex-wrap:wrap; justify-content:space-between; }
 .yk-business { flex:1 1 auto; }
 .yk-business:empty,.yk-chips:empty { display:none; }
@@ -3149,23 +3152,19 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-pager { flex:none; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:.8rem; gap:.5rem 1rem; }
 .yk-pager .yk-select { min-width:7rem; }
 .yk-pager .el-pagination { margin-left:auto; }
-@container (max-width: 750px) {
-  .yk-query-form { grid-template-columns:minmax(0,1fr); }
-  .yk-query-actions { justify-content:flex-end; }
-}
 @container (max-width: 610px) {
   .yk-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .yk-field:first-child:nth-last-child(3),.yk-field:has(.yk-range,.yk-dates) { grid-column:1 / -1; }
+  .yk-full-pairs .yk-query-actions { max-width:100cqi; }
 }
 @container (max-width: 430px) {
-  .yk-query-row,.yk-fields { gap:.5rem; }
+  .yk-fields { grid-template-columns:minmax(0,1fr); gap:.5rem; }
   .yk-query-actions { gap:.3rem; }
   .yk-query-actions .el-button { padding-inline:.55rem; }
   .yk-query .yk-field-label { position:absolute; clip-path:inset(50%); }
 }
 @media (max-height:620px),(max-width:760px) {
   .ops-main:has(> .yk-fill) { padding-block:.65rem; gap:.55rem; }
-  .yk-table { padding:.72rem; gap:.6rem; }
+  .yk-table { --card-padding:.72rem; padding-bottom:var(--table-pad-y); gap:.6rem; }
   .yk-toolbar { gap:.4rem; }
   .yk-tools { gap:0; }
   .yk-tools .el-button { width:28px; height:30px; }
@@ -3190,9 +3189,12 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
   .yk-toolbar .ops-note { display:none; }
   .yk-table .yk-heading,.yk-table .yk-head .yk-mini { height:34px; padding-block:.16rem; }
   .yk-table .yk-cell { padding-block:.25rem; }
-  .yk-query-row { row-gap:.35rem; }
+  .yk-fields { row-gap:.35rem; }
   .yk-query .yk-field-label { position:absolute; clip-path:inset(50%); }
-  .yk-table { padding-block:.35rem; }
+  .yk-table { --table-pad-y:.35rem; }
+}
+@media (max-width:380px) {
+  .ops-card { --card-padding:.65rem; }
 }
 `,
   'README.md': String.raw`# 运营工作台
