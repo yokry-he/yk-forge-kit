@@ -83,6 +83,46 @@ describe('six official compositions', () => {
     expect(files['src/style.css']).toMatch(/\.ops-navigation\s*\{[^}]*overflow:\s*visible/);
     expect(files['src/style.css']).toContain('.nav-entry[data-hint]:is(:hover,:focus-visible)::after');
   });
+  it('运营日期面板仅上下翻转，居中时保留 16px 安全距离，贴边时保持同侧对齐', () => {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const fields = files['src/components/YkQueryFields.vue']!;
+    expect(fields).toContain(':placement="positions.get(field.key)?.placement');
+    expect(fields).toContain(':fallback-placements="positions.get(field.key)?.fallback');
+    // 直接执行样板的定位函数，覆盖刚好容纳面板和越界 1px 的两侧临界值。
+    const source = fields.match(/function calendarPosition\b[\s\S]*?\n}/)![0];
+    const { outputText } = transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022 } });
+    const position = runInNewContext(outputText + '\ncalendarPosition', { window: { innerWidth: 1000 } });
+    const at = (center: number, width = 648) => position({ left: center - 100, width: 200 }, width);
+    expect(at(339)).toEqual({ placement: 'bottom-start', fallback: ['top-start'] });
+    expect(at(340)).toEqual({ placement: 'bottom', fallback: ['top'] });
+    expect(at(660)).toEqual({ placement: 'bottom', fallback: ['top'] });
+    expect(at(661)).toEqual({ placement: 'bottom-end', fallback: ['top-end'] });
+    expect(at(661, 324)).toEqual({ placement: 'bottom', fallback: ['top'] });
+  });
+  it('操作列按最宽可见内容和实际内边距定宽，空表保留表头，未渲染时回退', () => {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const source = files['src/composables/useActionWidth.ts']!.match(/function measureActionWidth\b[\s\S]*?\n}/)![0];
+    const { outputText } = transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022 } });
+    const measure = runInNewContext(outputText + '\nmeasureActionWidth', { getComputedStyle: (cell: object) => cell });
+    const item = (offsetWidth: number, padding = '11.2px') => ({
+      offsetWidth, parentElement: { paddingLeft: padding, paddingRight: padding }
+    });
+    expect(measure([item(27), item(110), item(30)])).toBe(135);
+    expect(measure([item(27, '6px'), item(88, '6px')])).toBe(102);
+    expect(measure([item(54), item(30)])).toBe(79);
+    expect(measure([item(27)])).toBe(52);
+    expect(measure([item(0)])).toBeUndefined();
+  });
+  it('确认框上下翻转和左右贴边后，箭头仍指向触发按钮中心', () => {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const source = files['src/components/YkPopover.vue']!.match(/function arrowPosition\b[\s\S]*?\n}/)![0];
+    const { outputText } = transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022 } });
+    const position = runInNewContext(outputText + '\narrowPosition', { innerHeight: 600 });
+    const at = (left: number, bottom: number) => position({ left, width: 30, top: bottom - 28, bottom }, 240, 90, 960);
+    expect(at(400, 489)).toEqual({ left: 295, top: 500, x: 120, side: 'bottom' });
+    expect(at(900, 490)).toEqual({ left: 710, top: 361, x: 205, side: 'top' });
+    expect(at(30, 100)).toMatchObject({ left: 10, x: 35, side: 'bottom' });
+  });
   function loadTableHelpers(exports: object) {
     const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
     const compilerOptions = { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 };

@@ -894,23 +894,85 @@ export function preferences<T>(columns:Column<T>[], saved:unknown = []) {
   return restored.sort((a,b) => Number(a.fixedAction) - Number(b.fixedAction))
 }
 `,
+  'src/composables/useActionWidth.ts': String.raw`import { ref, watch, type Ref } from 'vue'
+
+// 表头和按钮组均按 max-content 布局，避免把单元格当前的剩余空间算进内容宽度。
+function measureActionWidth(items:HTMLElement[]) {
+  let widest = 0
+  for (const item of items) {
+    const content = item.offsetWidth
+    if (!content || !item.parentElement) continue
+    const cell = getComputedStyle(item.parentElement)
+    widest = Math.max(widest,content + parseFloat(cell.paddingLeft) + parseFloat(cell.paddingRight))
+  }
+  return widest ? Math.ceil(widest) + 2 : undefined
+}
+
+export function useActionWidth(root:Ref<HTMLElement | undefined>) {
+  const width = ref<number>()
+  watch(root,(table,_,cleanup) => {
+    if (!table) return
+    let items:HTMLElement[] = []
+    const measure = () => { width.value = measureActionWidth(items) }
+    const sizes = new ResizeObserver(measure)
+    // 翻页、刷新和权限变化都可能替换整组按钮，空表只保留表头作为下限。
+    const observeItems = () => {
+      sizes.disconnect()
+      sizes.observe(table)
+      items = Array.from(table.querySelectorAll<HTMLElement>('.yk-action-heading,.yk-row-actions'))
+      items.forEach(item => sizes.observe(item))
+      measure()
+    }
+    const changes = new MutationObserver(observeItems)
+    changes.observe(table,{ childList:true,subtree:true })
+    observeItems()
+    document.fonts.addEventListener('loadingdone',measure)
+    cleanup(() => {
+      sizes.disconnect()
+      changes.disconnect()
+      document.fonts.removeEventListener('loadingdone',measure)
+    })
+  },{ flush:'post' })
+  return width
+}
+`,
   'src/components/YkPopover.vue': String.raw`<script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 
-const props = defineProps<{ anchor: HTMLElement | { x:number; y:number }; align?:'start'|'end' }>()
+const props = defineProps<{ anchor: HTMLElement | { x:number; y:number }; align?:'start'|'end'; arrow?:boolean }>()
 const emit = defineEmits<{ close:[] }>()
 const panel = ref<HTMLElement>()
 const origin = props.anchor instanceof HTMLElement ? props.anchor : document.activeElement
 
+// 面板靠近卡片边缘时向内平移，箭头仍以按钮中心为基准。定位时不读取入场动画的缩放尺寸。
+function arrowPosition(rect:DOMRect,width:number,height:number,right:number) {
+  const center = rect.left + rect.width / 2
+  const left = Math.max(10,Math.min(center - width / 2,right - width - 10))
+  const below = rect.bottom + 11, above = rect.top - height - 11
+  const flip = below + height > innerHeight - 10 && above >= 10
+  const top = Math.max(10,Math.min(flip ? above : below,innerHeight - height - 10))
+  return { left,top,x:center - left,side:flip ? 'top' : 'bottom' }
+}
 function position() {
   const box = panel.value
   if (!box) return
   const anchor = props.anchor
+  const viewport = document.documentElement.clientWidth
+  if (props.arrow && anchor instanceof HTMLElement) {
+    const edge = anchor.closest('.ops-card')?.getBoundingClientRect().right ?? viewport
+    const right = Math.min(viewport,edge)
+    box.style.maxWidth = Math.max(0,right - 20) + 'px'
+    const pos = arrowPosition(anchor.getBoundingClientRect(),box.offsetWidth,box.offsetHeight,right)
+    box.style.left = pos.left + 'px'
+    box.style.top = pos.top + 'px'
+    box.style.setProperty('--arrow-x',pos.x - box.clientLeft + 'px')
+    box.dataset.side = pos.side
+    return
+  }
   const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor
   const end = props.align === 'end' && rect instanceof DOMRect
   const clamp = (n:number, max:number) => Math.max(10,Math.min(n,max - 10))
   // 直接定位右边缘，避免字号缩放时 offsetWidth 取整造成偏移。窄屏只向左收窄。
-  const viewport = document.documentElement.clientWidth
   const right = end ? Math.min(rect.right,viewport - 10) : 0
   box.style.maxWidth = end ? Math.max(0,right - 10) + 'px' : ''
   box.style.right = end ? viewport - right + 'px' : ''
@@ -936,11 +998,13 @@ watch([() => props.anchor,() => props.align],position,{ flush:'post' })
 onMounted(() => {
   position()
   observer.observe(panel.value!)
-  if (props.align === 'end' && props.anchor instanceof HTMLElement) {
+  if ((props.align === 'end' || props.arrow) && props.anchor instanceof HTMLElement) {
     // 侧栏过渡时，已达到最大宽度的工具栏仍会平移，需同时观察外层内容宽度。
     const workspace = props.anchor.closest('.operations')
     if (workspace) observer.observe(workspace)
     observer.observe(props.anchor.closest('.yk-toolbar') ?? props.anchor)
+    const card = props.anchor.closest('.ops-card')
+    if (props.arrow && card) observer.observe(card)
   }
   panel.value!.focus({ preventScroll:true })
   document.addEventListener('pointerdown',outside,true)
@@ -1028,7 +1092,7 @@ function toggle(event:Event,last = false) {
     <el-button v-if="overflow.length" link type="primary" class="yk-action yk-more" aria-haspopup="menu"
       :aria-label="more" :aria-expanded="!!pop && !pending" @click="toggle($event)"
       @keydown.down.prevent="toggle($event)" @keydown.up.prevent="toggle($event,true)">···</el-button>
-    <YkPopover v-if="pop && pending" :anchor="pop.anchor" role="dialog" :aria-label="tr('确认操作','Confirm action')"
+    <YkPopover v-if="pop && pending" arrow :anchor="pop.anchor" role="dialog" :aria-label="tr('确认操作','Confirm action')"
       class="yk-confirm" @close="close()" @focusout="$event.relatedTarget && !$event.currentTarget.contains($event.relatedTarget) && close()">
       {{ pending.confirm || tr('确认执行','Confirm ') + pending.label + '?' }}
       <div class="actions yk-panel-actions">
@@ -1050,20 +1114,57 @@ function toggle(event:Event,last = false) {
 </template>
 `,
   'src/components/YkQueryFields.vue': String.raw`<script setup lang="ts">
-import { onBeforeUnmount, ref } from 'vue'
+import { nextTick, onBeforeUnmount, ref, watch, watchPostEffect } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import { useLabels } from '../composables/useLabels'
 import type { Field, Criteria, Option } from './dataTable'
 import YkSelect from './YkSelect.vue'
 
-defineProps<{ fields:Field[]; columns:number; visibleCount:number }>()
+const props = defineProps<{ fields:Field[]; columns:number; visibleCount:number }>()
 const draft = defineModel<Criteria>({ required:true })
 const { tr } = useLabels()
 const narrow = matchMedia('(max-width: 680px)')
 const singleMonth = ref(narrow.matches)
-function resizeCalendar() { singleMonth.value = narrow.matches }
-narrow.addEventListener('change',resizeCalendar)
-onBeforeUnmount(() => narrow.removeEventListener('change',resizeCalendar))
+type CalendarPosition = {
+  placement:'bottom' | 'bottom-start' | 'bottom-end'
+  fallback:('top' | 'top-start' | 'top-end')[]
+}
+// 保留网格列的亚像素坐标。仅在贴边后仍越界时，允许 Popper 将面板移回视口。
+const calendarOptions = { modifiers:[
+  { name:'computeStyles', options:{ roundOffsets:false } },
+  { name:'preventOverflow', options:{ padding:0, altAxis:false } }
+] }
+const dateFields = ref<HTMLElement[]>([])
+const positions = ref(new Map<string,CalendarPosition>())
+function calendarPosition(rect:DOMRect,width:number):CalendarPosition {
+  const center = rect.left + rect.width / 2, pad = 16
+  if (center + width / 2 > window.innerWidth - pad) return { placement:'bottom-end', fallback:['top-end'] }
+  if (center - width / 2 < pad) return { placement:'bottom-start', fallback:['top-start'] }
+  return { placement:'bottom', fallback:['top'] }
+}
+function positionCalendars() {
+  if (!dateFields.value.length) return
+  // 各字段共享同一种面板宽度，但输入框可能分布在不同列。隐藏面板的宽度为零。
+  const panel = Array.from(document.querySelectorAll<HTMLElement>('.yk-date-popper')).find(el => el.offsetWidth)
+  const width = panel?.offsetWidth || (singleMonth.value ? 330 : 646)
+  for (const field of dateFields.value) {
+    const rect = field.querySelector('.yk-dates')?.getBoundingClientRect()
+    if (rect?.width && field.dataset.key) positions.value.set(field.dataset.key,calendarPosition(rect,width))
+  }
+}
+function resizeCalendar() {
+  singleMonth.value = narrow.matches
+  nextTick(positionCalendars)
+}
+watch(() => props.visibleCount,positionCalendars,{ flush:'post' })
+// 侧栏过渡期间网格可能在窗口 resize 事件之后换行。
+watchPostEffect(cleanup => {
+  const observer = new ResizeObserver(positionCalendars)
+  dateFields.value.forEach(field => observer.observe(field))
+  cleanup(() => observer.disconnect())
+})
+window.addEventListener('resize',resizeCalendar)
+onBeforeUnmount(() => window.removeEventListener('resize',resizeCalendar))
 
 function options(field:Field):Option[] {
   const current = draft.value[field.key]
@@ -1090,10 +1191,15 @@ function setDates(key:string,range:string[] | null) {
         :model-value="draft[field.key] || ''" @update:model-value="draft[field.key] = $event" />
       <el-input v-else-if="field.type === 'text'" v-model="draft[field.key]" :aria-label="field.label"
         :placeholder="field.placeholder ?? field.label" clearable :prefix-icon="Search" />
-      <el-date-picker v-else-if="field.type === 'date-range'" class="yk-dates" type="daterange"
-        value-format="YYYY-MM-DD" range-separator="–" popper-class="yk-date-popper" :single-panel="singleMonth"
-        :start-placeholder="tr('开始日期','Start date')" :end-placeholder="tr('结束日期','End date')"
-        :aria-label="field.label" :model-value="dateRange(field.key)" @update:model-value="setDates(field.key,$event)" />
+      <div v-else-if="field.type === 'date-range'" ref="dateFields" :data-key="field.key"
+        @pointerdown.capture="positionCalendars" @focusin.capture="positionCalendars">
+        <el-date-picker class="yk-dates" type="daterange" :placement="positions.get(field.key)?.placement ?? 'bottom'"
+          :fallback-placements="positions.get(field.key)?.fallback ?? ['top']" :popper-options="calendarOptions"
+          @visible-change="$event && positionCalendars()"
+          value-format="YYYY-MM-DD" range-separator="–" popper-class="yk-date-popper" :single-panel="singleMonth"
+          :start-placeholder="tr('开始日期','Start date')" :end-placeholder="tr('结束日期','End date')"
+          :aria-label="field.label" :model-value="dateRange(field.key)" @update:model-value="setDates(field.key,$event)" />
+      </div>
       <div v-else class="yk-range">
         <el-input v-model="draft[field.key]" type="number"
           :aria-label="field.label + tr('下限',' from')" :placeholder="tr('最小','Min')" step="any" />
@@ -1309,6 +1415,7 @@ import { ArrowRight, FullScreen, Operation, Refresh, ScaleToOriginal, Setting } 
 import { ElMessage } from 'element-plus'
 import config from '../template-config.json'
 import { useLabels } from '../composables/useLabels'
+import { useActionWidth } from '../composables/useActionWidth'
 import { columnPresentation, contains, matches, preferences, type Column, type Criteria, type Filter, type Option } from './dataTable'
 import YkColumnSettings from './YkColumnSettings.vue'
 import YkColumnFilter from './YkColumnFilter.vue'
@@ -1322,12 +1429,13 @@ const props = withDefaults(defineProps<{
   query?:Criteria; pageSize?:number; loading?:boolean; emptyText?:string; selectable?:boolean
 }>(),{ heightMode:'fill',defaultVisibleCount:3,columnsPerRow:4,expandMode:'popover',pageSize:20 })
 const emit = defineEmits<{ refresh:[] }>()
-defineSlots<{
+const slots = defineSlots<{
   toolbar?(props:{ selected:T[]; filtered:T[]; clearSelection:()=>void }):unknown
   detail?(props:{ row:T }):unknown
 } & Record<string,(props:{ row:T }) => unknown>>()
 const { tr, state } = useLabels()
 const body = ref<HTMLElement>()
+const measuredWidth = useActionWidth(body)
 const revision = ref(0)
 const page = ref(1), size = ref(String(props.pageSize))
 const sizes = computed<Option[]>(() => [...new Set([10,20,50,100,props.pageSize])].sort((a,b) => a-b)
@@ -1405,25 +1513,33 @@ watch(settings,value => {
 const viewport = ref(0)
 const compact = computed(() => viewport.value > 0 && viewport.value < 600)
 const miniWidth = computed(() => compact.value ? 28 : 40)
+const miniTotal = computed(() => miniWidth.value * (Number(!!props.selectable) + Number(!!slots.detail)))
 const visible = computed(() => {
   const rank = { left:0,'':1,right:2 }
   const cols = settings.value.filter(s => s.visible).sort((a,b) => rank[a.pin]-rank[b.pin])
     .map(s => {
       const column = props.columns.find(c => c.key === s.key)!
-      const width = compact.value ? column.compactWidth ?? column.width : column.width
-      return { ...column,pin:s.pin,width }
+      const fallback = compact.value ? column.compactWidth ?? column.width : column.width
+      const width = s.fixedAction ? measuredWidth.value ?? fallback : fallback
+      return { ...column,pin:s.pin,width,...columnPresentation(column) }
     })
+  // fixed 布局会按比例放大所有已声明宽度的列。先把宽屏余量分给普通列，操作列保持实测宽度。
+  const ordinary = cols.filter(c => !c.actions)
+  const extra = viewport.value - miniTotal.value - cols.reduce((sum,c) => sum + c.width,0)
+  if (extra > 0) {
+    for (const c of ordinary) c.width += extra / ordinary.length
+  }
   // 窄屏仅保留操作列固定，其余固定列恢复滚动，避免遮住数据。
   const sticky = cols.reduce((w,c) => w + (c.pin ? c.width : 0),0) + 120 < viewport.value
   return cols.map((c,i) => {
     const before = c.pin === 'right' ? cols.slice(i+1) : cols.slice(0,i)
     const offset = before.reduce((sum,col) => sum + col.width,0)
-    const { align,tabular,actions } = columnPresentation(c)
+    const { align,tabular,actions } = c
     const classes = ['yk-align-' + align,{ 'yk-tabular':tabular,'yk-actions-column':actions,'yk-fixed':actions || (sticky && c.pin) }]
-    return { ...c,actions,classes,style:c.pin ? { [c.pin]:offset + 'px' } : undefined }
+    return { ...c,classes,style:c.pin ? { [c.pin]:offset + 'px' } : undefined }
   })
 })
-const columnsWidth = computed(() => visible.value.reduce((sum,c) => sum + c.width,0))
+const columnsWidth = computed(() => visible.value.reduce((sum,c) => sum + c.width,miniTotal.value))
 const actionWidth = computed(() => visible.value.find(c => c.actions)?.width ?? 0)
 watchEffect(cleanup => {
   if (!body.value) return
@@ -1487,7 +1603,7 @@ onDeactivated(() => { fullscreen.value = false; pop.value = undefined })
     <div class="yk-body" ref="body" :style="{ '--action-width':actionWidth + 'px' }" :aria-busy="loading" tabindex="0">
       <el-skeleton v-if="loading" animated :rows="8" class="yk-loading" />
       <table v-else class="yk-grid" :class="{ 'yk-compact-grid':compact }"
-        :style="{ minWidth:(columnsWidth + (selectable ? miniWidth : 0) + ($slots.detail ? miniWidth : 0)) + 'px' }">
+        :style="{ width:columnsWidth + 'px' }">
         <colgroup>
           <col v-if="selectable" :width="miniWidth" />
           <col v-if="$slots.detail" :width="miniWidth" />
@@ -1504,7 +1620,7 @@ onDeactivated(() => { fullscreen.value = false; pop.value = undefined })
             <th class="yk-mini yk-align-center" v-if="$slots.detail"><span class="sr">{{ tr('展开','Expand') }}</span></th>
             <th v-for="c in visible" :key="c.key" scope="col" class="yk-heading" :class="c.classes" :style="c.style"
               :aria-sort="sort?.key === c.key ? (sort.direction === 1 ? 'ascending' : 'descending') : undefined">
-              <div class="yk-heading-inner">
+              <div class="yk-heading-inner" :class="{ 'yk-action-heading':c.actions }">
                 <button v-if="c.sortable" class="yk-sort" :class="{ highlighted:sort?.key === c.key }" @click="cycle(c.key)">
                   {{ c.label }}
                   <svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true" fill="currentColor">
@@ -1912,6 +2028,9 @@ import { useAdmin } from '../stores/admin'
 import ResetDemo from '../components/ResetDemo.vue'
 import YkRowActions from '../components/YkRowActions.vue'
 import type { RowAction } from '../components/dataTable'
+import { useActionWidth } from '../composables/useActionWidth'
+const menuCard = ref<HTMLElement>()
+const actionWidth = useActionWidth(menuCard)
 const admin = useAdmin()
 const { tr,title,notify } = useLabels()
 const { can } = usePermission()
@@ -1937,7 +2056,7 @@ function submit() {
 }
 </script>
 <template>
-  <section class="ops-card">
+  <section ref="menuCard" class="ops-card">
     <div class="section-heading">
       <el-button type="primary" :icon="Plus" v-permission="'menus:manage'" @click="edit()">{{ tr('新增页面','Add page') }}</el-button>
       <ResetDemo />
@@ -1966,7 +2085,8 @@ function submit() {
           <el-switch :model-value="row[field]" :disabled="!can('menus:manage')" :aria-label="title(row) + field" @change="admin.saveMenu({ ...row,[field]:!row[field] })" />
         </template>
       </el-table-column>
-      <el-table-column :label="tr('操作','Actions')" width="140" fixed="right" align="right">
+      <el-table-column :label="tr('操作','Actions')" :width="actionWidth ?? 140" fixed="right" align="right">
+        <template #header="{ column }"><div class="yk-action-heading">{{ column.label }}</div></template>
         <template #default="{ row }"><YkRowActions :actions="menuActions(row)" /></template>
       </el-table-column>
     </el-table>
@@ -3027,6 +3147,14 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
   animation:yk-arrive var(--duration) var(--ease);
 }
 .yk-popover:focus { outline:none; }
+.yk-popover[data-side] { overflow:visible; --arrow-inset:calc(var(--radius) + 8px); }
+.yk-popover[data-side]::before {
+  content:''; position:absolute; pointer-events:none; width:12px; height:12px; box-sizing:border-box;
+  left:clamp(var(--arrow-inset),var(--arrow-x),100% - var(--arrow-inset));
+  background:var(--panel); border:solid var(--line); border-width:1px 0 0 1px;
+}
+.yk-popover[data-side='bottom']::before { top:-7px; transform:translateX(-50%) rotate(45deg); }
+.yk-popover[data-side='top']::before { bottom:-7px; transform:translateX(-50%) rotate(225deg); }
 @keyframes yk-arrive { from { opacity:0; transform:translateY(-5px) scale(.98); } }
 .yk-query {
   position:relative; container-type:inline-size; --select-padding:.36rem .72rem;
@@ -3105,7 +3233,7 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-body:focus-visible { outline-offset:1px; }
 /* 普通列聚焦时避开固定操作列，操作按钮自身获得焦点时不应推动背后的表格。 */
 .yk-body:not(:has(.yk-actions-column:focus-within)) { scroll-padding-right:var(--action-width); }
-.yk-grid { table-layout:fixed; width:100%; border-spacing:0; font-size:.88rem; text-align:left; line-height:1.5; }
+.yk-grid { table-layout:fixed; margin-left:auto; border-spacing:0; font-size:.88rem; text-align:left; line-height:1.5; }
 .yk-head { position:sticky; top:0; z-index:3; color:var(--muted); --head-bg:color-mix(in srgb,var(--ink) 4%,var(--surface)); }
 .yk-heading,.yk-head .yk-mini { background:var(--head-bg); height:44px; font-size:.83rem; font-weight:600; }
 .yk-head .yk-mini:first-child,.yk-heading:first-child { border-top-left-radius:var(--radius); }
@@ -3130,7 +3258,8 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-fixed { position:sticky; z-index:1; box-shadow:0 0 0 1px var(--line); }
 .yk-cell.yk-fixed { background:var(--row-bg,var(--surface)); }
 .yk-actions-column { right:0; z-index:2; white-space:nowrap; box-shadow:-1px 0 var(--line),-6px 0 10px -8px #10142733; }
-.yk-row-actions { display:flex; flex-wrap:nowrap; justify-content:flex-end; align-items:center; gap:10px; white-space:nowrap; }
+.yk-action-heading,.yk-row-actions { width:max-content; margin-left:auto; white-space:nowrap; }
+.yk-row-actions { display:flex; flex-wrap:nowrap; justify-content:flex-end; align-items:center; gap:10px; }
 .yk-row-actions .yk-action,.yk-action-menu .yk-action { margin:0; flex:none; }
 .yk-row-actions .yk-action { padding:0; min-height:28px; font-size:14px; }
 .yk-row-actions .yk-more { width:28px; height:28px; font-weight:700; letter-spacing:2px; border-radius:var(--radius); }
@@ -3214,9 +3343,11 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 
 - 右键标签或按 Shift+F10 打开菜单。中键关闭未固定的标签，至少保留一个。固定项按身份保存，刷新只重建目标页面。Esc 先关闭浮层，再退出表格或内容区全屏。
 - 订单、用户、角色和审计使用 src/components/YkDataTable.vue。字段与列定义见 dataTable.ts，行必须有唯一字符串 id。heightMode 默认 fill，嵌入普通页面可设为 auto。expandMode 默认 popover，也支持 inline。区间上限使用字段名加 .end，日期按本地自然日筛选。
+- 日期面板只在输入框上方或下方打开。居中时两侧至少留出 16px，否则与靠近视口一侧的输入框边缘对齐。对齐后仍越界时，优先让面板留在视口内。
 - 查询条件与列筛选取交集，行选择限当前页。列设置按 tableKey 本地保存，支持拖动或按钮调整顺序，至少保留一列。窄屏空间不足时仅操作列保持固定，可用 compactWidth 指定表格可视宽度小于 600px 时的列宽。
 - Column.kind 同时决定表头、排序与筛选控件和单元格的对齐。text（默认）及 time 靠左，金额、计数和百分比用 number 靠右，time 和 number 使用等宽数字。status、switch、selection、index、expand、icon、avatar 居中。actions 固定最右且内容右对齐，key 为 actions 时可省略 kind。
-- 操作列使用 YkRowActions，传入含唯一 key、label、run 的 RowAction 数组。先按 visible 和 permission 过滤，再按 view、workflow（默认）、danger 排列。前三项直接显示，其余从“更多操作”打开，方向键选择，Esc 关闭。danger 必须确认，可通过 confirm 指定提示语。
+- 操作列按表头和当前页最宽可见按钮组自动定宽，测量前使用 width 或 compactWidth。宽屏剩余空间分给普通列。
+- 操作列使用 YkRowActions，传入含唯一 key、label、run 的 RowAction 数组。先按 visible 和 permission 过滤，再按 view、workflow（默认）、danger 排列。前三项直接显示，其余从“更多操作”打开，方向键选择，Esc 关闭。danger 必须确认，可通过 confirm 指定提示语。确认框箭头指向触发按钮，从菜单发起时指向“更多操作”。
 - 订单的支付方式、负责人、城市均为根据订单号生成的演示数据，不属于接口字段。接入真实业务时请替换 OrdersView.vue 中的 dimension 及对应选项。
 
 ## 上线前
