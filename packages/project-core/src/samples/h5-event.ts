@@ -4,77 +4,226 @@ export const files: Record<string, string> = {
   ...spaAppearance('topnav'),
   "src/template-config.json": "{\n  \"name\": $M{app.name},\n  \"startsAt\": $M{event.startsAt},\n  \"registrationUrl\": $M{registration.url},\n  \"description\": $M{event.description}\n}\n",
   "src/event.ts": "export function eventDate(value: string): string | null {\n  // Require an ISO timestamp with a timezone so visitors see the same instant.\n  if (!/^\\d{4}-\\d{2}-\\d{2}T\\d{2}:\\d{2}(?::\\d{2})?(?:Z|[+-]\\d{2}:\\d{2})$/.test(value)) return null\n  const [year, month, day] = value.slice(0, 10).split('-').map(Number)\n  if (!year || !month || !day || month > 12 || day > new Date(Date.UTC(year, month, 0)).getUTCDate()) return null\n  const date = new Date(value)\n  return Number.isFinite(date.getTime()) ? date.toLocaleString('zh-CN') : null\n}\nexport function registrationLink(value: string): string | null {\n  try { const url = new URL(value); return ['http:', 'https:'].includes(url.protocol) && !url.username && !url.password ? url.href : null }\n  catch { return null }\n}\n",
+  'src/festival.ts': String.raw`import { computed, ref, watch } from 'vue'
+import { useAppearance } from './composables/useAppearance'
+import { eventDate, registrationLink } from './event'
+import config from './template-config.json'
+
+const { state, tr } = useAppearance()
+export const title = computed(() => config.name === '灵感设计节' ? tr(config.name, 'Inspiration Fest') : config.name)
+export const description = computed(() =>
+  config.description === '从字体、交互到城市空间，和一线创作者一起，重新发现日常里的设计。'
+    ? tr(config.description, 'Explore type, interaction and urban spaces with the people designing our everyday lives.')
+    : config.description
+)
+export const venue = computed(() => tr('上海 · 西岸艺术中心', 'West Bund Art Center, Shanghai'))
+export const official = registrationLink(config.registrationUrl)
+export const start = eventDate(config.startsAt) ? new Date(config.startsAt) : null
+export const zone = Intl.DateTimeFormat().resolvedOptions().timeZone
+// 所有会场以同一时刻为基准，跨午夜时补上当地日期。
+function at(minutes: number) {
+  return new Date((start?.getTime() ?? 0) + minutes * 60000)
+}
+export function date(minutes = 0) {
+  return start ? at(minutes).toLocaleDateString(state.value.lang, {
+    month: 'short', day: 'numeric',
+  }) : tr('日期待定', 'Date TBA')
+}
+export function time(minutes: number, base = 0) {
+  if (!start) return tr('待定', 'TBD')
+  const prefix = at(minutes).toDateString() === at(base).toDateString() ? '' : date(minutes) + ' '
+  return prefix + at(minutes).toLocaleTimeString(state.value.lang, {
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+  })
+}
+
+export const tiers = computed(() => [
+  { id: 'early', name: tr('早鸟票', 'Early Bird'), price: 180, quota: 4, seats: 1,
+    perks: tr('双日通行 · 限量纪念海报', 'Two-day entry · Limited poster') },
+  { id: 'standard', name: tr('标准票', 'Standard'), price: 260, quota: 80, seats: 1,
+    perks: tr('双日通行 · 讲座回放 · 设计手册', 'Two-day entry · Replays · Design guide') },
+  { id: 'vip', name: tr('贵宾票', 'VIP'), price: 580, quota: 12, seats: 1,
+    perks: tr('标准权益 · 前排座位 · 嘉宾午餐', 'Standard perks · Front row · Speaker lunch') },
+  { id: 'team', name: tr('团队票', 'Team Pass'), price: 1100, quota: 6, seats: 5,
+    perks: tr('5 人标准权益 · 团队合影 · 同时入场', 'Standard perks for 5 · Group photo · Enter together') },
+] as const)
+export type Tier = typeof tiers.value[number]
+export interface Pass {
+  code: string
+  tier: Tier['id']
+  name: string
+  paid: number
+  status: 'ready' | 'used' | 'refunded'
+}
+interface FestivalData {
+  saved: string[]
+  passes: Pass[]
+  referral: string
+  invites: number
+  claimed: number[]
+}
+
+export function uniqueCode() {
+  const bytes = crypto.getRandomValues(new Uint8Array(8))
+  return Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('').toUpperCase()
+}
+const key = 'fest:v1:' + JSON.stringify([config.name, config.startsAt])
+export const storageError = ref(false)
+function restore(): FestivalData {
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw) {
+      const data: FestivalData = JSON.parse(raw)
+      if (Array.isArray(data.saved) && data.saved.every(id => typeof id === 'string') &&
+        Array.isArray(data.passes) && data.passes.every(p => p && typeof p.name === 'string' &&
+          typeof p.code === 'string' && tiers.value.some(t => t.id === p.tier) &&
+          Number.isInteger(p.paid) && p.paid >= 0 && ['ready', 'used', 'refunded'].includes(p.status)) &&
+        typeof data.referral === 'string' && Number.isSafeInteger(data.invites) && data.invites >= 0 &&
+        Array.isArray(data.claimed) && data.claimed.every(n => [1, 3, 5].includes(n) && n <= data.invites)) return data
+      storageError.value = true
+    }
+  } catch { storageError.value = true }
+  return { saved: [], passes: [], referral: 'DF-' + uniqueCode().slice(0, 8), invites: 0, claimed: [] }
+}
+
+export const festival = ref(restore())
+watch(festival, data => {
+  try {
+    localStorage.setItem(key, JSON.stringify(data))
+  } catch { storageError.value = true }
+}, { deep: true, immediate: true })
+
+// 每张团队票占五席。仅从未退款票据推导库存，核销不释放名额。
+export const stock = computed(() => tiers.value.map(tier => ({
+  ...tier,
+  left: Math.max(0, tier.quota - festival.value.passes.filter(p => p.tier === tier.id && p.status !== 'refunded').length),
+})))
+export const available = computed(() => stock.value.reduce((n, t) => n + t.left * t.seats, 0))
+export const capacity = tiers.value.reduce((n, t) => n + t.quota * t.seats, 0)
+export const activeCount = computed(() => festival.value.passes.filter(p => p.status !== 'refunded').length)
+export function money(cents: number) {
+  return '¥' + (cents / 100).toFixed(cents % 100 ? 2 : 0)
+}
+`,
+  'src/components/FestSheet.vue': String.raw`<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
+import { useAppearance } from '../composables/useAppearance'
+import { storageError } from '../festival'
+
+const props = defineProps<{ title: string; screen?: string | number }>()
+const emit = defineEmits<{ close: [] }>()
+const { tr } = useAppearance()
+const id = useId()
+const dialog = ref<HTMLDialogElement>()
+const heading = ref<HTMLElement>()
+function reset() {
+  dialog.value?.scrollTo(0, 0)
+  heading.value?.focus({ preventScroll: true })
+}
+onMounted(() => {
+  dialog.value?.showModal()
+  reset()
+})
+watch(() => props.screen, reset, { flush: 'post' })
+onBeforeUnmount(() => dialog.value?.close())
+</script>
+
+<template>
+  <dialog ref="dialog" class="fest-sheet" :aria-labelledby="id" @cancel.prevent="emit('close')" @click.self="emit('close')">
+    <div class="fest-sheet-body">
+      <header class="fest-sheet-head drawer-head">
+        <h2 :id="id" ref="heading" class="fest-sub" tabindex="-1">{{ title }}</h2>
+        <button type="button" class="icon-btn" :aria-label="tr('关闭', 'Close')" @click="emit('close')">×</button>
+      </header>
+      <p v-if="storageError" role="alert" class="fest-error">{{ tr('本地存储异常，记录可能丢失。', 'Local storage issue. Changes may be lost.') }}</p>
+      <slot />
+    </div>
+  </dialog>
+</template>
+`,
+  'src/components/CodeArt.vue': String.raw`<script setup lang="ts">
+import { computed } from 'vue'
+
+const props = defineProps<{ code: string }>()
+// 仅用于演示。用票号生成固定点阵，并为三个定位图案预留静区。
+const modules = computed(() => {
+  let seed = 2166136261
+  for (const char of props.code) seed = Math.imul(seed ^ char.charCodeAt(0), 16777619)
+  let path = ''
+  for (let y = 0; y < 25; y++) {
+    for (let x = 0; x < 25; x++) {
+      if ((x < 8 && (y < 8 || y > 16)) || (x > 16 && y < 8)) continue
+      seed = (Math.imul(seed, 1664525) + 1013904223) >>> 0
+      if (seed >>> 31) path += 'M' + x + ' ' + y + 'h1v1h-1z'
+    }
+  }
+  return path
+})
+</script>
+
+<template>
+  <svg class="fest-code" viewBox="-2 -2 29 29" aria-hidden="true" fill="#121429" shape-rendering="crispEdges">
+    <rect x="-2" y="-2" width="29" height="29" fill="white"/>
+    <path :d="modules"/>
+    <path v-for="xy in ['0 0','18 0','0 18']" :key="xy" :transform="'translate(' + xy + ')'"
+      fill-rule="evenodd" d="M0 0h7v7H0zM1 1h5v5H1zM2 2h3v3H2z"/>
+  </svg>
+</template>
+`,
   'src/App.vue': String.raw`<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watchEffect } from 'vue'
 import AppearanceButton from './components/AppearanceButton.vue'
 import FestivalArt from './components/FestivalArt.vue'
-import RegistrationForm from './components/RegistrationForm.vue'
+import Programme from './components/Programme.vue'
+import TicketFlow from './components/TicketFlow.vue'
+import Invitation from './components/Invitation.vue'
 import { useAppearance, useAppearanceRuntime } from './composables/useAppearance'
-import config from './template-config.json'
-import { eventDate } from './event'
-// 先加载基础模板可选的主题资产，保留原样式文件与资产锁。
+import { activeCount, available, capacity, date, description, festival, official, start, stock, storageError, time, title, venue } from './festival'
 import './style.css'
 import './event.css'
 
 useAppearanceRuntime()
 const { state, tr, en } = useAppearance()
-const agenda = ref<HTMLElement>()
-const form = ref<InstanceType<typeof RegistrationForm>>()
+watchEffect(() => { document.title = title.value })
+const programme = ref<InstanceType<typeof Programme>>()
+const tickets = ref<'buy' | 'wallet'>()
+const from = computed(() => stock.value.find(t => t.left)?.price)
 const top = ref<HTMLElement>()
 const scrolled = ref(false)
 const updateScroll = () => { scrolled.value = window.scrollY > 420 }
+const now = ref(Date.now())
+let timer: number | undefined
 onMounted(() => {
   updateScroll()
   window.addEventListener('scroll', updateScroll, { passive: true })
+  const target = start?.getTime()
+  if (target && target > now.value) {
+    timer = window.setInterval(() => {
+      now.value = Date.now()
+      if (now.value >= target) window.clearInterval(timer)
+    }, 1000)
+  }
 })
-onBeforeUnmount(() => window.removeEventListener('scroll', updateScroll))
-
-// 仅翻译样例自带文案，活动方提供的标题、简介按原文展示。
-const title = computed(() => config.name === '灵感设计节' ? tr(config.name, 'Inspiration Fest') : config.name)
-const description = computed(() =>
-  config.description === '从字体、交互到城市空间，和一线创作者一起，重新发现日常里的设计。'
-    ? tr(config.description, 'Explore type, interaction and urban spaces with the people designing our everyday lives.')
-    : config.description
-)
-watchEffect(() => { document.title = title.value })
-
-// 按同一个起始时刻推算每场议程，日期和时区均以访客设备为准。
-const start = eventDate(config.startsAt) ? new Date(config.startsAt) : null
-const date = computed(() => start?.toLocaleDateString(state.value.lang, {
-  year: 'numeric', month: en.value ? 'short' : 'long', day: 'numeric',
-}))
-function time(offset: number) {
-  if (!start) return tr('待定', 'TBD')
-  const moment = new Date(start.getTime() + offset * 60000)
-  const next = moment.toDateString() !== start.toDateString()
-  return (next ? tr('次日 ', '+1d ') : '') + moment.toLocaleTimeString(state.value.lang, {
-    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
-  })
-}
-const sessions = computed(() => [
-  {
-    offset: 0, topic: tr('字体设计', 'Typography'), title: tr('从街头招牌到一套字', 'From street signs to a typeface'),
-    intro: tr('拆解手写招牌的笔画，把街区记忆带进字形。', 'Turn hand-painted lettering into a new typeface.'),
-    path: 'M3 18 9 4l6 14M5 13h8M16 11q5-2 5 2v5m0-4q-6-1-5 3 1 3 5 0',
-  },
-  {
-    offset: 60, topic: tr('交互工坊', 'Interaction lab'), title: tr('给按钮一点回弹', 'Designing a tactile button'),
-    intro: tr('动手调节一条曲线，感受触控反馈的细微差别。', 'Tune a motion curve and feel how a tap changes.'),
-    path: 'M10 10l11 5-5 1-1 5zM6 6 4 4m6 1V2M5 10H2m12-4 2-2M6 14l-2 2',
-  },
-  {
-    offset: 120, topic: tr('城市对谈', 'Urban dialogue'), title: tr('谁在设计我们的街角？', 'Who designs our street corners?'),
-    intro: tr('从一张长椅聊起，看看公共空间如何改变邻里。', 'See how one bench can change a whole neighborhood.'),
-    path: 'M3 21V8l10-5v18m0-12 8 4v8M1 21h22M7 10v1m2-2v1m-2 4v1m2-2v1m8 1v2',
-  },
-])
+onBeforeUnmount(() => {
+  window.clearInterval(timer)
+  window.removeEventListener('scroll', updateScroll)
+})
+const countdown = computed(() => {
+  const s = Math.ceil(((start?.getTime() ?? 0) - now.value) / 1000)
+  if (s <= 0) return null
+  return [
+    [Math.floor(s / 86400), tr('天', 'Days')],
+    [Math.floor(s / 3600) % 24, tr('时', 'Hrs')],
+    [Math.floor(s / 60) % 60, tr('分', 'Min')],
+    [s % 60, tr('秒', 'Sec')],
+  ] as const
+})
 function reveal(target?: HTMLElement) {
-  if (!target) return
-  target.focus({ preventScroll: true })
+  target?.focus({ preventScroll: true })
   const reduced = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--duration')) === 0
   const behavior = reduced ? 'instant' : 'smooth'
   if (target === top.value) window.scrollTo({ top: 0, behavior })
-  else target.scrollIntoView({ behavior, block: 'center' })
+  else target?.scrollIntoView({ block: 'start', behavior })
 }
 </script>
 
@@ -97,7 +246,7 @@ function reveal(target?: HTMLElement) {
     <main ref="top" class="fest-content" tabindex="-1">
       <section class="fest-hero">
         <div class="fest-copy">
-          <div class="fest-kicker">DESIGN FEST <span v-if="start">/ &nbsp; {{ start.getFullYear() }}</span></div>
+          <div class="fest-kicker fest-edition">{{ tr('设计节', 'Design Fest') }} <span v-if="start">/ &nbsp;{{ start.getFullYear() }}</span></div>
           <h1 class="fest-title">{{ title }}</h1>
           <p class="fest-intro">{{ description }}</p>
           <div class="fest-meta">
@@ -105,117 +254,814 @@ function reveal(target?: HTMLElement) {
               <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true">
                 <rect x="3" y="5" width="18" height="16" rx="3"/><path d="M7 3v4m10-4v4M3 11h18"/>
               </svg>
-              {{ start ? date + ' · ' + time(0) : tr('活动时间待确认', 'Date to be announced') }}
+              {{ start ? date() + ' – ' + date(1440) + ' · ' + time(0) + tr(' 开场', ' start') : tr('活动时间待确认', 'Date to be announced') }}
             </span>
             <span class="fest-info">
               <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true">
-                <rect x="2" y="5" width="14" height="14" rx="3"/><path d="M16 10l6-3v10l-6-3"/>
+                <path d="M20 10q0 5-8 12Q4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="2.8"/>
               </svg>
-              {{ tr('线上直播', 'Livestream') }}
+              {{ venue }}
             </span>
           </div>
           <div class="fest-actions">
-            <button class="fest-cta fest-register" @click="reveal(form?.target)">
-              {{ tr('立即报名', 'Register') }}
-              <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12h16m-7-7 7 7-7 7"/></svg>
+            <button class="btn btn-primary" @click="reveal(programme?.agenda)">
+              {{ tr('查看日程', 'Agenda') }} ↓
             </button>
-            <button class="fest-cta fest-schedule" @click="reveal(agenda)">
-              {{ tr('查看日程', 'Schedule') }}
-              <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg>
+            <button class="btn btn-secondary" @click="reveal(programme?.invite)">
+              {{ tr('邀请好友', 'Invite') }} ↗
             </button>
           </div>
         </div>
         <FestivalArt />
       </section>
-      <section class="fest-highlights">
-        <h2 class="fest-heading">{{ tr('活动亮点', 'Highlights') }}</h2>
-        <div class="fest-grid">
-          <article v-for="session in sessions" :key="session.offset" class="fest-feature fest-card">
-            <svg class="fest-glyph fest-symbol" viewBox="0 0 24 24" aria-hidden="true"><path :d="session.path"/></svg>
-            <h3 class="fest-topic">{{ session.topic }}</h3>
-            <p class="fest-detail">{{ session.intro }}</p>
-          </article>
+
+      <section class="fest-strip fest-card">
+        <div v-if="countdown" class="fest-clock" role="timer" :aria-label="tr('距开场', 'Starts in')">
+          <span v-for="([value, unit], i) in countdown" :key="unit" class="fest-digit">
+            <span v-if="i" aria-hidden="true" class="fest-separator">:</span>
+            <strong class="fest-number">{{ String(value).padStart(2, '0') }}</strong> {{ unit }}
+          </span>
+        </div>
+        <strong v-else>{{ start ? tr('活动已开场', 'The event has started') : tr('开场倒计时待定', 'Countdown pending') }}</strong>
+        <div class="fest-stock">
+          <div class="fest-row">
+            <strong>{{ available ? tr('剩余 ', '') + available + tr(' 席', ' seats left') : tr('已售罄', 'Sold out') }}</strong>
+            <span class="fest-note">{{ tr('共 ', '') + capacity + tr(' 席', ' seats total') }}</span>
+          </div>
+          <div class="fest-meter"><div class="fest-fill" :style="{ width: available / capacity * 100 + '%' }"></div></div>
         </div>
       </section>
-      <div class="fest-bottom">
-        <section>
-          <h2 ref="agenda" class="fest-heading" tabindex="-1">{{ tr('活动日程', 'Schedule') }}</h2>
-          <p v-if="start" class="fest-detail">{{ date }} · {{ tr('当地时间', 'Local time') }} ({{ Intl.DateTimeFormat().resolvedOptions().timeZone }})</p>
-          <div v-for="session in sessions" :key="session.offset" class="fest-slot">
-            <span class="fest-time">{{ time(session.offset) }}</span>
-            <div><small class="fest-category">{{ session.topic }}</small><h3 class="fest-talk">{{ session.title }}</h3></div>
-          </div>
-        </section>
-        <RegistrationForm ref="form" />
-      </div>
+
+      <p v-if="storageError" class="fest-error" role="alert">{{ tr('本地存储异常，记录可能丢失。', 'Local storage issue. Changes may be lost.') }}</p>
+      <Programme ref="programme"><Invitation /></Programme>
     </main>
-    <footer class="fest-footer">{{ tr('设计现场', 'Design Live') }} · {{ title }}</footer>
-    <button v-if="scrolled" class="icon-btn fest-up" :aria-label="tr('回到顶部', 'Back to top')"
-      :data-hint="tr('回到顶部', 'Back to top')" @click="reveal(top)">
+    <footer class="fest-footer">
+      <a v-if="official" class="fest-link" :href="official" target="_blank" rel="noopener noreferrer">{{ tr('前往正式报名页面', 'Official registration') }} ↗</a>
+      <p v-else class="fest-note">{{ tr('报名链接暂不可用，请联系主办方。', 'Registration unavailable. Contact the organizer.') }}</p>
+      <span class="fest-note">{{ tr('设计现场', 'Design Live') }} · {{ title }}</span>
+    </footer>
+    <button v-if="scrolled" class="icon-btn fest-up" :aria-label="tr('回到顶部', 'Back to top')" @click="reveal(top)">
       <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
     </button>
+    <nav class="fest-dock" :aria-label="tr('活动快捷入口', 'Festival shortcuts')">
+      <div class="fest-dock-inner">
+        <button class="fest-shortcut" @click="programme?.openSaved()">
+          <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z"/></svg>
+          {{ tr('我的日程', 'My schedule') }}
+          <span v-if="festival.saved.length" class="fest-count">{{ festival.saved.length }}</span>
+        </button>
+        <button class="fest-shortcut" @click="tickets = 'wallet'">
+          <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v4a3 3 0 0 0 0 6v4H2v-4a3 3 0 0 0 0-6zM15 5v2m0 4v2m0 4v2"/></svg>
+          {{ tr('我的票夹', 'My tickets') }}
+          <span v-if="activeCount" class="fest-count">{{ activeCount }}</span>
+        </button>
+        <span v-if="from" class="fest-price">{{ tr('', 'From ') }}<strong class="fest-from">¥{{ from }}</strong>{{ tr(' 起', '') }}</span>
+        <button class="btn btn-primary fest-buy" :disabled="!available" @click="tickets = 'buy'">
+          {{ available ? tr('立即购票', 'Buy tickets') : tr('已售罄', 'Sold out') }}
+        </button>
+      </div>
+    </nav>
+    <TicketFlow v-if="tickets" :initial="tickets" @close="tickets = undefined"/>
   </div>
 </template>
 `,
-  'src/components/RegistrationForm.vue': String.raw`<script setup lang="ts">
+  'src/components/Programme.vue': String.raw`<script setup lang="ts">
 import { computed, nextTick, ref } from 'vue'
-import config from '../template-config.json'
-import { registrationLink } from '../event'
 import { useAppearance } from '../composables/useAppearance'
+import { date, festival, start, time, zone } from '../festival'
+import FestSheet from './FestSheet.vue'
 
 const { tr } = useAppearance()
-const href = registrationLink(config.registrationUrl)
-const nameField = ref<HTMLInputElement>()
-const emailField = ref<HTMLInputElement>()
-const success = ref<HTMLParagraphElement>()
-const attempted = ref(false)
-const registered = ref(false)
-const guest = ref('')
-const email = ref('')
-const nameError = computed(() => attempted.value && !guest.value.trim())
-const emailError = computed(() => attempted.value && !/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email.value.trim()))
-defineExpose({ target: computed(() => registered.value ? success.value : nameField.value) })
+const agenda = ref<HTMLElement>()
+const invite = ref<HTMLElement>()
+const savedOpen = ref(false)
+const day = ref(1)
+const track = ref('all')
+const speaker = ref<string>()
+const detail = ref<string>()
+const pending = ref<string>()
+defineExpose({ agenda, invite, openSaved: () => { savedOpen.value = true } })
 
-async function register() {
-  attempted.value = true
-  if (nameError.value || emailError.value) {
-    await nextTick()
-    const invalid = nameError.value ? nameField : emailField
-    invalid.value?.focus()
-    return
-  }
-  registered.value = true
-  guest.value = ''
-  email.value = ''
+const tracks = computed(() => ({
+  main: tr('主舞台', 'Main Stage'), engineering: tr('工程', 'Engineering'),
+  design: tr('设计', 'Design'), workshop: tr('工作坊', 'Workshop'),
+}))
+const filters = computed(() => ({ all: tr('全部', 'All'), ...tracks.value }))
+const people = computed(() => ({
+  lin: { name: tr('林知夏', 'Zhixia Lin'), initials: 'ZL', role: tr('字体设计师', 'Type designer'),
+    bio: tr('用六年记录上海街头的手写招牌，和老店主一起修复了三十余块店招。', 'Zhixia spent six years documenting Shanghai lettering and restored over thirty signs with local shopkeepers.') },
+  chen: { name: tr('陈屿', 'Yu Chen'), initials: 'YC', role: tr('创意工程师', 'Creative coder'),
+    bio: tr('为美术馆开发互动装置，关注浏览器图形与低功耗设备的结合。', 'Yu builds interactive museum installations with browser graphics on low-power devices.') },
+  lu: { name: tr('陆遥', 'Yao Lu'), initials: 'YL', role: tr('空间建筑师', 'Architect'),
+    bio: tr('街角计划发起人，和居民共同改造小型公共空间。', 'Yao founded Corner Project, working with residents to reclaim small public spaces.') },
+  he: { name: tr('何一宁', 'Yining He'), initials: 'YH', role: tr('交互设计师', 'Interaction designer'),
+    bio: tr('从乐器和玩具中寻找灵感，研究触觉、声音与动效的关系。', 'Inspired by instruments and toys, Yining explores the interplay of touch, sound and motion.') },
+}))
+function talk(id: string, day: number, offset: number, duration: number, track: keyof typeof tracks.value,
+  person: keyof typeof people.value, title: string, intro: string) {
+  const base = (day - 1) * 1440
+  const begin = base + offset
+  const end = begin + duration
+  return { id, day, base, begin, end, duration, track, person, title, intro,
+    slot: start ? time(begin, base) + ' – ' + time(end, base) : tr('时间待定', 'Time TBA') }
+}
+const sessions = computed(() => [
+  talk('street', 1, 0, 50, 'main', 'lin', tr('从街头招牌到一套字', 'From street signs to a typeface'),
+    tr('拆解手写招牌的笔画，把街区记忆带进字形。', 'Turn hand-painted lettering into a new typeface.')),
+  talk('light', 1, 15, 45, 'engineering', 'chen', tr('用代码折一束光', 'Folding light with code'),
+    tr('逐行搭建光栅投影，看看光线怎样沿曲面行走。', 'Build a projection line by line and follow light across a curved surface.')),
+  talk('corner', 1, 60, 45, 'design', 'lu', tr('谁在设计我们的街角？', 'Who designs our street corners?'),
+    tr('从一张长椅聊起，看看公共空间如何改变邻里。', 'See how one bench can change a whole neighborhood.')),
+  talk('bounce', 1, 90, 90, 'workshop', 'he', tr('给按钮一点回弹', 'Design a tactile button'),
+    tr('带上电脑，动手调节一条曲线，感受触控反馈的细微差别。', 'Bring a laptop and tune a motion curve to feel how a tap changes.')),
+  talk('city', 2, 0, 50, 'main', 'lu', tr('城市是开放的客厅', 'The city as a living room'),
+    tr('走进三个社区，比较居民如何改造同一套街道家具。', 'Compare three neighborhoods that adapted the same street furniture.')),
+  talk('poster', 2, 30, 90, 'workshop', 'lin', tr('印一张城市海报', 'Print a city poster'),
+    tr('用活字和街头拓印拼贴一张现场海报，材料由现场提供。', 'Combine movable type and street rubbings. Materials provided.')),
+  talk('sound', 2, 60, 50, 'design', 'he', tr('一声轻响的分寸', 'The sound of a tap'),
+    tr('对比六种提示音，练习为界面选择合适的声音。', 'Listen to six cues and learn when an interface needs sound.')),
+  talk('pixels', 2, 120, 50, 'engineering', 'chen', tr('像素如何走出屏幕', 'Pixels beyond the screen'),
+    tr('从传感器信号到展厅投影，拆解一件实时交互作品。', 'Follow a live installation from sensor input to gallery projection.')),
+])
+type Talk = ReturnType<typeof talk>
+const visible = computed(() => sessions.value.filter(s => day.value === s.day && (track.value === 'all' || track.value === s.track)))
+const current = computed(() => sessions.value.find(s => s.id === detail.value))
+const guest = computed(() => Object.entries(people.value).find(([id]) => id === speaker.value)?.[1])
+const saved = computed(() => sessions.value.filter(s => festival.value.saved.includes(s.id)))
+const conflicts = computed(() => {
+  const candidate = sessions.value.find(s => s.id === pending.value)
+  return candidate ? saved.value.filter(s => s.begin < candidate.end && candidate.begin < s.end) : []
+})
+function remove(id: string) {
+  festival.value.saved = festival.value.saved.filter(item => item !== id)
+}
+function save(replace: boolean) {
+  if (!pending.value) return
+  if (replace) conflicts.value.forEach(s => remove(s.id))
+  festival.value.saved.push(pending.value)
+  pending.value = undefined
+}
+function toggle(s: Talk) {
+  if (festival.value.saved.includes(s.id)) return remove(s.id)
+  pending.value = s.id
+  if (!conflicts.value.length) save(false)
+}
+function dayName(d: number) {
+  return tr('第 ' + d + ' 天', 'Day ' + d) + ' · ' + date((d - 1) * 1440)
+}
+const savedList = ref<HTMLElement>()
+async function discard(id: string) {
+  remove(id)
   await nextTick()
-  success.value?.focus()
+  savedList.value?.focus()
 }
 </script>
 
 <template>
-  <section class="fest-card fest-booking">
-    <h2 class="fest-heading">{{ tr('模拟报名', 'Practice registration') }}</h2>
-    <p v-if="registered" ref="success" class="fest-success" tabindex="-1" role="status">
-      {{ tr('演示报名完成。未提交个人信息，刷新后重置。', 'Demo complete. Nothing was sent. Reload to reset.') }}
-    </p>
-    <form v-else class="fest-form" novalidate @submit.prevent="register">
-      <p class="fest-detail">{{ tr('仅供体验，不会提交或保存个人信息。', 'This demo sends and stores no personal data.') }}</p>
-      <label class="fest-label" for="guest-name">{{ tr('姓名', 'Name') }}
-        <input id="guest-name" ref="nameField" v-model="guest" class="fest-input" required maxlength="60" autocomplete="off"
-          :aria-invalid="nameError" :aria-describedby="nameError ? 'name-error' : undefined" />
-        <span v-if="nameError" id="name-error" role="alert" class="fest-error">{{ tr('请填写姓名', 'Enter your name') }}</span>
-      </label>
-      <label class="fest-label" for="guest-email">{{ tr('电子邮箱', 'Email') }}
-        <input id="guest-email" ref="emailField" v-model="email" class="fest-input" required type="email" maxlength="254" autocomplete="off"
-          :aria-invalid="emailError" :aria-describedby="emailError ? 'email-error' : undefined" />
-        <span v-if="emailError" id="email-error" role="alert" class="fest-error">{{ tr('请输入有效邮箱', 'Enter a valid email address') }}</span>
-      </label>
-      <button class="fest-cta" type="submit">{{ tr('确认模拟报名', 'Confirm demo registration') }}</button>
-    </form>
-    <a v-if="href" class="fest-link" :href="href" target="_blank" rel="noopener noreferrer">{{ tr('前往正式报名页面', 'Go to official registration') }} ↗</a>
-    <p v-else class="fest-detail">{{ tr('报名链接暂不可用，请联系主办方。', 'Registration link unavailable. Contact the organizer.') }}</p>
-  </section>
+  <div class="fest-program">
+    <section class="fest-stack">
+      <div class="fest-row">
+        <h2 ref="agenda" tabindex="-1" class="fest-heading">{{ tr('活动日程', 'Agenda') }}</h2>
+        <button class="fest-link" @click="savedOpen = true">{{ tr('我的日程', 'My schedule') }} ({{ saved.length }}) ↗</button>
+      </div>
+      <div class="fest-days" :class="{ second: day === 2 }">
+        <button v-for="d in [1, 2]" :key="d" class="fest-day" :aria-pressed="day === d" @click="day = d">{{ dayName(d) }}</button>
+      </div>
+      <div class="fest-actions">
+        <button v-for="(label, id) in filters" :key="id" class="fest-chip" :aria-pressed="track === id" @click="track = id">{{ label }}</button>
+      </div>
+      <p v-if="start" class="fest-note">{{ tr('当地时间', 'Local time') }} · {{ zone }}</p>
+      <article v-for="s in visible" :key="s.id" class="fest-card fest-session">
+        <button class="fest-open" @click="detail = s.id">
+          <span class="fest-info"><strong class="fest-time">{{ s.slot }}</strong><span class="fest-tag" :data-track="s.track">{{ tracks[s.track] }}</span></span>
+          <strong class="fest-sub">{{ s.title }}</strong>
+          <span class="fest-note">{{ people[s.person].name }} · {{ people[s.person].role }}</span>
+        </button>
+        <button class="icon-btn fest-mark" :aria-pressed="festival.saved.includes(s.id)"
+          :aria-label="(festival.saved.includes(s.id) ? tr('移出日程', 'Remove') : tr('加入日程', 'Save')) + ' · ' + s.title" @click="toggle(s)">
+          <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4q0-1 1-1h12q1 0 1 1v17l-7-5-7 5z"/></svg>
+        </button>
+      </article>
+    </section>
+    <div class="fest-aside">
+      <section class="fest-stack">
+        <h2 class="fest-heading">{{ tr('分享嘉宾', 'Speakers') }}</h2>
+        <div class="fest-speakers">
+          <button v-for="(p, id) in people" :key="id" class="fest-card fest-person" @click="speaker = id">
+            <span class="fest-avatar" :data-person="id" aria-hidden="true">{{ p.initials }}</span>
+            <strong>{{ p.name }}</strong><span class="fest-note">{{ p.role }}</span>
+          </button>
+        </div>
+      </section>
+      <section ref="invite" tabindex="-1" class="fest-stack"><slot /></section>
+    </div>
+  </div>
+
+  <FestSheet v-if="savedOpen" :title="tr('我的日程', 'My schedule')" @close="savedOpen = false">
+    <div ref="savedList" tabindex="-1" class="fest-stack">
+      <p v-if="!saved.length" class="fest-note">{{ tr('还没有收藏，点击场次旁的书签添加日程。', 'Tap the bookmark beside a session to add it here.') }}</p>
+      <template v-for="d in [1, 2]" :key="d">
+        <strong v-if="saved.some(s => s.day === d)" class="fest-time">{{ dayName(d) }}</strong>
+        <div v-for="s in saved.filter(item => item.day === d)" :key="s.id" class="fest-row">
+          <button class="fest-open" @click="detail = s.id">
+            <strong>{{ s.title }}</strong><span class="fest-note">{{ s.slot }} · {{ tracks[s.track] }}</span>
+          </button>
+          <button class="fest-link" :aria-label="tr('移除', 'Remove') + ' ' + s.title" @click="discard(s.id)">{{ tr('移除', 'Remove') }}</button>
+        </div>
+      </template>
+    </div>
+  </FestSheet>
+  <FestSheet v-if="guest" :title="guest.name" @close="speaker = undefined">
+    <div class="fest-info"><span class="fest-avatar" :data-person="speaker">{{ guest.initials }}</span><strong>{{ guest.role }}</strong></div>
+    <p class="fest-note">{{ guest.bio }}</p>
+    <button v-for="s in sessions.filter(item => item.person === speaker)" :key="s.id" class="fest-open fest-card" @click="detail = s.id">
+      <strong>{{ s.title }} ↗</strong>
+      <span class="fest-note">{{ dayName(s.day) }} · {{ s.slot }} · {{ tracks[s.track] }}</span>
+    </button>
+  </FestSheet>
+  <FestSheet v-if="current" :title="current.title" @close="detail = undefined">
+    <strong class="fest-time">{{ dayName(current.day) }} · {{ current.slot }}</strong>
+    <span>{{ tracks[current.track] }} · {{ people[current.person].name }} · {{ current.duration }} {{ tr('分钟', 'min') }}</span>
+    <p class="fest-note">{{ current.intro }}</p>
+    <button class="btn btn-primary" @click="toggle(current)">
+      {{ festival.saved.includes(current.id) ? tr('移出我的日程', 'Remove from schedule') : tr('加入我的日程', 'Add to my schedule') }}
+    </button>
+  </FestSheet>
+  <FestSheet v-if="pending" :title="tr('日程冲突', 'Schedule conflict')" @close="pending = undefined">
+    <p class="fest-note">{{ tr('所选场次与以下日程重叠', 'This session overlaps with') }}</p>
+    <strong v-for="s in conflicts" :key="s.id">{{ s.title }} · {{ s.slot }}</strong>
+    <button class="btn btn-primary" @click="save(false)">{{ tr('都保留', 'Keep both') }}</button>
+    <button class="btn btn-secondary" @click="save(true)">{{ tr('替换冲突场次', 'Replace conflicting sessions') }}</button>
+  </FestSheet>
 </template>
+`,
+  'src/components/Invitation.vue': String.raw`<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { useAppearance } from '../composables/useAppearance'
+import { date, festival, start, title, venue } from '../festival'
+import CodeArt from './CodeArt.vue'
+
+const { tr } = useAppearance()
+const perks = computed(() => [
+  { n: 1, name: tr('电子壁纸', 'Digital wallpaper') },
+  { n: 3, name: tr('限定贴纸', 'Festival stickers') },
+  { n: 5, name: tr('帆布袋', 'Canvas tote') },
+])
+const link = computed(() => {
+  const url = new URL(location.pathname, location.origin)
+  url.searchParams.set('ref', festival.value.referral)
+  return url.href
+})
+const field = ref<HTMLInputElement>()
+const copied = ref<boolean>()
+async function copy() {
+  try {
+    await navigator.clipboard.writeText(link.value)
+    copied.value = true
+  } catch {
+    field.value?.focus()
+    field.value?.select()
+    try { copied.value = document.execCommand('copy') }
+    catch { copied.value = false }
+  }
+}
+</script>
+
+<template>
+  <h2 class="fest-heading">{{ tr('邀请好友', 'Invite friends') }}</h2>
+  <div class="fest-card fest-poster">
+    <span class="fest-kicker">{{ tr('特别邀请', 'Guest invitation') }}</span>
+    <strong class="fest-poster-title">{{ title }}</strong>
+    <span>{{ start ? date() + ' – ' + date(1440) : date() }} · {{ venue }}</span>
+    <div class="fest-row fest-tear">
+      <div class="fest-open">
+        <span>{{ tr('我的邀请码', 'Referral code') }}</span>
+        <strong class="fest-serial">{{ festival.referral }}</strong>
+        <small>{{ tr('图码仅供展示', 'Display code only') }}</small>
+      </div>
+      <CodeArt :code="link" />
+    </div>
+  </div>
+  <div class="fest-row">
+    <input ref="field" class="fest-input" readonly :aria-label="tr('邀请链接', 'Referral link')" :value="link" @focus="field?.select()" />
+    <button class="btn btn-primary" @click="copy">{{ tr('复制链接', 'Copy link') }}</button>
+  </div>
+  <p v-if="copied !== undefined" role="status" class="fest-note">{{ copied ? tr('链接已复制', 'Link copied') : tr('请手动复制已选链接', 'Copy the selected link manually') }}</p>
+  <div class="fest-card fest-stack">
+    <div class="fest-row">
+      <strong>{{ tr('已邀请 ', 'Invited ') + festival.invites + ' / 5' }}</strong>
+      <button class="fest-link" :disabled="festival.invites >= 5" @click="festival.invites++">{{ tr('模拟邀请', 'Simulate invite') }} +1</button>
+    </div>
+    <div class="fest-meter"><div class="fest-fill" :style="{ width: festival.invites * 20 + '%' }"></div></div>
+    <div v-for="p in perks" :key="p.n" class="fest-row">
+      <span>{{ p.n }} {{ tr('人', 'invites') }} · {{ p.name }}</span>
+      <button class="fest-chip" :disabled="festival.invites < p.n || festival.claimed.includes(p.n)"
+        @click="festival.claimed.push(p.n)">
+        {{ festival.claimed.includes(p.n) ? tr('已领取', 'Claimed') : festival.invites < p.n ? tr('未解锁', 'Locked') : tr('领取', 'Claim') }}
+      </button>
+    </div>
+  </div>
+</template>
+`,
+  'src/components/TicketFlow.vue': String.raw`<script setup lang="ts">
+import { computed, nextTick, reactive, ref } from 'vue'
+import { useAppearance } from '../composables/useAppearance'
+import { activeCount, date, festival, money, official, start, stock, title, uniqueCode, venue, type Pass, type Tier } from '../festival'
+import FestSheet from './FestSheet.vue'
+import YkSelect from './YkSelect.vue'
+import CodeArt from './CodeArt.vue'
+
+const props = defineProps<{ initial: 'buy' | 'wallet' }>()
+const emit = defineEmits<{ close: [] }>()
+const { tr } = useAppearance()
+const steps = computed(() => [tr('选票', 'Tickets'), tr('参会信息', 'Details'), tr('确认支付', 'Review'), tr('购票成功', 'Success')])
+type Screen = 1 | 2 | 3 | 4 | 'wallet' | 'pass' | 'refund'
+const screen = ref<Screen>(props.initial === 'buy' ? 1 : 'wallet')
+const heading = computed(() => {
+  if (screen.value === 'wallet') return tr('我的票夹', 'My tickets')
+  if (screen.value === 'pass') return tr('电子票', 'E-ticket')
+  if (screen.value === 'refund') return tr('申请退款', 'Request refund')
+  return steps.value[screen.value - 1]!
+})
+const selected = ref<Tier['id']>(stock.value.find(t => t.left)?.id ?? 'early')
+function tier(id: Tier['id']) {
+  return stock.value.find(t => t.id === id)!
+}
+const choice = computed(() => tier(selected.value))
+const quantity = ref(1)
+const limit = computed(() => Math.min(choice.value.left, choice.value.seats === 5 ? 2 : 6))
+function startOrder() {
+  const first = stock.value.find(t => t.left)
+  if (!first) return
+  attempted.value = false
+  promo.value = ''
+  quantity.value = 1
+  selected.value = first.id
+  screen.value = 1
+}
+function choose(id: Tier['id']) {
+  selected.value = id
+  quantity.value = Math.min(limit.value, quantity.value)
+}
+
+// 以分结算，定额优惠按订单抵扣。拆票时将余分均摊到前几张，避免退款总额因舍入漂移。
+const promo = ref('')
+const code = computed(() => promo.value.trim().toUpperCase())
+const subtotal = computed(() => choice.value.price * quantity.value * 100)
+const discount = computed(() => {
+  if (code.value === 'EARLY20') return Math.round(subtotal.value * 0.2)
+  if (code.value === 'VIP50' && selected.value === 'vip') return 5000
+  if (code.value === 'TEAM100' && selected.value === 'team') return 10000
+  return 0
+})
+const codeError = computed(() => {
+  if (!code.value || discount.value) return ''
+  return ['VIP50', 'TEAM100'].includes(code.value)
+    ? tr('此优惠码不适用于当前票种', 'This code does not apply to this tier')
+    : tr('无效优惠码，请修改或清空', 'Invalid code. Change or clear it.')
+})
+const total = computed(() => subtotal.value - discount.value)
+const canBuy = computed(() => quantity.value >= 1 && quantity.value <= limit.value && !codeError.value)
+
+const roles = computed(() => [
+  ['designer', tr('设计师', 'Designer')], ['engineer', tr('工程师', 'Engineer')],
+  ['product', tr('产品经理', 'Product manager')], ['student', tr('学生', 'Student')], ['other', tr('其他', 'Other')],
+] as const)
+const diets = computed(() => [
+  ['none', tr('无特殊要求', 'No preference')], ['vegetarian', tr('素食', 'Vegetarian')],
+  ['vegan', tr('纯素', 'Vegan')], ['gluten', tr('无麸质', 'Gluten-free')],
+] as const)
+const blank = () => ({ name: '', phone: '', email: '', company: '', invoiceTitle: '', taxId: '',
+  role: 'other', diet: 'none', invoice: false, agree: false })
+const guest = reactive(blank())
+const attempted = ref(false)
+const form = ref<HTMLFormElement>()
+const fields = computed(() => [
+  { key: 'name', label: tr('姓名', 'Name'), type: 'text', error: guest.name.trim() ? '' : tr('请填写姓名', 'Enter your name') },
+  { key: 'phone', label: tr('手机号码', 'Phone'), type: 'tel',
+    error: /^\+?\d{7,15}$/.test(guest.phone.replace(/[\s()-]/g, '')) ? '' : tr('请输入 7 至 15 位电话号码', 'Enter a 7–15 digit phone number') },
+  { key: 'email', label: tr('电子邮箱', 'Email'), type: 'email',
+    error: /^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(guest.email.trim()) ? '' : tr('请输入有效邮箱', 'Enter a valid email address') },
+  { key: 'company', label: tr('公司或学校（可填个人）', 'Company or school (or Independent)'), type: 'text',
+    error: guest.company.trim() ? '' : tr('请填写公司、学校或个人', 'Enter an organization or Independent') },
+  { key: 'invoiceTitle', label: tr('发票抬头', 'Invoice title'), type: 'text',
+    error: guest.invoiceTitle.trim() ? '' : tr('请填写发票抬头', 'Enter the invoice title') },
+  { key: 'taxId', label: tr('税号', 'Tax ID'), type: 'text',
+    error: /^[a-z0-9]{15,20}$/i.test(guest.taxId.trim()) ? '' : tr('税号须为 15 至 20 位字母或数字', 'Use 15–20 letters or digits') },
+] as const)
+const visibleFields = computed(() => fields.value.slice(0, guest.invoice ? 6 : 4))
+const valid = computed(() => guest.agree && visibleFields.value.every(field => !field.error))
+async function review() {
+  attempted.value = true
+  if (valid.value) {
+    screen.value = 3
+    return
+  }
+  await nextTick()
+  const invalid = form.value?.querySelector<HTMLElement>('[aria-invalid="true"]')
+  invalid?.focus({ preventScroll: true })
+  invalid?.scrollIntoView({ block: 'center' })
+}
+
+const ticketCode = ref('')
+const current = computed(() => festival.value.passes.find(p => p.code === ticketCode.value))
+const statuses = computed(() => ({
+  ready: tr('待核销', 'Ready'), used: tr('已核销', 'Checked in'), refunded: tr('已退款', 'Refunded'),
+}))
+function pay() {
+  if (screen.value !== 3 || !canBuy.value || !valid.value) return
+  const passes = Array.from({ length: quantity.value }, (_, i): Pass => ({
+    code: 'DF-' + uniqueCode(), tier: selected.value, name: guest.name.trim(), status: 'ready',
+    paid: Math.floor(total.value / quantity.value) + Number(i < total.value % quantity.value),
+  }))
+  festival.value.passes.unshift(...passes)
+  ticketCode.value = passes[0]!.code
+  Object.assign(guest, blank())
+  screen.value = 4
+}
+function refund() {
+  if (current.value?.status !== 'ready') return
+  current.value.status = 'refunded'
+  screen.value = 'wallet'
+}
+</script>
+
+<template>
+  <FestSheet :title="heading" :screen="screen" @close="emit('close')">
+    <ol v-if="typeof screen === 'number'" class="fest-steps">
+      <li v-for="(label, i) in steps" :key="label" class="fest-step" :class="{ reached: i < screen }"
+        :aria-current="screen === i + 1 ? 'step' : undefined">{{ i + 1 }} {{ label }}</li>
+    </ol>
+
+    <template v-if="screen === 1">
+      <div class="fest-stack fest-options">
+        <button v-for="t in stock" :key="t.id" class="fest-tier" :data-tier="t.id" :disabled="!t.left"
+          :aria-pressed="selected === t.id" @click="choose(t.id)">
+          <span class="fest-row">
+            <strong class="fest-tier-name">{{ t.name }}</strong>
+            <strong class="fest-time">¥{{ t.price }}</strong>
+            <span class="fest-note">{{ t.left ? tr('余 ', '') + t.left + tr(' 张', ' left') : tr('售罄', 'Sold out') }}</span>
+          </span>
+          <span class="fest-note">{{ t.perks }}</span>
+        </button>
+      </div>
+      <div class="fest-row">
+        <strong>{{ tr('数量', 'Quantity') }} · {{ quantity * choice.seats }} {{ tr('席', 'seats') }}</strong>
+        <div class="fest-actions">
+          <button class="icon-btn fest-square" :aria-label="tr('减少数量', 'Decrease quantity')" :disabled="quantity <= 1" @click="quantity--">−</button>
+          <output>{{ quantity }}</output>
+          <button class="icon-btn fest-square" :aria-label="tr('增加数量', 'Increase quantity')" :disabled="quantity >= limit" @click="quantity++">+</button>
+        </div>
+      </div>
+      <label class="fest-label">{{ tr('优惠码（可选）', 'Promo code (optional)') }}
+        <input v-model="promo" class="fest-input" maxlength="24" autocomplete="off" :aria-invalid="!!codeError" aria-describedby="promo-note" />
+      </label>
+      <p id="promo-note" role="status" :class="codeError ? 'fest-error' : 'fest-note'">
+        {{ codeError || (discount ? code + tr(' 已生效', ' applied') : tr('EARLY20 八折 · VIP50 贵宾减 ¥50 · TEAM100 团队减 ¥100', 'EARLY20 20% off · VIP50 ¥50 off VIP · TEAM100 ¥100 off teams')) }}
+      </p>
+    </template>
+
+    <form v-if="screen === 2" ref="form" class="fest-stack" novalidate autocomplete="off" @submit.prevent="review">
+      <p class="fest-note">{{ tr('请使用示例信息。每张票均显示下方姓名，联系方式和发票资料仅用于本次确认。', 'Use sample data. All passes show this name. Contact and invoice details are only used for review.') }}</p>
+      <template v-for="(field, index) in fields" :key="field.key">
+        <div v-if="index === 4" class="fest-stack">
+          <div class="fest-label">{{ tr('职业', 'Role') }}
+            <YkSelect v-model="guest.role" :label="tr('职业', 'Role')" :options="roles" />
+          </div>
+          <div class="fest-label">{{ tr('饮食偏好', 'Dietary preference') }}
+            <YkSelect v-model="guest.diet" :label="tr('饮食偏好', 'Dietary preference')" :options="diets" />
+          </div>
+          <label class="fest-check"><input v-model="guest.invoice" class="fest-box" type="checkbox" role="switch" />{{ tr('需要发票', 'Request invoice') }}</label>
+        </div>
+        <label v-if="index < 4 || guest.invoice" class="fest-label" :for="'guest-' + field.key">
+          {{ field.label }}
+          <input :id="'guest-' + field.key" v-model="guest[field.key]" class="fest-input" :type="field.type"
+            required :maxlength="field.key === 'email' ? 254 : 60" :aria-invalid="attempted && !!field.error"
+            :aria-describedby="attempted && field.error ? 'error-' + field.key : undefined" />
+          <span v-if="attempted && field.error" :id="'error-' + field.key" class="fest-error" role="alert">{{ field.error }}</span>
+        </label>
+      </template>
+      <label class="fest-check">
+        <input v-model="guest.agree" class="fest-box" type="checkbox" required :aria-invalid="attempted && !guest.agree" :aria-describedby="attempted && !guest.agree ? 'agreement-error' : undefined"/>
+        {{ tr('我同意购票条款，允许在本机保存姓名和票据，未核销可退款。', 'I agree to store my name and tickets on this device. Unused tickets may be refunded.') }}
+      </label>
+      <span v-if="attempted && !guest.agree" id="agreement-error" class="fest-error" role="alert">{{ tr('请先同意购票条款', 'Accept the ticket terms to continue') }}</span>
+      <div class="fest-buttons">
+        <button type="button" class="btn btn-secondary" @click="screen = 1">{{ tr('上一步', 'Back') }}</button>
+        <button class="btn btn-primary" type="submit">{{ tr('确认信息', 'Review order') }}</button>
+      </div>
+    </form>
+
+    <template v-if="screen === 3">
+      <strong>{{ title }} · {{ choice.name }} × {{ quantity }} · {{ quantity * choice.seats }} {{ tr('席', 'seats') }}</strong>
+      <div class="fest-card fest-stack">
+        <div v-for="field in visibleFields" :key="field.key" class="fest-row">
+          <span class="fest-note">{{ field.label }}</span><strong>{{ guest[field.key] }}</strong>
+        </div>
+        <div class="fest-row"><span>{{ roles.find(r => r[0] === guest.role)?.[1] }}</span><span>{{ diets.find(d => d[0] === guest.diet)?.[1] }}</span></div>
+      </div>
+      <p class="fest-note">{{ tr('仅模拟支付，不会扣款或开具发票。', 'Demo payment only. No charges or invoices.') }}</p>
+    </template>
+
+    <template v-if="screen === 1 || screen === 3">
+      <div class="fest-totals" aria-live="polite">
+        <div class="fest-row">{{ tr('小计', 'Subtotal') }}<span>{{ money(subtotal) }}</span></div>
+        <div class="fest-row">{{ tr('优惠', 'Discount') }} {{ discount ? code : '' }}<span>−{{ money(discount) }}</span></div>
+        <div class="fest-row fest-sub">{{ tr('实付', 'Total') }}<strong class="fest-time">{{ money(total) }}</strong></div>
+      </div>
+      <button v-if="screen === 1" class="btn btn-primary" :disabled="!canBuy" @click="screen = 2">{{ tr('下一步 · 参会信息', 'Next · Attendee details') }}</button>
+      <div v-else class="fest-buttons">
+        <button class="btn btn-secondary" @click="screen = 2">{{ tr('上一步', 'Back') }}</button>
+        <button class="btn btn-primary" :disabled="!canBuy" @click="pay">{{ tr('模拟支付', 'Simulate payment') }} {{ money(total) }}</button>
+      </div>
+      <a v-if="official" class="fest-link" :href="official" target="_blank" rel="noopener noreferrer">{{ tr('前往正式报名页面', 'Official registration') }} ↗</a>
+    </template>
+
+    <template v-if="screen === 'wallet'">
+      <p class="fest-note">{{ festival.passes.length ? tr('有效票数 ', 'Active tickets ') + activeCount : tr('还没有电子票，购票后可在这里查看。', 'No passes yet. Your tickets will appear here.') }}</p>
+      <button v-for="p in festival.passes" :key="p.code" class="fest-tier" :data-tier="p.tier" @click="ticketCode = p.code; screen = 'pass'">
+        <span class="fest-row"><strong class="fest-tier-name">{{ tier(p.tier).name }} · {{ p.name }}</strong><span>{{ statuses[p.status] }} ›</span></span>
+        <span class="fest-note">{{ p.code }} · {{ money(p.paid) }}</span>
+      </button>
+      <button v-if="stock.some(t => t.left)" class="btn btn-primary" @click="startOrder">
+        {{ tr('立即购票', 'Buy tickets') }}
+      </button>
+    </template>
+    <template v-else-if="current && screen === 'refund'">
+      <strong>{{ current.code }} · {{ money(current.paid) }}</strong>
+      <p class="fest-note">{{ tr('确认后本票将失效，并释放全部席位。仅模拟退款。', 'This will void this pass and release its seats. No real funds are transferred.') }}</p>
+      <button class="btn btn-primary" @click="refund">{{ tr('确认退款', 'Confirm refund') }}</button>
+      <button class="btn btn-secondary" @click="screen = 'pass'">{{ tr('保留票据', 'Keep ticket') }}</button>
+    </template>
+    <template v-else-if="current && (screen === 4 || screen === 'pass')">
+      <p v-if="screen === 4" role="status" class="fest-note">{{ tr('已出票 ', 'Issued ') + quantity + tr(' 张，可在我的票夹查看。', quantity === 1 ? ' pass. View it in My tickets.' : ' passes. View all in My tickets.') }}</p>
+      <article class="fest-card fest-pass" :data-tier="current.tier">
+        <strong>{{ title }}</strong>
+        <span class="fest-note">{{ start ? date() + ' – ' + date(1440) : date() }} · {{ venue }}</span>
+        <span class="fest-badge">{{ tier(current.tier).name }} · {{ tier(current.tier).seats }} {{ tr('席', 'seats') }}</span>
+        <strong class="fest-sub">{{ current.name }}</strong>
+        <CodeArt v-if="current.status !== 'refunded'" :code="current.code" />
+        <span class="fest-serial">{{ current.code }}</span>
+        <span class="fest-note">{{ tr('演示票 · 不可扫码入场', 'Demo pass · Not valid for admission') }}</span>
+        <div class="fest-row fest-tear"><strong role="status">{{ statuses[current.status] }}</strong><strong>{{ money(current.paid) }}</strong></div>
+      </article>
+      <button v-if="current.status !== 'refunded'" class="btn btn-primary" @click="current.status = current.status === 'used' ? 'ready' : 'used'">
+        {{ current.status === 'used' ? tr('撤销核销', 'Undo check-in') : tr('模拟核销', 'Simulate check-in') }}
+      </button>
+      <button class="btn btn-secondary" @click="screen = 'wallet'">{{ tr('我的票夹', 'My tickets') }}</button>
+      <button v-if="current.status === 'ready'" class="fest-link" @click="screen = 'refund'">{{ tr('取消并退款', 'Cancel and refund') }}</button>
+    </template>
+  </FestSheet>
+</template>
+`,
+  'src/event.css': String.raw`@import './appearance.css';
+
+.fest {
+  --gap: clamp(1.75rem, calc(var(--space) * .65), 4rem);
+  --pad: clamp(1rem, calc(var(--space) * .34), 1.75rem);
+  --tint: color-mix(in srgb, var(--yk-primary) 9%, var(--surface));
+  --dock: calc(5rem + env(safe-area-inset-bottom));
+  --bar: 0px;
+  padding: 0 0 var(--dock) var(--bar);
+}
+.fest-bar, .fest-content, .fest-footer {
+  width: min(var(--yk-content), 100% - 2 * var(--gutter));
+  margin-inline: auto;
+}
+.fest-head {
+  background: var(--panel);
+  backdrop-filter: var(--frost);
+  border-bottom: 1px solid var(--line);
+}
+.fest-bar, .fest-brand, .fest-actions, .fest-info, .fest-meta, .fest-kicker, .fest-row, .fest-check, .fest-clock, .fest-buttons {
+  display: flex;
+  align-items: center;
+  gap: .65rem;
+}
+.fest-row { justify-content: space-between; min-width: 0; }
+.fest-bar { min-height: 4.25rem; }
+.fest-brand { font-size: 1.15rem; font-weight: 750; margin-right: auto; gap: .4rem; }
+.fest-logo { color: var(--yk-primary); width: 2.2rem; height: 2.2rem; flex: none; }
+.fest-lang { width: 44px; height: 44px; font-size: .92rem; font-weight: 700; }
+.fest-link { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; color: var(--brand); font-weight: 650; font-size: .9rem; }
+.fest-lang:hover, .fest-link:hover { color: var(--brand); text-decoration: underline; }
+.fest-hero { display: grid; position: relative; align-items: center; padding-block: var(--gap) 1.5rem; }
+.fest-copy { container-type: inline-size; min-width: 0; }
+.fest-kicker { color: var(--brand); font-size: .8rem; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; }
+.fest-kicker::before { content: ''; width: 1.7rem; height: 2px; background: currentColor; }
+.fest-edition { width: 65%; font-size: clamp(.68rem, 3.6cqi, .8rem); gap: .4rem; letter-spacing: .08em; }
+.fest-edition::before { width: min(1.7rem, 6cqi); }
+.fest-title {
+  width: 65%;
+  margin: .6rem 0 1.15rem;
+  font-size: clamp(2rem, 12.6cqi, 4.25rem);
+  line-height: 1.1;
+  letter-spacing: -.045em;
+  text-wrap: balance;
+}
+.fest-title:lang(en) { font-size: clamp(1.9rem, 11cqi, 4rem); }
+.fest-art { position: absolute; width: 37%; max-height: calc(3.5rem + 14vw); right: -2%; top: calc(var(--gap) - .85rem); pointer-events: none; }
+.fest-intro { margin: 0; color: var(--muted); line-height: 1.75; font-size: clamp(1rem, 3.7cqi, 1.2rem); white-space: pre-wrap; text-wrap: pretty; }
+.fest-meta { flex-wrap: wrap; gap: .35rem 1.25rem; margin-block: 1rem 1.3rem; }
+.fest-info { font-size: .9rem; gap: .45rem; font-weight: 560; flex-wrap: wrap; }
+.fest-glyph { width: 1.25rem; height: 1.25rem; flex: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.75; fill: none; }
+.fest-info .fest-glyph { color: var(--brand); }
+.fest-actions, .fest-buttons { flex-wrap: wrap; gap: .45rem; }
+.fest .btn { min-height: 44px; white-space: normal; padding: .65rem 1rem; }
+.fest .icon-btn { min-height: 40px; min-width: 40px; }
+.fest-buttons .btn-primary { flex: 1 1 auto; }
+.fest-card {
+  min-width: 0;
+  background: var(--panel);
+  backdrop-filter: var(--frost);
+  box-shadow: var(--shadow);
+  border-radius: calc(var(--radius) * 1.5);
+  border: 1px solid var(--line);
+  padding: var(--pad);
+}
+.fest-heading { font-size: 1.55rem; line-height: 1.35; letter-spacing: -.025em; margin: 0; scroll-margin-top: 1.5rem; }
+.fest-sub { font-size: 1.15rem; line-height: 1.45; font-weight: 700; margin: 0; }
+.fest-note, .fest-error { color: var(--muted); font-size: .89rem; margin: 0; font-weight: 450; }
+.fest-error { color: #b12a41; }
+[data-mode='dark'] .fest-error { color: #ffa0ab; }
+.fest-stack, .fest-strip, .fest-aside, .fest-program, .fest-label, .fest-sheet-body, .fest-open, .fest-pass, .fest-tier {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 1rem;
+  align-content: start;
+  min-width: 0;
+}
+.fest-strip { gap: .7rem; align-items: center; }
+.fest-clock { container: countdown / inline-size; justify-content: space-between; gap: .2rem; color: var(--muted); font-size: .78rem; }
+.fest-digit { display: inline-flex; white-space: nowrap; align-items: baseline; gap: .22rem; }
+.fest-number { color: var(--ink); font-size: clamp(1.15rem, 6.5cqi, 2rem); line-height: 1.3; font-variant-numeric: tabular-nums; }
+.fest-separator { margin-right: .3rem; color: var(--brand); font-weight: 750; }
+.fest-stock { font-size: .9rem; }
+.fest-meter { height: 6px; border-radius: 1rem; overflow: hidden; background: var(--line); margin-top: .45rem; }
+.fest-fill { height: 100%; background: linear-gradient(90deg,var(--yk-primary),var(--yk-secondary)); transition: width var(--duration) var(--ease); }
+.fest-program, .fest-aside { gap: var(--gap); }
+.fest-program { margin-block: var(--gap); }
+.fest-days {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  position: relative;
+  background: var(--tint);
+  padding: 4px;
+  border-radius: 2rem;
+}
+.fest-days::before {
+  content: '';
+  position: absolute;
+  inset: 4px auto 4px 4px;
+  width: calc(50% - 4px);
+  background: var(--surface);
+  border-radius: inherit;
+  box-shadow: var(--shadow);
+  transition: transform var(--duration) var(--ease);
+}
+.fest-days.second::before { transform: translateX(100%); }
+.fest-day, .fest-chip { min-height: 42px; border-radius: 2rem; font-size: .88rem; font-weight: 620; }
+.fest-day { position: relative; white-space: normal; color: var(--muted); }
+.fest-day[aria-pressed=true], .fest-time, .fest-mark { color: var(--brand); }
+.fest-chip { padding: .3rem .8rem; border: 1px solid var(--line); transition: background-color var(--duration) var(--ease); }
+.fest-chip:hover, .fest-square:hover { background: var(--tint); }
+.fest-chip[aria-pressed=true] { background: var(--fill); border-color: var(--fill); color: white; }
+.fest-session { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .4rem; padding: 0; }
+.fest-open, .fest-tier, .fest-person { white-space: normal; text-align: left; transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease); }
+.fest-open { gap: .38rem; min-height: 42px; flex: 1; }
+.fest-session .fest-open { padding: var(--pad) 0 var(--pad) var(--pad); }
+.fest-mark { margin: calc(var(--pad) - .5rem) calc(var(--pad) - .5rem) 0 0; }
+.fest-mark[aria-pressed=true] .fest-glyph { fill: currentColor; }
+.fest-open:hover, .fest-person:hover { color: var(--brand); }
+.fest-time, .fest-totals { font-variant-numeric: tabular-nums; }
+.fest-tag { border-radius: .4rem; font-size: .76rem; padding: .08rem .45rem; font-weight: 650; background: var(--tint); color: var(--brand); }
+.fest-tag[data-track=engineering] { color: #065650; background: #ccfaf1; }
+.fest-tag[data-track=design] { color: #9d3912; background: #ffead8; }
+.fest-tag[data-track=workshop] { color: #953053; background: #ffdeee; }
+.fest-speakers { display: grid; gap: .85rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fest-person { display: grid; justify-items: center; gap: .25rem; text-align: center; padding-inline: .5rem; }
+.fest-person:hover, .fest-tier:enabled:hover { border-color: var(--brand); transform: translateY(var(--lift)); }
+.fest-avatar {
+  display: grid; place-items: center; width: 3.6rem; height: 3.6rem; flex: none; border-radius: 50%;
+  color: #15152c; font-weight: 800; font-size: 1.1rem; margin-bottom: .35rem;
+  background: linear-gradient(130deg,#e2dafa,#ac9cff);
+}
+.fest-avatar[data-person=chen] { background: linear-gradient(130deg,#c1f6eb,#68ceca); }
+.fest-avatar[data-person=lu] { background: linear-gradient(130deg,#ffeacf,#ffb485); }
+.fest-avatar[data-person=he] { background: linear-gradient(130deg,#ffe0f2,#fa96ce); }
+.fest-poster {
+  display: grid; gap: .5rem; color: white;
+  background: radial-gradient(ellipse at 110% 10%,var(--yk-secondary),transparent 48%),
+    repeating-radial-gradient(circle at 95% 5%,transparent 0 7px,#ffffff18 8px 9px),
+    linear-gradient(135deg,#191735,color-mix(in srgb,var(--fill) 80%,#161535));
+}
+.fest-poster .fest-kicker { color: inherit; }
+.fest-poster-title { font-size: 2rem; letter-spacing: -.04em; line-height: 1.25; }
+.fest-tear { border-top: 1px dashed currentColor; padding-top: 1rem; margin-top: .65rem; width: 100%; }
+.fest-code { width: 5.44rem; max-width: 100%; height: auto; border-radius: 6px; flex: none; }
+.fest-serial { font: 650 1rem/1.5 ui-monospace, monospace; letter-spacing: .04em; }
+.fest-footer { padding-right: 3rem; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding-block: 1.5rem; border-top: 1px solid var(--line); }
+.fest-up { background: var(--surface); z-index: 2; position: fixed; bottom: calc(var(--dock) + .65rem); right: .65rem; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.fest-dock {
+  position: fixed; inset: auto 0 0 var(--bar); z-index: 3; background: var(--surface); box-shadow: 0 -8px 30px #1513390a;
+  border-top: 1px solid var(--line); padding: .68rem .7rem calc(.68rem + env(safe-area-inset-bottom));
+}
+.fest-dock-inner { width: min(100%, 36rem); margin: auto; display: flex; gap: .7rem; align-items: center; }
+.fest-shortcut { display: grid; justify-items: center; position: relative; font-size: .75rem; gap: .2rem; min-width: 44px; min-height: 46px; white-space: normal; flex-shrink: 1; line-height: 1.3; }
+.fest-shortcut:hover { color: var(--brand); }
+.fest-count { position: absolute; inset: -.3rem -.2rem auto auto; color: white; background: var(--fill); padding-inline: .26rem; font-size: .68rem; border-radius: 1rem; }
+.fest-price { margin-left: auto; text-align: right; font-size: .77rem; line-height: 1.25; }
+.fest-from { color: var(--brand); font-size: 1.3rem; white-space: nowrap; }
+.fest-dock .fest-buy { flex: 1 1 auto; max-width: 12rem; min-width: 5rem; padding-inline: .55rem; }
+html:has(.fest-sheet[open]) { overflow: hidden; }
+html:has(.fest) { scroll-padding-block-end: calc(6rem + env(safe-area-inset-bottom)); }
+.fest-sheet {
+  position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0;
+  width: min(100%, 33rem); max-width: 100%; max-height: 92dvh;
+  background: var(--surface); color: var(--ink); border: 0; border-radius: calc(var(--radius) * 2) calc(var(--radius) * 2) 0 0;
+  overscroll-behavior: contain; scroll-padding-top: 5rem; box-shadow: 0 -10px 64px #13102526;
+}
+.fest-sheet[open] { animation: fest-rise var(--duration) var(--ease); }
+@keyframes fest-rise { from { opacity: 0; transform: translateY(2rem); } }
+.fest-sheet::backdrop { background: #0d0e275c; backdrop-filter: blur(4px); }
+.fest-sheet-body { --inset: clamp(1rem,5vw,1.5rem); padding: 0 var(--inset) calc(1.5rem + env(safe-area-inset-bottom)); }
+.fest-sheet-head { padding-block: .65rem; }
+.fest-steps { list-style: none; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 0; margin: 0; gap: .35rem; }
+.fest-step { padding-top: .35rem; border-top: 3px solid var(--line); color: var(--muted); font-size: .76rem; }
+.fest-step.reached { color: var(--brand); border-color: currentColor; font-weight: 650; }
+.fest-options { gap: .55rem; }
+.fest-tier { border: 1px solid var(--line); border-radius: var(--radius); padding: .75rem; gap: .25rem; }
+.fest-tier[aria-pressed=true] { background: var(--tint); border-color: var(--brand); box-shadow: inset 0 0 0 1px var(--brand); }
+.fest-tier-name { padding-left: .6rem; border-left: 4px solid var(--tier); margin-right: auto; }
+[data-tier=early] { --tier: #0b7163; }
+[data-tier=standard] { --tier: #375bb3; }
+[data-tier=vip] { --tier: #96441c; }
+[data-tier=team] { --tier: #7943b3; }
+.fest-square { border: 1px solid var(--line); }
+.fest-totals { display: grid; gap: .4rem; padding-top: .85rem; border-top: 1px dashed var(--line); }
+.fest-label { gap: .35rem; font-weight: 600; font-size: .92rem; --select-size: 1rem; --select-padding: .7rem .8rem; }
+.fest-input { border: 1px solid color-mix(in srgb, var(--ink) 30%, transparent); background: var(--surface); padding: .6rem .8rem; font-size: 1rem; font-weight: 400; border-radius: var(--radius); min-width: 0; width: 100%; min-height: 44px; }
+.fest-input[aria-invalid=true] { border-color: #cd4460; }
+.fest-check { font-size: .92rem; min-height: 44px; cursor: pointer; }
+.fest-box { flex: none; width: 20px; height: 20px; margin: 0; accent-color: var(--fill); }
+.fest-pass { border-top: 5px solid var(--tier); text-align: center; gap: .55rem; justify-items: center; }
+.fest-pass .fest-code { width: 10.875rem; }
+.fest-badge { background: var(--tier); color: white; border-radius: 1rem; font-weight: 650; font-size: .85rem; padding: .18rem .85rem; }
+@media (max-width: 26rem) {
+  .fest-dock-inner:lang(en) { gap: .45rem; }
+  .fest-shortcut:lang(en) { font-size: .7rem; }
+  .fest-dock .fest-buy:lang(en) { font-size: .9rem; padding-inline: .45rem; }
+  .fest-price:lang(en) { display: grid; }
+}
+@media (max-width: 23rem) {
+  .fest-dock-inner { gap: .42rem; }
+  .fest { --dock: calc(5.75rem + env(safe-area-inset-bottom)); }
+  .fest-edition { font-size: .66rem; letter-spacing: .04em; }
+  .fest-dock .fest-buy { font-size: .86rem; }
+  .fest-separator { display: none; }
+  .fest-title { font-size: 12cqi; }
+  .fest-day { font-size: .79rem; }
+}
+@media (min-width: 40rem) {
+  .fest-hero { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1rem; padding-block: var(--gap); }
+  .fest-art { position: static; width: 100%; max-height: none; }
+  .fest-edition { width: 100%; font-size: .8rem; letter-spacing: .13em; }
+  .fest-title, .fest-title:lang(en) { width: 100%; font-size: clamp(2rem, 15cqi, 5.6rem); }
+  .fest-strip { grid-template-columns: 1.2fr 1fr; gap: 2rem; }
+  .fest-clock { justify-content: space-around; }
+  .fest-dock-inner { gap: 1.5rem; }
+  .fest-shortcut { font-size: .84rem; min-width: 4.5rem; }
+  .fest-up { right: 1.5rem; }
+}
+@media (min-width: 54rem) {
+  .fest-program { grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr); }
+  .fest-aside { gap: 2rem; }
+  .fest-strip { gap: var(--gap); }
+  .fest-clock { font-size: 1rem; }
+  .fest-digit { gap: .4rem; }
+  .fest-up { bottom: 1.15rem; z-index: 4; }
+  .fest-footer { padding-right: 0; }
+}
+@container countdown (max-width: 30rem) {
+  .fest-digit { display: grid; justify-items: center; gap: .15rem; }
+  .fest-separator { display: none; }
+}
+@media (min-width: 68rem) {
+  [data-layout='sidebar'] .fest { --bar: 13rem; }
+  [data-layout='rail'] .fest { --bar: 72px; }
+  :is([data-layout='rail'], [data-layout='sidebar']) .fest { padding-left: var(--bar); }
+  :is([data-layout='rail'], [data-layout='sidebar']) .fest-head {
+    position: fixed; inset: 0 auto 0 0; width: var(--bar); border-right: 1px solid var(--line);
+  }
+  :is([data-layout='rail'], [data-layout='sidebar']) .fest-bar {
+    width: 100%; height: 100%; flex-direction: column; padding-block: 1.5rem;
+  }
+  :is([data-layout='rail'], [data-layout='sidebar']) .fest-brand { margin: 0 0 auto; }
+  :is([data-layout='rail'], [data-layout='sidebar']) .fest-bar .appearance-btn::after {
+    left: calc(100% + 10px); right: auto; top: 0;
+  }
+  [data-layout='rail'] .fest-wordmark { display: none; }
+}
 `,
   'src/components/FestivalArt.vue': `<script setup lang="ts">
 // 沿贝塞尔曲线逐层收拢高光，形成折扇起伏的纸边。
@@ -261,132 +1107,12 @@ const ridges = Array.from({ length: 36 }, (_, i) => {
   </svg>
 </template>
 `,
-  'src/event.css': `@import './appearance.css';
-
-.fest {
-  --section-gap: calc(var(--space) * .8);
-  --card-pad: clamp(1.25rem, var(--space) * .43, 2.4rem);
-  --tint: color-mix(in srgb, var(--yk-primary) 10%, var(--surface));
-}
-.fest-bar, .fest-content, .fest-footer {
-  width: min(var(--yk-content), 100% - 2 * var(--gutter));
-  margin-inline: auto;
-}
-.fest-head {
-  background: var(--panel);
-  backdrop-filter: var(--frost);
-  border-bottom: 1px solid var(--line);
-}
-.fest-bar, .fest-brand, .fest-actions, .fest-info, .fest-meta, .fest-cta, .fest-kicker, .fest-slot {
-  display: flex;
-  align-items: center;
-  gap: .65rem;
-}
-.fest-bar { min-height: 4.5rem; }
-.fest-brand { font-size: 1.2rem; font-weight: 750; margin-right: auto; gap: .4rem; }
-.fest-logo { color: var(--yk-primary); width: 2.2rem; height: 2.2rem; flex: none; }
-.fest-lang { width: 44px; height: 44px; font-size: .92rem; font-weight: 700; }
-.fest-lang:hover, .fest-link:hover { color: var(--brand); text-decoration: underline; }
-.fest-hero { display: grid; gap: 1.15rem; padding-block: var(--section-gap) 1rem; align-items: center; }
-.fest-copy { container-type: inline-size; min-width: 0; }
-.fest-kicker { color: var(--brand); font-size: .82rem; font-weight: 800; letter-spacing: .15em; }
-.fest-kicker::before { content: ''; width: 2rem; height: 2px; background: currentColor; }
-.fest-title {
-  margin: 1rem 0;
-  font-size: clamp(2.5rem, 15cqi, 5.75rem);
-  text-wrap: balance;
-  line-height: 1.12;
-  letter-spacing: -.045em;
-}
-:lang(en).fest-title { font-size: clamp(2.4rem, 14cqi, 5rem); }
-.fest-intro { margin: 0; color: var(--muted); line-height: 1.85; font-size: clamp(1rem, 3.7cqi, 1.23rem); max-width: 27em; white-space: pre-wrap; }
-.fest-meta { flex-wrap: wrap; gap: .6rem 1.25rem; margin-block: 1.35rem 1.8rem; }
-.fest-info { font-size: .91rem; gap: .45rem; font-weight: 560; }
-.fest-glyph { width: 1.2rem; height: 1.2rem; flex: none; stroke: currentColor; stroke-linecap: round; stroke-linejoin: round; stroke-width: 1.75; fill: none; }
-.fest-info .fest-glyph { color: var(--brand); }
-.fest-actions { gap: .85rem; flex-wrap: wrap; }
-.fest-cta {
-  min-height: 3.15rem;
-  justify-content: center;
-  padding: .6rem 1.55rem;
-  background: var(--fill);
-  color: white;
-  font-weight: 650;
-  border-radius: var(--radius);
-  transition: transform var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
-}
-[data-visual-style='vibrant'] .fest-cta:not(.fest-schedule) {
-  background: linear-gradient(110deg, var(--fill), color-mix(in srgb, var(--fill) 84%, var(--yk-secondary)));
-  box-shadow: 0 6px 16px -5px color-mix(in srgb, var(--yk-primary) 55%, transparent);
-}
-.fest-schedule { color: var(--ink); background: var(--panel); border: 1px solid var(--line); }
-.fest-cta:hover { transform: translateY(var(--lift)); }
-.fest-cta:active { transform: translateY(calc(-.5 * var(--lift))); }
-.fest-art { width: 100%; max-width: 36rem; justify-self: center; display: block; }
-.fest-highlights { padding-block: 1.5rem var(--section-gap); border-top: 1px solid var(--line); }
-.fest-heading { font-size: 1.65rem; line-height: 1.35; letter-spacing: -.025em; margin: 0 0 1.2rem; }
-.fest-grid, .fest-bottom, .fest-form, .fest-label { display: grid; gap: 1rem; }
-.fest-card { background: var(--panel); backdrop-filter: var(--frost); box-shadow: var(--shadow); border-radius: calc(var(--radius) * 1.5); border: 1px solid var(--line); padding: var(--card-pad); }
-.fest-feature { display: grid; align-items: center; grid-template-columns: auto 1fr; gap: .8rem; }
-.fest-symbol { width: 2.6rem; height: 2.6rem; padding: .55rem; color: var(--brand); background: var(--tint); border-radius: var(--radius); }
-.fest-feature:nth-child(2) .fest-symbol { color: #067670; background: #ccfaf1; }
-.fest-feature:nth-child(3) .fest-symbol { color: #b74b19; background: #ffead8; }
-.fest-topic, .fest-talk { font-size: 1.18rem; margin: 0; line-height: 1.45; }
-.fest-detail { grid-column: 1 / -1; margin: 0; color: var(--muted); font-size: .96rem; }
-.fest-bottom { gap: var(--section-gap); margin-bottom: var(--section-gap); align-items: start; }
-.fest-slot { border-block-end: 1px solid var(--line); padding-block: 1.25rem; gap: 1.5rem; }
-.fest-time { color: var(--brand); font-weight: 700; font-size: 1.25rem; font-variant-numeric: tabular-nums; }
-.fest-category { color: var(--muted); }
-.fest-label { gap: .4rem; font-size: .93rem; font-weight: 600; }
-.fest-input { border: 1px solid color-mix(in srgb, var(--ink) 32%, transparent); background: var(--surface); padding: .65rem .85rem; font-size: 1rem; font-weight: 400; border-radius: var(--radius); min-width: 0; width: 100%; }
-.fest-error { color: #b12a41; }
-[data-mode='dark'] .fest-error { color: #ffa0ab; }
-.fest-input[aria-invalid='true'] { animation: invalidField var(--duration) var(--ease); }
-@keyframes invalidField { 30% { transform: translateX(-4px); } 70% { transform: translateX(4px); } }
-.fest-link { display: block; text-align: center; color: var(--brand); font-weight: 600; padding: .75rem; }
-.fest-booking { min-width: 0; }
-.fest-intro, .fest-detail { text-wrap: balance; }
-.fest-up { background: var(--surface); z-index: 2; position: fixed; bottom: calc(1rem + env(safe-area-inset-bottom)); right: 1rem; box-shadow: var(--shadow); }
-.fest-up::after { top: auto; bottom: calc(100% + .4rem); }
-.fest-form, .fest-label { grid-template-columns: minmax(0, 1fr); }
-.fest-footer { padding-block: 1.5rem calc(1.5rem + env(safe-area-inset-bottom)); color: var(--muted); border-top: 1px solid var(--line); font-size: .95rem; }
-@media (min-width: 52rem) {
-  .fest-hero { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); padding-block: var(--section-gap); gap: 2rem; }
-  .fest-grid { grid-template-columns: repeat(3, minmax(0, 1fr)); }
-  .fest-feature { align-content: start; }
-  .fest-bottom { grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); }
-  .fest-highlights { padding-top: 2.25rem; }
-}
-@media (min-width: 68rem) {
-  [data-layout='sidebar'] .fest { --bar: 13rem; }
-  [data-layout='rail'] .fest { --bar: 72px; }
-  :is([data-layout='rail'], [data-layout='sidebar']) .fest { padding-left: var(--bar); }
-  :is([data-layout='rail'], [data-layout='sidebar']) .fest-head {
-    position: fixed; inset: 0 auto 0 0; width: var(--bar); border-right: 1px solid var(--line);
-  }
-  :is([data-layout='rail'], [data-layout='sidebar']) .fest-bar {
-    width: 100%; height: 100%; flex-direction: column; padding-block: 1.5rem;
-  }
-  :is([data-layout='rail'], [data-layout='sidebar']) .fest-brand { margin: 0 0 auto; }
-  :is([data-layout='rail'], [data-layout='sidebar']) .fest-bar .appearance-btn::after {
-    left: calc(100% + 10px); right: auto; top: 0;
-  }
-  [data-layout='rail'] .fest-wordmark { display: none; }
-}
-@media (max-width: 32rem) {
-  .fest-actions { gap: .65rem; }
-  .fest-cta { flex: 1 0 auto; padding-inline: .75rem; }
-  .fest-info { font-size: .86rem; }
-  .fest-bar { min-height: 4.25rem; }
-  .fest-art { max-height: 16rem; }
-}
-`,
   'README.md': `# H5 活动专题
 
 执行 pnpm install、pnpm dev 本地预览，pnpm build 检查类型并构建 dist。
 
-公开活动信息写在 src/template-config.json，请勿填入凭证。开始时间须含 ISO 时区，页面自动换算访客当地时间。演示议程和样例中英对照在 src/App.vue，自定义标题与简介保持原文。
+公开活动信息写在 src/template-config.json，请勿填入凭证。开始时间须含 ISO 时区，页面自动换算访客当地时间。演示议程在 src/components/Programme.vue，活动文案和票种在 src/festival.ts，自定义标题与简介保持原文。
 
-模拟报名只在当前页面校验，不收集或提交信息。正式报名链接须为不含账号密码的 HTTP(S) 地址。外观和语言偏好保存在当前浏览器。
+模拟支付和核销仅供体验，请使用示例姓名。按活动名称和开始时间区分本机记录，localStorage 中保存姓名、电子票、收藏与邀请进度。联系方式和发票资料不写入存储。清除站点数据会重置记录，库存仅限当前浏览器演示，不支持并发交易。图码仅供展示。正式报名链接须为不含账号密码的 HTTP(S) 地址。外观和语言偏好保存在当前浏览器。
 `,
 };

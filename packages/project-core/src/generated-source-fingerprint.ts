@@ -1,2 +1,2 @@
 /** Generated from engine, renderer, contracts and asset sources. */
-export const EMBEDDED_SOURCE_DIGEST = '4adfffc2f5dc83f50ea49ca8977084e63b9c9566f6d0bfd00cafd2a1dbedb880';
+export const EMBEDDED_SOURCE_DIGEST = '3079e1eae9a8ce068b8c411433a3b3a43e5b8c6e2996f1674362759569bbd5e7';

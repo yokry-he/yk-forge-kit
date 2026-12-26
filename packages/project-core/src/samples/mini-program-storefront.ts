@@ -1,20 +1,127 @@
 export const files: Record<string, string> = {
   "src/template-config.json": "{\n  \"name\": $M{app.name},\n  \"mode\": $M{api.mode},\n  \"baseUrl\": $M{api.baseUrl},\n  \"currency\": $M{shop.currency},\n  \"appId\": $M{weapp.appId}\n}\n",
-  "src/shop.ts": "import { reactive } from 'vue'\nimport config from './template-config.json'\nexport interface Product { id: string; name: string; description: string; price: number }\nconst demo: Product[] = [{ id: 'notebook', name: '方格笔记本', description: '记录每一天的灵感，A5 再生纸。', price: 28 }, { id: 'cup', name: '陶瓷随行杯', description: '温润釉色，适合桌面与出行。', price: 68 }, { id: 'bag', name: '帆布手提袋', description: '轻便耐用的日常收纳。', price: 39 }]\nexport const cart = reactive<Record<string, number>>(Object.create(null) as Record<string, number>)\nexport const products = reactive<Product[]>([])\nexport function money(value: number): string { return (config.currency === 'USD' ? '$' : '¥') + value.toFixed(2) }\nfunction validProduct(value: unknown): value is Product {\n  return !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' && /^[a-z0-9-]+$/.test(value.id) && 'name' in value && typeof value.name === 'string' && 'description' in value && typeof value.description === 'string' && 'price' in value && typeof value.price === 'number' && Number.isFinite(value.price) && value.price >= 0\n}\nexport async function loadProducts(): Promise<void> {\n  if (config.mode === 'mock') { products.splice(0, products.length, ...demo); return }\n  // Mini-program runtimes do not universally expose the browser URL constructor.\n  if (!/^https?:\\/\\/[^\\s/@?#]+(?:\\/[^\\s?#]*)?$/.test(config.baseUrl)) throw new Error('接口地址无效，请使用不含查询或片段的 HTTP(S) 地址')\n  const data = await new Promise<unknown>((resolve, reject) => uni.request({ url: config.baseUrl.replace(/\\/$/, '') + '/products', timeout: 10000, success: result => result.statusCode === 200 ? resolve(result.data) : reject(new Error('商品请求失败')), fail: () => reject(new Error('网络请求失败')) }))\n  if (!Array.isArray(data) || !data.every(validProduct)) throw new Error('商品数据格式无效')\n  products.splice(0, products.length, ...data)\n}\nexport function add(id: string) { cart[id] = (cart[id] ?? 0) + 1 }\n",
+  'src/shop.ts': `import { reactive } from 'vue'
+import config from './template-config.json'
+export interface Product { id: string; name: string; description: string; price: number }
+const demo: Product[] = [{ id: 'notebook', name: '方格笔记本', description: '记录每一天的灵感，A5 再生纸。', price: 28 }, { id: 'cup', name: '陶瓷随行杯', description: '温润釉色，适合桌面与出行。', price: 68 }, { id: 'bag', name: '帆布手提袋', description: '轻便耐用的日常收纳。', price: 39 }]
+export const cart = reactive<Record<string, number>>(Object.create(null) as Record<string, number>)
+export const products = reactive<Product[]>([])
+export function money(value: number): string { return (config.currency === 'USD' ? '$' : '¥') + value.toFixed(2) }
+function validProduct(value: unknown): value is Product {
+  return !!value && typeof value === 'object' && 'id' in value && typeof value.id === 'string' && /^[a-z0-9-]+$/.test(value.id) && 'name' in value && typeof value.name === 'string' && 'description' in value && typeof value.description === 'string' && 'price' in value && typeof value.price === 'number' && Number.isFinite(value.price) && value.price >= 0 && Number.isSafeInteger(Math.round(value.price*100))
+}
+export async function loadProducts(): Promise<void> {
+  if (config.mode === 'mock') { products.splice(0, products.length, ...demo); return }
+  // 微信小程序不依赖浏览器 URL 构造器。
+  if (!/^https?:\\/\\/[^\\s/@?#]+(?:\\/[^\\s?#]*)?$/.test(config.baseUrl)) throw new Error('接口地址无效，请使用不含查询或片段的 HTTP(S) 地址')
+  const data = await new Promise<unknown>((resolve, reject) => uni.request({ url: config.baseUrl.replace(/\\/$/, '') + '/products', timeout: 10000, success: result => result.statusCode === 200 ? resolve(result.data) : reject(new Error('商品请求失败')), fail: () => reject(new Error('网络请求失败')) }))
+  if (!Array.isArray(data) || !data.every(validProduct) || new Set(data.map(item => item.id)).size !== data.length) throw new Error('商品数据格式无效')
+  products.splice(0, products.length, ...data)
+}
+
+export interface Address { id:string; name:string; phone:string; region:string; detail:string }
+export interface Line { key:string; item:Product; sku:number; qty:number; price:number }
+export interface Bill { subtotal:number; shipping:number; discount:number; total:number }
+export type Status = 'pending'|'paid'|'shipped'|'done'|'refund'|'cancelled'
+export interface Order {
+  id:string; created:number; address:Address; express:boolean; note:string
+  items:Line[]; bill:Bill; status:Status; reason?:number
+}
+interface State {
+  cart:Record<string,number>; unchecked:string[]; coupon:number
+  addresses:Address[]; orders:Order[]
+}
+// 地址簿首项为默认地址。购物车用无原型字典，避免与 constructor 等合法商品 ID 冲突。
+export const state = reactive<State>({ cart, unchecked:[], coupon:0, addresses:[], orders:[] })
+export const storage = reactive({ failed:false, unreadable:false })
+const storageKey = ['yk-store-v1',config.name,config.mode,config.currency,config.baseUrl].join(':')
+const keyPattern = /^[a-z0-9-]+(?:@[1-3])?$/
+function validAddress(a:Address) {
+  return a && [a.id,a.name,a.phone,a.region,a.detail].every(s=>typeof s==='string' && !!s.trim()) && /^\\d{11}$/.test(a.phone)
+}
+function validOrder(o:Order) {
+  return o && typeof o.id==='string' && Number.isFinite(o.created) && validAddress(o.address)
+    && ['pending','paid','shipped','done','refund','cancelled'].includes(o.status)
+    && !!o.bill && [o.bill.subtotal,o.bill.total,o.bill.shipping,o.bill.discount].every(Number.isFinite)
+    && typeof o.note==='string' && typeof o.express==='boolean'
+    && Array.isArray(o.items) && o.items.length>0 && o.items.every(l=>l && validProduct(l.item) && keyPattern.test(l.key)
+      && l.key===(l.sku?l.item.id+'@'+l.sku:l.item.id)
+      && Number.isInteger(l.sku) && l.sku>=0 && l.sku<=3 && Number.isSafeInteger(l.qty) && l.qty>0 && Number.isFinite(l.price))
+}
+function apply(patch:Partial<State>) {
+  const { cart:next, ...rest } = patch
+  if (next) {
+    for (const k of Object.keys(cart)) if (!Object.prototype.hasOwnProperty.call(next,k)) delete cart[k]
+    Object.assign(cart,next)
+  }
+  Object.assign(state,rest)
+}
+export function restoreShop() {
+  if (typeof uni==='undefined' || !uni.getStorageSync) return
+  try {
+    const raw = uni.getStorageSync(storageKey)
+    if (!raw) return
+    const data:State = JSON.parse(raw)
+    if (!data.cart || typeof data.cart!=='object' || Array.isArray(data.cart)
+      || !Object.entries(data.cart).every(([k,v])=>keyPattern.test(k) && Number.isSafeInteger(v) && v>0)
+      || !Array.isArray(data.unchecked) || !data.unchecked.every(k=>typeof k==='string' && keyPattern.test(k))
+      || ![0,1,2].includes(data.coupon) || !Array.isArray(data.addresses) || !data.addresses.every(validAddress)
+      || !Array.isArray(data.orders) || !data.orders.every(validOrder)) throw new Error('本地商城数据无效')
+    apply({cart:data.cart,unchecked:data.unchecked,coupon:data.coupon,addresses:data.addresses,orders:data.orders})
+    storage.unreadable = false
+  } catch { storage.unreadable=true }
+}
+
+// 先写入完整快照，再更新响应式状态。写入失败时保留订单、库存和购物车原状。
+export function commit(patch:Partial<State>):boolean {
+  if (storage.unreadable) return false
+  try {
+    if (typeof uni!=='undefined' && uni.setStorageSync) uni.setStorageSync(storageKey,JSON.stringify({...state,...patch}))
+  } catch { storage.failed=true; return false }
+  storage.failed=false
+  apply(patch)
+  return true
+}
+export function quantity(key:string, qty:number) {
+  if (!keyPattern.test(key) || !Number.isSafeInteger(qty) || qty<0) return false
+  const next = { ...cart }
+  if (qty>0) next[key]=qty
+  else delete next[key]
+  return commit({ cart:next, unchecked:qty ? state.unchecked : state.unchecked.filter(k=>k!==key) })
+}
+export function add(id:string, qty=1) {
+  return quantity(id,(cart[id]??0)+qty)
+}
+`,
   "forgekit.template.json": "{\n  \"schemaVersion\": 1,\n  \"variables\": {\n    \"app.name\": {\n      \"label\": \"应用名称\",\n      \"default\": \"日常好物\"\n    },\n    \"api.mode\": {\n      \"label\": \"接口模式\",\n      \"default\": \"mock\",\n      \"type\": \"enum\",\n      \"options\": [\n        \"mock\",\n        \"live\"\n      ]\n    },\n    \"api.baseUrl\": {\n      \"label\": \"接口地址\",\n      \"default\": \"https://api.example.com\",\n      \"validation\": {\n        \"format\": \"http-url\"\n      }\n    },\n    \"shop.currency\": {\n      \"label\": \"商店币种\",\n      \"default\": \"CNY\",\n      \"type\": \"enum\",\n      \"options\": [\n        \"CNY\",\n        \"USD\"\n      ]\n    },\n    \"weapp.appId\": {\n      \"label\": \"微信小程序 AppID\",\n      \"default\": \"\",\n      \"required\": false,\n      \"validation\": {\n        \"format\": \"weapp-appid\"\n      }\n    }\n  }\n}",
   'README.md': `# 日常好物
 
 使用 Node.js 22+、pnpm 10.18.3，依次执行 pnpm install 和 pnpm dev:h5。
 pnpm build:h5 与 pnpm build:mp-weixin 包含类型检查。微信开发者工具导入 dist/build/mp-weixin，并配置自己的 AppID 和合法请求域名。
 
-src/pages 下的首页、商品、购物车、我的共用 StoreShell 导航，详情页独立入栈。src/shop.ts 使用内存购物车，无登录或支付。修改 src/template-config.json 切换 mock / live，live 从接口地址下的 /products 获取商品数组。所有配置均公开，请勿填写凭证。
+src/pages 下的首页、商品、购物车、我的共用 StoreShell 导航，详情页独立入栈。购物车页承载结算，我的页面承载订单和地址簿。修改 src/template-config.json 切换 mock / live，live 从接口地址下的 /products 获取商品数组。所有配置均公开，请勿填写凭证。
+
+src/shop.ts 负责商品和本机快照，src/merchandise.ts 派生规格、展示库存和每日秒杀价，src/commerce.ts 统一结算和订单流转。标准配送满 99 免邮，否则收 8，加急另收 10。满减券与免邮均按优惠前小计计算。立即购买独立结算，购物车结算仅移除勾选的规格。待付款订单占用库存，取消后释放，售后申请保留库存占用。
+
+请使用虚构收货信息。地址、购物车和订单以明文保存在本机 uni 存储，清除应用数据会丢失记录。live 仅接入商品列表，规格、库存、交易和履约仍为单机演示，未接入认证、支付与物流。上线前需由服务端校验价格、库存、订单归属和支付状态，并处理并发及幂等。
+
+验收建议：切换规格后加入购物车，取消勾选一行，选择优惠券，新增地址下单。刷新检查订单和剩余购物车，分别验证取消恢复库存、模拟付款 → 发货 → 收货 → 申请售后。
 
 外观与语言通过 uni 存储，仅在本机保留。小程序内置四款壁纸，H5 还支持本地图片和 HTTPS 图片链接。链接会向图片服务器发出请求，跨域图片需服务器允许匿名读取才能取色。
 `,
   'src/App.vue': `<script setup lang="ts">
-import { onLaunch } from '@dcloudio/uni-app'
+import { onLaunch, onShow, onHide } from '@dcloudio/uni-app'
 import { restore } from './appearance'
-onLaunch(restore)
+import { restoreShop } from './shop'
+import { refreshSale } from './merchandise'
+onLaunch(()=>{ restore(); restoreShop() })
+let timer:ReturnType<typeof setInterval>
+onShow(()=>{
+  clearInterval(timer)
+  refreshSale()
+  timer=setInterval(refreshSale,1000)
+})
+onHide(()=>clearInterval(timer))
 </script>
 <style>
 @import './store.css';
@@ -93,9 +200,441 @@ export const tokens = computed(() => {
   }
 })
 `,
+  'src/merchandise.ts': `import { computed, ref } from 'vue'
+import { tr } from './appearance'
+import { products, state, type Product } from './shop'
+import config from './template-config.json'
+
+export const categories = computed(()=>[
+  {id:'',label:tr('全部','All')}, {id:'paper',label:tr('文具','Paper')},
+  {id:'drink',label:tr('杯具','Cups')}, {id:'carry',label:tr('包袋','Bags')},
+  ...(products.some(p=>category(p)==='other') ? [{id:'other',label:tr('其他','Other')}] : []),
+])
+export function category(p:Product) {
+  if (p.id==='notebook') return 'paper'
+  if (p.id==='cup') return 'drink'
+  if (p.id==='bag') return 'carry'
+  return 'other'
+}
+export function sales(p:Product) {
+  const base = config.mode==='mock' ? (p.id==='cup'?1852:p.id==='bag'?936:628) : 0
+  return state.orders.reduce((sum,order)=>['paid','shipped','done'].includes(order.status)
+    ? sum+order.items.reduce((n,l)=>n+(l.item.id===p.id?l.qty:0),0) : sum,base)
+}
+
+// 本地演示每天轮换一款限时商品，跨日重新计价。真实目录沿用接口价格。
+const now = ref(Date.now())
+export function refreshSale() { now.value=Date.now() }
+function midnight(ms:number) {
+  const d=new Date(ms)
+  return d.setHours(24,0,0,0)
+}
+const deadline = computed(()=>midnight(now.value))
+export const flash = computed(()=>config.mode==='mock' ? products[new Date(deadline.value).getDate()%3] : undefined)
+export const countdown = computed(()=>{
+  const left=Math.ceil((deadline.value-now.value)/1000)
+  return [Math.floor(left/3600),Math.floor(left/60)%60,left%60].map(n=>String(n).padStart(2,'0')).join(':')
+})
+export const cents = (amount:number)=>Math.round(amount*100)
+function surcharge(sku:number) { return (sku%2)*8 + (sku>=2?3:0) }
+export function price(p:Product,sku=0) {
+  const extra=surcharge(sku)
+  return (cents(p.price) + extra*100 - (flash.value?.id===p.id ? 600 : 0))/100
+}
+export function original(p:Product,sku=0) {
+  return config.mode==='mock' ? p.price+surcharge(sku)+(flash.value?.id===p.id?0:10) : price(p,sku)
+}
+export const lineKey = (id:string,sku:number)=>sku ? id+'@'+sku : id
+export function stock(p:Product,sku:number) {
+  const key=lineKey(p.id,sku)
+  const held=state.orders.reduce((sum,o)=>o.status==='cancelled'?sum:
+    sum+o.items.reduce((n,l)=>n+(l.key===key?l.qty:0),0),0)
+  return Math.max(0,[18,12,9,6][sku]!-held)
+}
+export function features(p:Product) {
+  const paper=p.id==='notebook', cup=p.id==='cup', bag=p.id==='bag'
+  if (config.mode!=='mock') return {
+    colors:[tr('原色','Natural'),tr('深色','Dark')], sizes:[tr('标准','Standard'),tr('加大','Large')],
+    material:tr('以实物为准','See product'), highlights:[p.description], reviews:[],
+  }
+  return {
+    colors:[paper?tr('丁香紫','Lilac'):cup?tr('薄荷绿','Mint'):tr('燕麦色','Oat'),tr('暮夜蓝','Midnight')],
+    sizes:paper?['A5','B5']:cup?['350 ml','480 ml']:['32 cm','40 cm'],
+    material:paper?tr('再生纸','Recycled paper'):cup?tr('陶瓷 · 硅胶','Ceramic · Silicone'):tr('棉帆布','Cotton canvas'),
+    highlights:paper?[tr('平摊装订','Lay-flat binding'),tr('5 mm 方格','5 mm grid')]:
+      cup?[tr('细腻釉面','Satin glaze'),tr('隔热杯套','Insulated grip')]:[tr('加固提手','Reinforced straps'),tr('内置小袋','Inner pocket')],
+    reviews:[
+      {user:tr('小林','Lin'),rating:5,date:'2026-06-12',text:paper?tr('摊开就能写，画图很顺手。','Lies flat for sketching.'):
+        cup?tr('杯套握起来很舒服，早晨刚好一杯。','Comfortable grip and just right for my morning coffee.'):tr('通勤装书很稳，钥匙也好找。','Carries my books and keeps my keys handy.')},
+      {user:tr('阿遥','Yao'),rating:4,date:'2026-05-28',text:paper?tr('纸张不容易洇墨。','Very little ink bleed.'):
+        cup?tr('釉面好清洗，稍微有点重。','Easy to clean, a little heavy.'):tr('提手结实，想再要一个大号。','Sturdy handles. I want the larger size too.')},
+    ],
+  }
+}
+export function skuLabel(p:Product,sku:number) {
+  const f=features(p)
+  return f.colors[Math.floor(sku/2)]+' · '+f.sizes[sku%2]
+}
+`,
+  'src/commerce.ts': `import { computed } from 'vue'
+import { tr } from './appearance'
+import { cart, state, products, money, add, commit, type Product, type Bill, type Line, type Status, type Address, type Order } from './shop'
+import { cents, lineKey, price, stock, refreshSale } from './merchandise'
+
+export function toast(message:string) { uni.showToast({title:message,icon:'none'}) }
+export function put(item:Product,sku=0,qty=1) {
+  const key=lineKey(item.id,sku)
+  if ((cart[key]??0)+qty>stock(item,sku)) return toast(tr('已达到库存上限','Stock limit reached'))
+  if (add(key,qty)) toast(tr('已加入购物车','Added to cart'))
+}
+export function line(key:string,qty:number):Line | undefined {
+  const [id,variant]=key.split('@')
+  const item=products.find(p=>p.id===id)
+  const sku=Number(variant??0)
+  if (!item || !Number.isInteger(sku) || sku<0 || sku>3 || key!==lineKey(item.id,sku)) return
+  return {key,item,qty,sku,price:price(item,sku)}
+}
+export const rows=computed(()=>Object.keys(cart).map(k=>line(k,cart[k]!)).filter((l):l is Line=>!!l))
+export const selected=computed(()=>rows.value.filter(l=>!state.unchecked.includes(l.key)))
+export function toggle(key:string) {
+  const keys=new Set(state.unchecked)
+  if (keys.has(key)) keys.delete(key)
+  else keys.add(key)
+  commit({unchecked:[...keys]})
+}
+export const threshold=99
+export const coupons=[{min:0,off:0},{min:49,off:5},{min:129,off:15}]
+export function couponName(index:number) {
+  const c=coupons[index]!
+  return index ? tr('满'+money(c.min)+'减'+money(c.off),money(c.off)+' off '+money(c.min)+'+') : tr('不使用优惠券','No coupon')
+}
+// 统一以分累计，免邮和优惠券均按优惠前商品小计判断，快递升级另收差价。
+export function quote(items:Line[],coupon:number,express=false):Bill {
+  const sum=items.reduce((n,l)=>n+cents(l.price)*l.qty,0)
+  const c=coupons[coupon]
+  const discount=c && sum>=c.min*100 ? c.off : 0
+  const shipping=items.length ? (sum>=threshold*100?0:8)+(express?10:0) : 0
+  return {subtotal:sum/100,shipping,discount,total:(sum+(shipping-discount)*100)/100}
+}
+export function available(l:Line) {
+  return Number.isSafeInteger(l.qty) && l.qty>0 && l.qty<=stock(l.item,l.sku)
+}
+
+export function addressError(a:Address) {
+  if (!a.name.trim()) return tr('请填写收货人','Enter the recipient’s name')
+  if (!/^\\d{11}$/.test(a.phone)) return tr('请输入 11 位手机号','Enter an 11-digit phone number')
+  if (!a.region.trim()) return tr('请填写所在地区','Enter the region')
+  if (!a.detail.trim()) return tr('请填写详细地址','Enter the street address')
+  return ''
+}
+export function saveAddress(a:Address,first:boolean) {
+  if (addressError(a)) return false
+  const others=state.addresses.filter(entry=>entry.id!==a.id)
+  return commit({addresses:first ? [a,...others] : [...others,a]})
+}
+export function placeOrder(items:Line[],direct:boolean,addressId:string,coupon:number,express:boolean,note:string) {
+  const address=state.addresses.find(a=>a.id===addressId)
+  if (!address || addressError(address)) return false
+  refreshSale()
+  // 重新读取库存和单价，跨日优惠变更时让买家再次确认。
+  const current=items.map(l=>line(l.key,l.qty))
+  if (!items.length || new Set(items.map(l=>l.key)).size!==items.length || current.some((l,i)=>
+      !l || !available(l) || l.price!==items[i]!.price || l.sku!==items[i]!.sku || l.item.id!==items[i]!.item.id ||
+      (!direct && (cart[l.key]!==l.qty || state.unchecked.includes(l.key))))) {
+    toast(tr('价格或库存已变化，请核对','Price or stock changed. Review your order.'))
+    return false
+  }
+  const created=Math.max(Date.now(),(state.orders[0]?.created??0)+1)
+  const order:Order={id:'YK'+created,created,address:{...address},items:items.map(l=>({...l,item:{...l.item}})),
+    status:'pending',bill:quote(items,coupon,express),express,note:note.trim()}
+  const next={...cart}
+  if (!direct) for (const l of items) delete next[l.key]
+  return commit({orders:[order,...state.orders],cart:next,coupon:direct?state.coupon:0})
+}
+export const reasons=computed(()=>[tr('不再需要','Changed my mind'),tr('商品有瑕疵','Damaged item'),tr('与描述不符','Not as described')])
+const allowed:Record<Status,Status[]>={
+  pending:['paid','cancelled'],paid:['shipped','cancelled','refund'],
+  shipped:['done','refund'],done:['refund'],refund:[],cancelled:[],
+}
+export function transition(id:string,status:Status,reason?:number) {
+  const current=state.orders.find(o=>o.id===id)
+  if (!current || !allowed[current.status].includes(status)) return false
+  if (status==='refund' && (reason===undefined || !reasons.value[reason])) return false
+  return commit({orders:state.orders.map(o=>o.id===id?{...o,status,reason}:o)})
+}
+`,
+  'src/components/Stepper.vue': `<script setup lang="ts">
+import { tr } from '../appearance'
+defineOptions({ options:{styleIsolation:'shared'} })
+defineProps<{ qty:number; max:number }>()
+defineEmits<{ change:[qty:number] }>()
+</script>
+<template>
+  <view class="stepper">
+    <button class="btn plus" :disabled="qty<=1 || !max" :aria-label="tr('减少一件','Remove one')" @click="$emit('change',Math.min(max,qty-1))">−</button>
+    <text class="label">{{ qty }}</text>
+    <button class="btn plus" :disabled="qty>=max" :aria-label="tr('增加一件','Add one')" @click="$emit('change',qty+1)">＋</button>
+  </view>
+</template>
+`,
+  'src/components/Receipt.vue': `<script setup lang="ts">
+import { ref } from 'vue'
+import { tr } from '../appearance'
+import { money, type Bill } from '../shop'
+import { coupons, couponName, threshold } from '../commerce'
+import Sheet from './Sheet.vue'
+defineOptions({ options:{styleIsolation:'shared'} })
+defineProps<{ bill:Bill; coupon:number }>()
+const emit=defineEmits<{ choose:[index:number] }>()
+const open=ref(false)
+function choose(i:number) { emit('choose',i); open.value=false }
+</script>
+<template>
+  <view class="stack block panel">
+    <view class="stack tight">
+      <text class="secondary">{{ bill.subtotal>=threshold?tr('已享标准配送免邮','Free standard delivery'):
+        tr('再购 '+money(threshold-bill.subtotal)+' 享标准配送免邮',money(threshold-bill.subtotal)+' to free standard shipping') }}</text>
+      <view class="track"><view class="progress" :style="{width:Math.min(100,bill.subtotal/threshold*100)+'%'}"></view></view>
+    </view>
+    <button class="btn between ruled" @click="open=true">
+      <text>{{ tr('优惠券','Coupon') }}</text><text class="tag">{{ coupon && !bill.discount?tr('未达门槛','Not eligible'):couponName(coupon) }} ›</text>
+    </button>
+    <view class="between"><text class="secondary">{{ tr('商品小计','Subtotal') }}</text>{{ money(bill.subtotal) }}</view>
+    <view class="between"><text class="secondary">{{ tr('运费','Shipping') }}</text>{{ money(bill.shipping) }}</view>
+    <view class="between"><text class="secondary">{{ tr('优惠','Discount') }}</text>−{{ money(bill.discount) }}</view>
+    <view class="between ruled"><text class="label">{{ tr('应付合计','Total due') }}</text><text class="heading brand">{{ money(bill.total) }}</text></view>
+  </view>
+  <Sheet v-if="open" :title="tr('选择优惠券','Choose a coupon')" @close="open=false">
+    <view class="stack form">
+      <button v-for="(c,i) in coupons" :key="c.min" class="btn pill between" :disabled="bill.subtotal<c.min" :class="{picked:i===coupon}" @click="choose(i)">
+        {{ couponName(i) }}<text>{{ bill.subtotal<c.min?tr('未达门槛','Not eligible'):i===coupon?'✓':'' }}</text>
+      </button>
+    </view>
+  </Sheet>
+</template>
+`,
+  'src/components/AddressBook.vue': `<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { tr } from '../appearance'
+import { state, commit, type Address } from '../shop'
+import { saveAddress, addressError } from '../commerce'
+import Sheet from './Sheet.vue'
+defineOptions({ options:{styleIsolation:'shared'} })
+const props=defineProps<{ choosing?:boolean; current?:string }>()
+const emit=defineEmits<{ choose:[id:string] }>()
+const draft=ref<Address>()
+const submitted=ref(false)
+const first=ref(false)
+const deleting=ref('')
+const problem=computed(()=>submitted.value && draft.value ? addressError(draft.value) : '')
+function edit(a?:Address) {
+  draft.value=a?{...a}:{id:'',name:'',phone:'',region:'',detail:''}
+  first.value=!state.addresses.length || state.addresses[0]?.id===a?.id
+  submitted.value=false
+}
+function save() {
+  submitted.value=true
+  const a=draft.value
+  if (!a || addressError(a)) return
+  const next={id:a.id||String(Date.now()),name:a.name.trim(),phone:a.phone,region:a.region.trim(),detail:a.detail.trim()}
+  if (!saveAddress(next,first.value)) return
+  draft.value=undefined
+  if (props.choosing) emit('choose',next.id)
+}
+function remove() {
+  if (commit({addresses:state.addresses.filter(a=>a.id!==deleting.value)})) deleting.value=''
+}
+</script>
+<template>
+  <view class="stack">
+    <text v-if="!state.addresses.length" class="empty panel">{{ tr('暂无地址，请添加收货信息。','Add your first delivery address.') }}</text>
+    <view v-for="(a,i) in state.addresses" :key="a.id" class="panel block stack">
+      <view class="between">
+        <text class="label">{{ a.name }} · {{ a.phone }}</text>
+        <text v-if="!i" class="tag">{{ tr('默认','Default') }}</text>
+      </view>
+      <text class="secondary">{{ a.region }} {{ a.detail }}</text>
+      <view class="inline ruled">
+        <button v-if="i" class="btn small brand" @click="saveAddress(a,true)">{{ tr('设为默认','Set default') }}</button>
+        <button class="btn small" @click="edit(a)">{{ tr('编辑','Edit') }}</button>
+        <button class="btn small" @click="deleting=a.id">{{ tr('删除','Delete') }}</button>
+        <button v-if="choosing" class="btn small primary" @click="emit('choose',a.id)">{{ a.id===current?tr('已选 ✓','Selected ✓'):tr('选用','Select') }}</button>
+      </view>
+    </view>
+    <button class="btn primary" @click="edit()">＋ {{ tr('新增地址','Add address') }}</button>
+    <Sheet v-if="draft" :title="draft.id?tr('编辑地址','Edit address'):tr('新增地址','Add address')" @close="draft=undefined">
+      <view class="stack form">
+        <input v-model="draft.name" class="search" :maxlength="32" :placeholder="tr('收货人姓名','Recipient name')"/>
+        <input v-model="draft.phone" class="search" type="number" :maxlength="11" :placeholder="tr('11 位手机号','11-digit phone')"/>
+        <input v-model="draft.region" class="search" :maxlength="80" :placeholder="tr('省 / 市 / 区','Province, city and district')"/>
+        <input v-model="draft.detail" class="search" :maxlength="120" :placeholder="tr('详细地址，街道及门牌号','Street and unit number')"/>
+        <button class="btn check-label" role="checkbox" :aria-checked="first" :disabled="!state.addresses.length || (state.addresses.length===1 && !!draft.id)" @click="first=!first">
+          <text class="tick" :class="{checked:first}">{{ first?'✓':'' }}</text>{{ tr('设为默认地址','Make default') }}
+        </button>
+        <text v-if="problem" class="notice" role="alert">{{ problem }}</text>
+        <button class="btn primary" @click="save">{{ tr('保存地址','Save address') }}</button>
+      </view>
+    </Sheet>
+    <Sheet v-if="deleting" :title="tr('删除这个地址？','Delete this address?')" @close="deleting=''">
+      <view class="choices form">
+        <button class="btn soft" @click="deleting=''">{{ tr('取消','Cancel') }}</button>
+        <button class="btn primary" @click="remove">{{ tr('确认删除','Delete') }}</button>
+      </view>
+    </Sheet>
+  </view>
+</template>
+`,
+  'src/components/Orders.vue': `<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { tr } from '../appearance'
+import { money, state, type Status } from '../shop'
+import { reasons, transition } from '../commerce'
+import LineItems from './LineItems.vue'
+import Sheet from './Sheet.vue'
+defineOptions({ options:{styleIsolation:'shared'} })
+const props=defineProps<{ initial:Status|'' }>()
+const filter=ref(props.initial)
+const refund=ref('')
+const cancel=ref('')
+const reason=ref(0)
+const labels=computed<Record<Status|'',string>>(()=>({
+  '':tr('全部','All'),pending:tr('待付款','Unpaid'),paid:tr('待发货','Paid'),shipped:tr('待收货','Shipped'),
+  done:tr('已完成','Completed'),refund:tr('售后','Returns'),cancelled:tr('已取消','Cancelled'),
+}))
+const tabs: (Status|'')[]=['','pending','paid','shipped','done','refund']
+const list=computed(()=>state.orders.filter(o=>!filter.value || o.status===filter.value))
+function timestamp(ms:number) {
+  const d=new Date(ms)
+  const pad=(n:number)=>String(n).padStart(2,'0')
+  return d.getFullYear()+'-'+pad(d.getMonth()+1)+'-'+pad(d.getDate())+' '+pad(d.getHours())+':'+pad(d.getMinutes())
+}
+function change(id:string,status:Status) {
+  if (!transition(id,status,status==='refund'?reason.value:undefined)) return
+  cancel.value=refund.value=''
+  reason.value=0
+  if (filter.value) filter.value=status==='cancelled'?'':status
+}
+</script>
+<template>
+  <view class="stack">
+    <view class="choices">
+      <button v-for="tab in tabs" :key="tab" class="btn pill" :class="{picked:filter===tab}" :aria-pressed="filter===tab" @click="filter=tab">{{ labels[tab] }}</button>
+    </view>
+    <view v-if="!list.length" class="panel empty">{{ tr('暂无相关订单','No orders here yet') }}</view>
+    <view v-for="o in list" :key="o.id" class="panel block stack">
+      <view class="between">
+        <view class="stack tight"><text class="label">{{ o.id }}</text><text class="secondary">{{ timestamp(o.created) }}</text></view>
+        <text class="tag">{{ o.status==='refund'?tr('退款审核中','Refund in review'):labels[o.status] }}</text>
+      </view>
+      <LineItems :items="o.items"/>
+      <view class="stack tight ruled">
+        <text>{{ o.address.name }} · {{ o.address.phone }}</text>
+        <text class="secondary">{{ o.address.region }} {{ o.address.detail }}</text>
+        <text v-if="o.note" class="secondary">{{ tr('备注','Note') }} · {{ o.note }}</text>
+        <text v-if="o.reason!==undefined" class="brand">{{ tr('售后原因','Reason') }} · {{ reasons[o.reason] }}</text>
+      </view>
+      <view class="between">
+        <text class="secondary">{{ o.express?tr('加急配送','Express'):tr('标准配送','Standard') }} {{ money(o.bill.shipping) }} · {{ tr('优惠','Saved') }} {{ money(o.bill.discount) }}</text>
+        <text class="label">{{ tr('合计','Total') }} {{ money(o.bill.total) }}</text>
+      </view>
+      <view v-if="o.status!=='cancelled' && o.status!=='refund'" class="actions inline ruled">
+        <button v-if="o.status==='pending'||o.status==='paid'" class="btn small" @click="cancel=o.id">{{ tr('取消订单','Cancel order') }}</button>
+        <button v-if="o.status!=='pending'" class="btn small soft" @click="refund=o.id">{{ tr('申请售后','Request refund') }}</button>
+        <button v-if="o.status==='pending'" class="btn small primary" @click="change(o.id,'paid')">{{ tr('立即付款（模拟）','Pay now (demo)') }}</button>
+        <button v-if="o.status==='paid'" class="btn small primary" @click="change(o.id,'shipped')">{{ tr('模拟发货','Simulate dispatch') }}</button>
+        <button v-if="o.status==='shipped'" class="btn small primary" @click="change(o.id,'done')">{{ tr('确认收货','Confirm receipt') }}</button>
+      </view>
+    </view>
+    <Sheet v-if="refund" :title="tr('选择售后原因','Reason for refund')" @close="refund=''">
+      <view class="stack form">
+        <button v-for="(r,i) in reasons" :key="r" class="btn pill" :class="{picked:reason===i}" :aria-pressed="reason===i" @click="reason=i">{{ r }}</button>
+        <button class="btn primary" @click="change(refund,'refund')">{{ tr('提交退款申请','Submit refund request') }}</button>
+      </view>
+    </Sheet>
+    <Sheet v-if="cancel" :title="tr('确认取消此订单？','Cancel this order?')" @close="cancel=''">
+      <view class="choices form">
+        <button class="btn soft" @click="cancel=''">{{ tr('保留订单','Keep order') }}</button>
+        <button class="btn primary" @click="change(cancel,'cancelled')">{{ tr('确认取消','Confirm cancellation') }}</button>
+      </view>
+    </Sheet>
+  </view>
+</template>
+`,
+  'src/components/Sheet.vue': `<script setup lang="ts">
+import { onMounted, onUnmounted } from 'vue'
+import { storage } from '../shop'
+import { tr } from '../appearance'
+defineOptions({ options:{styleIsolation:'shared'} })
+defineProps<{ title:string }>()
+const emit=defineEmits<{ close:[] }>()
+// #ifdef H5
+// uni-button 在 H5 渲染为自定义元素，显式加入弹层的键盘导航顺序。
+let previous:HTMLElement|null
+let dialog:HTMLElement|null
+function keys(event:KeyboardEvent) {
+  if (event.key==='Escape') { emit('close'); return }
+  if (!dialog) return
+  const controls=Array.from(dialog.querySelectorAll<HTMLElement>('uni-button:not([disabled]),input,textarea'))
+  const active=document.activeElement
+  if (event.key==='Tab' && controls.length) {
+    event.preventDefault()
+    const index=controls.findIndex(el=>el===active)
+    controls[(index+(event.shiftKey?-1:1)+controls.length)%controls.length]?.focus()
+  } else if ((event.key==='Enter'||event.key===' ') && active instanceof HTMLElement && active.matches('uni-button')) {
+    event.preventDefault()
+    active.click()
+  }
+}
+onMounted(()=>{
+  previous=document.activeElement as HTMLElement|null
+  dialog=document.querySelector('.store .sheet')
+  dialog?.querySelectorAll('uni-button').forEach(el=>el.setAttribute('tabindex','0'))
+  dialog?.querySelector<HTMLElement>('uni-button')?.focus({preventScroll:true})
+  document.addEventListener('keydown',keys)
+})
+onUnmounted(()=>{
+  document.removeEventListener('keydown',keys)
+  previous?.focus({preventScroll:true})
+})
+// #endif
+</script>
+<template>
+  <view class="shade cover" @click.self="$emit('close')">
+    <view class="sheet" role="dialog" aria-modal="true" :aria-label="title" @click.stop>
+      <view class="between"><text class="heading">{{ title }}</text>
+        <button class="btn square" :aria-label="tr('关闭','Close')" @click="$emit('close')">×</button>
+      </view>
+      <text v-if="storage.failed" class="notice">{{ tr('保存失败，请检查本机空间并重试。','Save failed. Check device storage and retry.') }}</text>
+      <scroll-view scroll-y class="sheet-body"><slot/></scroll-view>
+    </view>
+  </view>
+</template>
+`,
+  'src/components/LineItems.vue': `<script setup lang="ts">
+import { nameOf } from '../navigation'
+import { skuLabel } from '../merchandise'
+import { money, type Line } from '../shop'
+import ProductArt from './ProductArt.vue'
+defineOptions({ options:{styleIsolation:'shared'} })
+defineProps<{ items:Line[] }>()
+</script>
+<template>
+  <view class="stack">
+    <view v-for="l in items" :key="l.key" class="basket-item">
+      <view class="thumb"><ProductArt :product-id="l.item.id" :sku="l.sku"/></view>
+      <view class="summary stack tight">
+        <text class="label">{{ nameOf(l.item) }}</text>
+        <text class="secondary">{{ skuLabel(l.item,l.sku) }} × {{ l.qty }}</text>
+      </view>
+      <text class="price">{{ money(l.price*l.qty) }}</text>
+    </view>
+  </view>
+</template>
+`,
   'src/navigation.ts': `import { tr } from './appearance'
 import { computed, ref } from 'vue'
 import { cart, products, loadProducts, type Product } from './shop'
+import { rows, quote } from './commerce'
 import config from './template-config.json'
 
 const labels: Record<string, [string,string]> = {
@@ -104,11 +643,10 @@ const labels: Record<string, [string,string]> = {
   bag:['Canvas tote','Lightweight, durable everyday storage.'],
 }
 export const title = computed(() => config.name === '日常好物' ? tr(config.name,'Everyday') : config.name)
-export const nameOf = (item:Product) => config.mode === 'mock' ? tr(item.name, labels[item.id]![0]) : item.name
-export const description = (item:Product) => config.mode === 'mock' ? tr(item.description, labels[item.id]![1]) : item.description
+export const nameOf = (item:Product) => config.mode === 'mock' ? tr(item.name, labels[item.id]?.[0]??item.name) : item.name
+export const description = (item:Product) => config.mode === 'mock' ? tr(item.description, labels[item.id]?.[1]??item.description) : item.description
 export const count = computed(() => Object.values(cart).reduce((a,b) => a+b,0))
-export const rows = computed(() => products.filter(item => cart[item.id]))
-export const total = computed(() => rows.value.reduce((sum,item) => sum + item.price * cart[item.id]!,0))
+export const total = computed(()=>quote(rows.value,0).subtotal)
 export const loading = ref(false)
 export const error = ref(false)
 export async function load() {
@@ -121,14 +659,18 @@ export async function load() {
 }
 
 function fail() { uni.showToast({ title: tr('无法打开页面，请重试','Unable to open page'), icon:'none' }) }
-export function go(page:string) { uni.reLaunch({url:'/pages/'+page+'/index', fail}) }
+export function go(page:string,query='') { uni.reLaunch({url:'/pages/'+page+'/index'+query, fail}) }
 export function detail(id:string) { uni.navigateTo({url:'/pages/detail/index?id='+encodeURIComponent(id), fail}) }
 export function back() { uni.navigateBack({fail:() => go('list')}) }
+export function buy(key:string,qty:number) {
+  uni.navigateTo({url:'/pages/cart/index?buy='+encodeURIComponent(key)+'&qty='+qty,fail})
+}
 `,
   'src/components/StoreShell.vue': `<script setup lang="ts">
 import { computed, ref } from 'vue'
 import { prefs, dark, tokens, tr, wallpaper } from '../appearance'
 import { count, go, back, title } from '../navigation'
+import { storage, restoreShop } from '../shop'
 import Preferences from './Preferences.vue'
 defineOptions({ options:{styleIsolation:'shared'} })
 defineProps<{ page:string }>()
@@ -156,6 +698,8 @@ top.value = uni.getMenuButtonBoundingClientRect().bottom + 4
           <view class="paint"></view>
         </button>
       </view>
+      <button v-if="storage.unreadable" class="btn notice" @click="restoreShop">{{ tr('本地数据读取失败，点此重试','Unable to read local data. Tap to retry.') }}</button>
+      <text v-else-if="storage.failed" class="notice">{{ tr('未能保存，请检查本机空间并重试。','Save failed. Check device storage and retry.') }}</text>
       <slot/>
       <view v-if="page!=='detail'" class="tabs">
         <button v-for="tab in tabs" :key="tab.id" class="btn tab" :class="['tab-'+tab.id,{active:page===tab.id}]" @click="page!==tab.id && go(tab.id)">
@@ -170,56 +714,98 @@ top.value = uni.getMenuButtonBoundingClientRect().bottom + 4
 `,
   'src/components/ProductArt.vue': `<script setup lang="ts">
 defineOptions({ options:{styleIsolation:'shared'} })
-defineProps<{ id:string }>()
+defineProps<{ productId:string; sku?:number }>()
 </script>
 <template>
-  <view class="art" :class="'art-'+id">
-    <view v-if="id==='notebook'" class="book"><view class="elastic"></view><view class="edition">N° 01</view></view>
-    <view v-else-if="id==='cup'" class="cup"><view class="lid"></view><view class="sleeve">D A Y</view></view>
+  <view class="art" :class="['art-'+productId, {midnight:(sku??0)>=2,largeArt:(sku??0)%2===1}]">
+    <view v-if="productId==='notebook'" class="book"><view class="elastic"></view><view class="edition">N° 01</view></view>
+    <view v-else-if="productId==='cup'" class="cup"><view class="lid"></view><view class="sleeve">D A Y</view></view>
     <view v-else class="bag"><view class="handles"></view><view class="print"></view></view>
   </view>
 </template>
 `,
   'src/components/Catalog.vue': `<script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { tr } from '../appearance'
-import { products, money, add } from '../shop'
+import { products, money } from '../shop'
+import { categories, category, sales, price, original, stock, flash, countdown } from '../merchandise'
+import { put } from '../commerce'
 import { loading, error, load, detail, go, nameOf, description } from '../navigation'
 import ProductArt from './ProductArt.vue'
 defineOptions({ options:{styleIsolation:'shared'} })
-defineProps<{ home?:boolean }>()
-const query = ref('')
-const found = computed(() => products.filter(item => (nameOf(item)+description(item)).toLowerCase().includes(query.value.trim().toLowerCase())))
+const props=defineProps<{ home?:boolean; category?:string }>()
+const query=ref('')
+const tab=ref('')
+watch(()=>props.category,value=>{tab.value=value??''},{immediate:true})
+const sort=ref(0)
+const sorts=computed(()=>[tr('综合','Default'),tr('销量','Sales'),tr('价格 ↑','Price ↑'),tr('价格 ↓','Price ↓')])
+const found=computed(()=>{
+  const keyword=query.value.trim().toLowerCase()
+  const result=products.filter(p=>(!tab.value || category(p)===tab.value) && (nameOf(p)+description(p)).toLowerCase().includes(keyword))
+  if (sort.value===1) result.sort((a,b)=>sales(b)-sales(a))
+  if (sort.value>=2) result.sort((a,b)=>(price(a)-price(b))*(sort.value===2?1:-1))
+  return result
+})
 void load()
 </script>
 <template>
-  <view v-if="home" class="campaign panel">
-    <view class="campaign-copy">
-      <text class="eyebrow">DAY BY DAY</text>
-      <text class="headline">{{ tr('日常里的','Little things,') }}</text>
-      <text class="headline brand">{{ tr('小确幸。','daily joys.') }}</text>
-      <button class="btn primary explore" @click="go('list')">{{ tr('浏览全部','Explore') }}　→</button>
+  <view v-if="home" class="stack">
+    <view class="campaign panel">
+      <view class="campaign-copy">
+        <text class="eyebrow">{{ tr('每日精选','DAY BY DAY') }}</text>
+        <text class="headline">{{ tr('日常里的','Little things,') }}</text>
+        <text class="headline brand">{{ tr('小确幸。','daily joys.') }}</text>
+        <button class="btn primary explore" @click="go('list')">{{ tr('浏览全部','Explore') }}　→</button>
+      </view>
+      <view class="still"><view class="plinth"></view><ProductArt product-id="cup"/></view>
     </view>
-    <view class="still"><view class="plinth"></view><ProductArt id="cup"/></view>
+    <view class="quick-grid">
+      <button v-for="c in categories" :key="c.id" class="btn shortcut" @click="go('list','?category='+c.id)">
+        <view class="shortcut-icon"><view class="symbol" :class="'icon-'+(c.id||'list')"></view></view>
+        {{ c.label }}
+      </button>
+    </view>
+    <button v-if="flash" class="btn panel deal" @click="detail(flash.id)">
+      <view class="stack tight"><text class="label">{{ tr('限时秒杀','Flash sale') }}</text><text class="clock">{{ countdown }}</text></view>
+      <view class="deal-copy"><text class="label">{{ nameOf(flash) }}</text>
+        <view class="inline"><text class="price">{{ money(price(flash)) }}</text><text class="was">{{ money(flash.price) }}</text></view>
+      </view>
+      <view class="deal-art"><ProductArt :product-id="flash.id"/></view>
+    </button>
   </view>
   <view class="section">
     <text class="heading">{{ home?tr('本期精选','Our picks'):tr('全部商品','Catalog') }}</text>
     <button v-if="home" class="btn brand more" @click="go('list')">{{ tr('查看全部','View all') }}　→</button>
     <text v-else class="secondary">{{ found.length }} {{ tr('件商品','items') }}</text>
   </view>
-  <input v-if="!home" v-model="query" class="search panel" :placeholder="tr('搜索名称或描述','Search by name or description')" />
+  <view v-if="!home" class="filters">
+    <input v-model="query" class="search panel" confirm-type="search" :placeholder="tr('搜索名称或描述','Search by name or description')" />
+    <view class="choices">
+      <button v-for="c in categories" :key="c.id" class="btn pill" :class="{picked:tab===c.id}" :aria-pressed="tab===c.id" @click="tab=c.id">{{ c.label }}</button>
+    </view>
+    <view class="choices sorting">
+      <button v-for="(label,i) in sorts" :key="label" class="btn sort" :class="{brand:sort===i}" :aria-pressed="sort===i" @click="sort=i">{{ label }}</button>
+    </view>
+  </view>
   <view v-if="loading" class="empty">{{ tr('正在加载…','Loading…') }}</view>
   <view v-else-if="error" class="empty">{{ tr('商品加载失败','Could not load products') }}<button class="btn brand" @click="load">{{ tr('重试','Retry') }}</button></view>
-  <view v-else-if="!found.length" class="empty">{{ tr('暂无匹配商品','No matching products') }}</view>
+  <view v-else-if="!found.length" class="empty panel">{{ tr('暂无匹配商品','No matching products') }}
+    <button v-if="query||tab" class="btn brand" @click="query='';tab=''">{{ tr('清除筛选','Clear filters') }}</button>
+  </view>
   <view v-else class="products" :class="{listing:!home}">
     <view v-for="item in found" :key="item.id" class="panel product">
       <button class="btn inspect" @click="detail(item.id)">
-        <ProductArt :id="item.id"/>
-        <view class="summary"><text class="item-name">{{ nameOf(item) }}</text><text class="description secondary">{{ description(item) }}</text></view>
+        <view class="product-art"><ProductArt :product-id="item.id"/></view>
+        <view class="summary"><text class="item-name">{{ nameOf(item) }}</text>
+          <text class="description secondary">{{ description(item) }}</text>
+          <text class="sold">{{ tr('已售 ','Sold ') }}{{ sales(item) }}</text>
+        </view>
       </button>
       <view class="buy-row">
-        <text class="price">{{ money(item.price) }}</text>
-        <button class="btn plus" :aria-label="tr('加入购物车 ','Add to cart ')+nameOf(item)" @click="add(item.id)">＋</button>
+        <view class="inline"><text class="price">{{ money(price(item)) }}</text>
+          <text v-if="original(item)>price(item)" class="was">{{ money(original(item)) }}</text>
+        </view>
+        <button class="btn plus" :disabled="!stock(item,0)" :aria-label="tr('加入购物车 ','Add to cart ')+nameOf(item)" @click="put(item)">{{ stock(item,0)?'＋':'–' }}</button>
       </view>
     </view>
   </view>
@@ -232,36 +818,92 @@ import Catalog from '../../components/Catalog.vue'
 <template><StoreShell page="index"><Catalog home/></StoreShell></template>
 `,
   'src/pages/list/index.vue': `<script setup lang="ts">
+import { ref } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
 import StoreShell from '../../components/StoreShell.vue'
 import Catalog from '../../components/Catalog.vue'
+const category=ref('')
+onLoad(query=>{category.value=String(query?.category??'')})
 </script>
-<template><StoreShell page="list"><Catalog/></StoreShell></template>
+<template><StoreShell page="list"><Catalog :category="category"/></StoreShell></template>
 `,
   'src/pages/detail/index.vue': `<script setup lang="ts">
-import { computed, ref } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import StoreShell from '../../components/StoreShell.vue'
 import ProductArt from '../../components/ProductArt.vue'
-import { products, money, add } from '../../shop'
-import { load, loading, error, count, nameOf, description, go } from '../../navigation'
+import Stepper from '../../components/Stepper.vue'
+import { products, money } from '../../shop'
+import { features, skuLabel, price, stock, lineKey, original, sales } from '../../merchandise'
+import { put } from '../../commerce'
+import { load, loading, error, count, nameOf, description, go, buy } from '../../navigation'
 import { tr } from '../../appearance'
-const id = ref('')
-const item = computed(() => products.find(product=>product.id===id.value))
+const id=ref('')
+const item=computed(()=>products.find(p=>p.id===id.value))
+const info=computed(()=>item.value && features(item.value))
+const color=ref(0)
+const size=ref(0)
+const sku=computed(()=>color.value*2+size.value)
+const qty=ref(1)
+const remaining=computed(()=>item.value?stock(item.value,sku.value):0)
+watch(remaining,n=>{qty.value=Math.min(qty.value,n)||1})
 onLoad(query=>{ id.value=String(query?.id??''); void load() })
 </script>
 <template>
   <StoreShell page="detail">
     <view v-if="loading" class="empty">{{ tr('正在加载…','Loading…') }}</view>
     <view v-else-if="error" class="empty">{{ tr('商品加载失败','Could not load products') }}<button class="btn brand" @click="load">{{ tr('重试','Retry') }}</button></view>
-    <view v-else-if="item" class="panel detail">
-      <ProductArt :id="item.id"/>
-      <view class="detail-copy">
-        <text class="eyebrow">DAY BY DAY</text>
-        <text class="heading">{{ nameOf(item) }}</text>
-        <text class="secondary">{{ description(item) }}</text>
-        <text class="heading brand">{{ money(item.price) }}</text>
-        <button class="btn primary add" @click="add(item.id)">{{ tr('加入购物车','Add to cart') }}</button>
-        <button class="btn brand" @click="go('cart')">{{ tr('查看购物车','View cart') }} ({{ count }})　→</button>
+    <view v-else-if="item && info" class="stack">
+      <view class="panel detail">
+        <ProductArt :product-id="item.id" :sku="sku"/>
+        <view class="detail-copy">
+          <view class="stack tight">
+            <view class="between"><text class="heading">{{ nameOf(item) }}</text><text class="secondary">{{ tr('已售 ','Sold ') }}{{ sales(item) }}</text></view>
+            <text class="secondary">{{ description(item) }}</text>
+            <view class="inline"><text class="heading brand">{{ money(price(item,sku)) }}</text>
+              <text v-if="original(item,sku)>price(item,sku)" class="was">{{ money(original(item,sku)) }}</text>
+            </view>
+          </view>
+          <view class="stack tight">
+            <text class="label">{{ tr('颜色','Color') }}</text>
+            <view class="choices">
+              <button v-for="(option,i) in info.colors" :key="option" class="btn pill" :class="{picked:i===color}" :aria-pressed="i===color" @click="color=i">{{ option }}</button>
+            </view>
+          </view>
+          <view class="stack tight">
+            <text class="label">{{ tr('规格','Size') }}</text>
+            <view class="choices">
+              <button v-for="(option,i) in info.sizes" :key="option" class="btn pill" :class="{picked:i===size}" :aria-pressed="i===size" @click="size=i">{{ option }}</button>
+            </view>
+          </view>
+          <view class="between">
+            <view><text class="label">{{ skuLabel(item,sku) }}</text>
+              <text class="secondary">{{ remaining?tr('库存 ','In stock: ')+remaining:tr('已售罄','Sold out') }}</text>
+            </view>
+            <Stepper :max="remaining" :qty="qty" @change="qty=$event"/>
+          </view>
+          <view class="choices">
+            <button class="btn soft" :disabled="!remaining" @click="put(item,sku,qty)">{{ tr('加入购物车','Add to cart') }}</button>
+            <button class="btn primary" :disabled="!remaining" @click="buy(lineKey(item.id,sku),qty)">{{ tr('立即购买','Buy now') }}</button>
+          </view>
+          <button class="btn brand" @click="go('cart')">{{ tr('查看购物车','View cart') }} ({{ count }})　→</button>
+        </view>
+      </view>
+      <view class="panel block stack">
+        <text class="heading">{{ tr('商品亮点','Highlights') }}</text>
+        <view class="inline"><text v-for="point in info.highlights" :key="point" class="tag">{{ point }}</text></view>
+        <view class="between ruled"><text class="secondary">{{ tr('材质','Material') }}</text>{{ info.material }}</view>
+        <view class="between ruled"><text class="secondary">{{ tr('尺寸 / 容量','Size / capacity') }}</text>{{ info.sizes[size] }}</view>
+        <view class="between ruled"><text class="secondary">{{ tr('商品编号','SKU') }}</text>{{ lineKey(item.id,sku) }}</view>
+      </view>
+      <view class="panel block stack">
+        <text class="heading">{{ tr('买家评价','Reviews') }} · {{ info.reviews.length }}</text>
+        <text v-if="!info.reviews.length" class="secondary">{{ tr('还没有评价','No reviews yet') }}</text>
+        <view v-for="review in info.reviews" :key="review.date" class="stack tight ruled">
+          <view class="between"><text class="label">{{ review.user }}</text><text class="secondary">{{ review.date }}</text></view>
+          <text class="brand">{{ '★★★★★'.slice(0,review.rating)+'☆☆☆☆☆'.slice(review.rating) }}</text>
+          <text>{{ review.text }}</text>
+        </view>
       </view>
     </view>
     <view v-else class="empty">{{ tr('商品暂不可用','Product unavailable') }}</view>
@@ -269,52 +911,203 @@ onLoad(query=>{ id.value=String(query?.id??''); void load() })
 </template>
 `,
   'src/pages/cart/index.vue': `<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
 import StoreShell from '../../components/StoreShell.vue'
 import ProductArt from '../../components/ProductArt.vue'
-import { cart, money, add } from '../../shop'
-import { rows, count, total, detail, nameOf, go } from '../../navigation'
+import AddressBook from '../../components/AddressBook.vue'
+import LineItems from '../../components/LineItems.vue'
+import Receipt from '../../components/Receipt.vue'
+import Stepper from '../../components/Stepper.vue'
+import { cart, state, commit, quantity, money } from '../../shop'
+import { rows, selected, toggle, quote, line, available, placeOrder, toast } from '../../commerce'
+import { skuLabel, stock } from '../../merchandise'
+import { load, loading, error, count, detail, nameOf, go, back } from '../../navigation'
 import { tr } from '../../appearance'
-function remove(id:string) { cart[id]=Math.max(0,(cart[id]??0)-1) }
+
+const checkout=ref(false)
+const direct=ref('')
+const qty=ref(1)
+const choosing=ref(false)
+const addressId=ref('')
+const express=ref(false)
+const note=ref('')
+const directCoupon=ref(0)
+const busy=ref(false)
+const address=computed(()=>state.addresses.find(a=>a.id===addressId.value)??state.addresses[0])
+const coupon=computed(()=>direct.value?directCoupon.value:state.coupon)
+const all=computed(()=>!!rows.value.length && selected.value.length===rows.value.length)
+const missing=computed(()=>Object.keys(cart).filter(key=>!rows.value.some(l=>l.key===key)))
+const items=computed(()=>{
+  if (!direct.value) return selected.value
+  const one=line(direct.value,qty.value)
+  return one?[one]:[]
+})
+const ready=computed(()=>items.value.length>0 && items.value.every(available))
+const bill=computed(()=>quote(items.value,coupon.value,checkout.value && express.value))
+onLoad(query=>{
+  if (query?.buy) {
+    direct.value=String(query.buy).replace('%40','@')
+    const requested=Number(query.qty??1)
+    qty.value=Number.isSafeInteger(requested) && requested>0?requested:1
+    checkout.value=true
+  }
+  void load()
+})
+function chooseCoupon(i:number) {
+  if (direct.value) directCoupon.value=i
+  else commit({coupon:i})
+}
+function chooseAddress(id:string) { addressId.value=id; choosing.value=false }
+function toTop() { uni.pageScrollTo({scrollTop:0,duration:0}) }
+function toggleAll() { commit({unchecked:all.value?rows.value.map(l=>l.key):[]}) }
+function submit() {
+  if (!checkout.value) { checkout.value=true; toTop(); return }
+  if (busy.value || !ready.value) return
+  if (!address.value) { choosing.value=true; toTop(); return }
+  busy.value=true
+  if (!placeOrder(items.value,!!direct.value,address.value.id,coupon.value,express.value,note.value)) {
+    busy.value=false
+    return
+  }
+  toast(tr('订单已创建','Order placed'))
+  go('profile','?view=orders')
+}
+function leave() {
+  if (choosing.value) choosing.value=false
+  else if (direct.value) back()
+  else checkout.value=false
+  toTop()
+}
 </script>
 <template>
   <StoreShell page="cart">
-    <text class="heading">{{ tr('购物车','Cart') }} ({{ count }})</text>
-    <view class="group">
-      <view v-for="item in rows" :key="item.id" class="panel basket-item">
-        <button class="btn thumb" :aria-label="nameOf(item)" @click="detail(item.id)"><ProductArt :id="item.id"/></button>
-        <view class="summary">
-          <text class="item-name">{{ nameOf(item) }}</text><text class="price">{{ money(item.price) }}</text>
+    <view class="stack flow">
+      <view class="between">
+        <text class="heading">{{ choosing?tr('选择收货地址','Select address'):checkout?tr('确认订单','Checkout'):tr('购物车','Cart')+' ('+count+')' }}</text>
+        <button v-if="checkout" class="btn brand" @click="leave">← {{ tr('返回','Back') }}</button>
+        <button v-else-if="rows.length" class="btn check-label" role="checkbox" :aria-checked="all" @click="toggleAll">
+          <text class="tick" :class="{checked:all}">{{ all?'✓':'' }}</text>{{ tr('全选','Select all') }}
+        </button>
+      </view>
+      <view v-if="loading" class="empty">{{ tr('正在加载…','Loading…') }}</view>
+      <view v-else-if="error" class="empty">{{ tr('商品加载失败','Could not load products') }}<button class="btn brand" @click="load">{{ tr('重试','Retry') }}</button></view>
+      <AddressBook v-else-if="choosing" choosing :current="address?.id" @choose="chooseAddress"/>
+      <template v-else>
+        <template v-if="!checkout">
+          <view v-for="l in rows" :key="l.key" class="panel block stack">
+            <view class="basket-item">
+              <button class="btn check-label" role="checkbox" :aria-label="nameOf(l.item)+' '+skuLabel(l.item,l.sku)" :aria-checked="!state.unchecked.includes(l.key)" @click="toggle(l.key)">
+                <text class="tick" :class="{checked:!state.unchecked.includes(l.key)}">{{ state.unchecked.includes(l.key)?'':'✓' }}</text>
+              </button>
+              <button class="btn thumb" :aria-label="nameOf(l.item)" @click="detail(l.item.id)"><ProductArt :product-id="l.item.id" :sku="l.sku"/></button>
+              <view class="summary stack tight">
+                <text class="item-name">{{ nameOf(l.item) }}</text>
+                <text class="secondary">{{ skuLabel(l.item,l.sku) }}</text>
+                <text class="price">{{ money(l.price) }}</text>
+              </view>
+            </view>
+            <view class="between ruled">
+              <button class="btn small" @click="quantity(l.key,0)">{{ tr('删除','Delete') }}</button>
+              <text class="secondary">{{ tr('库存 ','Stock ')+stock(l.item,l.sku) }}</text>
+              <Stepper :qty="l.qty" :max="stock(l.item,l.sku)" @change="quantity(l.key,$event)"/>
+            </view>
+            <text v-if="!available(l)" class="notice">{{ tr('库存不足，请调整数量或移除商品。','Insufficient stock. Change quantity or remove item.') }}</text>
+          </view>
+          <view v-for="key in missing" :key="key" class="between panel block">
+            <text>{{ key }} · {{ tr('已下架','Unavailable') }}</text>
+            <button class="btn brand" @click="quantity(key,0)">{{ tr('删除','Delete') }}</button>
+          </view>
+        </template>
+        <template v-else-if="items.length">
+          <button class="btn panel block address" @click="choosing=true;toTop()">
+            <text class="label">{{ address?address.name+' · '+address.phone:tr('＋ 添加收货地址','＋ Add delivery address') }}</text>
+            <text v-if="address" class="secondary">{{ address.region }} {{ address.detail }}</text>
+            <text class="brand small">{{ tr('选择收货地址','Select address') }} →</text>
+          </button>
+          <view class="panel block stack">
+            <LineItems :items="items"/>
+            <text v-if="!ready" class="notice">{{ tr('库存不足，请返回重新选择。','Not enough stock. Go back and adjust your order.') }}</text>
+            <view class="choices ruled">
+              <button class="btn pill" :aria-pressed="!express" :class="{picked:!express}" @click="express=false">{{ tr('标准配送','Standard') }}</button>
+              <button class="btn pill" :aria-pressed="express" :class="{picked:express}" @click="express=true">{{ tr('加急配送','Express') }} +{{ money(10) }}</button>
+            </view>
+            <textarea v-if="!choosing" v-model="note" class="search note" :maxlength="160" :placeholder="tr('订单备注（选填）','Order note (optional)')"/>
+          </view>
+        </template>
+        <template v-if="checkout?items.length:rows.length">
+          <Receipt :bill="bill" :coupon="coupon" @choose="chooseCoupon"/>
+          <text v-if="checkout" class="secondary">{{ tr('本机演示订单，不会实际扣款或发货。','Local demo. No real charge or shipment.') }}</text>
+          <button class="btn primary submit" :disabled="!ready || busy" @click="submit">
+            {{ checkout?tr('提交订单','Place order'):tr('去结算','Checkout') }} · {{ money(bill.total) }}
+          </button>
+        </template>
+        <view v-else-if="!missing.length || checkout" class="empty panel">{{ checkout?tr('商品不可用','Unavailable'):tr('购物车还是空的','Your cart is empty') }}
+          <button class="btn brand" @click="go('list')">{{ tr('浏览商品','Browse products') }} →</button>
         </view>
-        <view class="stepper"><button class="btn plus" :aria-label="tr('减少一件','Remove one')" @click="remove(item.id)">−</button>
-          <text>{{ cart[item.id] }}</text><button class="btn plus" :aria-label="tr('增加一件','Add one')" @click="add(item.id)">＋</button></view>
-      </view>
-      <view v-if="!count" class="empty panel">{{ tr('购物车还是空的','Your cart is empty') }}
-        <button class="btn brand" @click="go('list')">{{ tr('浏览商品','Browse products') }} →</button>
-      </view>
-      <view class="section"><text>{{ tr('合计','Total') }}</text><text class="heading brand">{{ money(total) }}</text></view>
-      <text class="secondary">{{ tr('仅限当前会话，不提供支付。','Session only. No payments.') }}</text>
+      </template>
     </view>
   </StoreShell>
 </template>
 `,
   'src/pages/profile/index.vue': `<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { onLoad } from '@dcloudio/uni-app'
 import StoreShell from '../../components/StoreShell.vue'
-import { count, go, total } from '../../navigation'
-import { money } from '../../shop'
+import Orders from '../../components/Orders.vue'
+import AddressBook from '../../components/AddressBook.vue'
+import { count, go, total, load } from '../../navigation'
+import { money, state, type Status } from '../../shop'
 import { tr, palette } from '../../appearance'
 import config from '../../template-config.json'
+const view=ref('')
+const status=ref<Status|''>('')
+const entries=computed(()=>[
+  {id:'pending',name:tr('待付款','Unpaid')},{id:'paid',name:tr('待发货','Paid')},
+  {id:'shipped',name:tr('待收货','Shipped')},{id:'done',name:tr('已完成','Completed')},{id:'refund',name:tr('售后','Returns')},
+] as const)
+function orders(tab:Status|'') {
+  status.value=tab
+  view.value='orders'
+  uni.pageScrollTo({scrollTop:0,duration:0})
+}
+function numberOf(tab:Status) { return state.orders.filter(o=>o.status===tab).length }
+onLoad(query=>{
+  if (query?.view==='orders'||query?.view==='address') view.value=query.view
+  if (count.value) void load()
+})
 </script>
 <template>
   <StoreShell page="profile">
-    <text class="heading">{{ tr('我的','Profile') }}</text>
-    <view class="group panel profile">
-      <text class="eyebrow">DAY BY DAY</text>
-      <text class="heading">{{ tr('访客','Guest') }}</text>
-      <text class="secondary">{{ tr('无需登录，购物车仅在本次访问中保留。','No login required. Your cart lasts for this session.') }}</text>
-      <button class="btn profile-cart brand" @click="go('cart')">{{ tr('购物车','Cart') }} ({{ count }}) · {{ money(total) }}　→</button>
-      <text>{{ tr('配色','Palette') }} · {{ tr(palette[0],palette[1]) }}</text>
-      <text>{{ tr('币种','Currency') }} · {{ config.currency }}</text>
-      <text v-if="config.mode==='mock'" class="secondary">{{ tr('当前展示演示商品','Showing demo products') }}</text>
+    <view class="stack flow">
+      <view class="between">
+        <text class="heading">{{ view==='orders'?tr('我的订单','My orders'):view==='address'?tr('地址簿','Addresses'):tr('我的','Profile') }}</text>
+        <button v-if="view" class="btn brand" @click="view=''">← {{ tr('我的','Profile') }}</button>
+      </view>
+      <Orders v-if="view==='orders'" :initial="status"/>
+      <AddressBook v-else-if="view==='address'"/>
+      <template v-else>
+        <view class="panel block stack member">
+          <text class="eyebrow">{{ tr('日常好物','DAY BY DAY') }}</text>
+          <text class="heading">{{ tr('访客','Guest') }}</text>
+          <text class="secondary">{{ tr('订单和地址仅保存在此设备。','Orders and addresses stay on this device.') }}</text>
+          <button class="btn soft" @click="go('cart')">{{ tr('购物车','Cart') }} ({{ count }}) · {{ money(total) }}　→</button>
+        </view>
+        <view class="panel block stack">
+          <button class="btn between" @click="orders('')"><text class="label">{{ tr('我的订单','My orders') }}</text><text class="secondary">{{ tr('全部','All') }} ({{ state.orders.length }}) ›</text></button>
+          <view class="entries">
+            <button v-for="entry in entries" :key="entry.id" class="btn entry" @click="orders(entry.id)">
+              <text class="heading brand">{{ numberOf(entry.id) }}</text>{{ entry.name }}
+            </button>
+          </view>
+        </view>
+        <button class="btn panel block between" @click="view='address'"><text class="label">{{ tr('地址簿','Addresses') }}</text><text class="brand">{{ state.addresses.length }} ›</text></button>
+        <view class="panel block stack">
+          <view class="between">{{ tr('配色','Palette') }}<text class="tag">{{ tr(palette[0],palette[1]) }}</text></view>
+          <view class="between">{{ tr('币种','Currency') }}<text>{{ config.currency }}</text></view>
+          <text v-if="config.mode==='mock'" class="secondary">{{ tr('当前展示演示商品','Showing demo products') }}</text>
+        </view>
+      </template>
     </view>
   </StoreShell>
 </template>
@@ -576,7 +1369,7 @@ onBeforeUnmount(() => {
 .tabs { display:flex; position:fixed; z-index:3; bottom:0; left:0; right:0; justify-content:center; background:var(--solid); border-top:1px solid var(--line); padding:9px 0 calc(8px + env(safe-area-inset-bottom)) }
 .tab { flex:1; max-width:180px; color:var(--muted); font-size:.75em; gap:5px; flex-direction:column; position:relative; padding:5px 0 0 }
 .active,.brand,.price,.eyebrow { color:var(--brand); font-weight:650 }
-.badge { position:absolute; top:0; left:55%; font-size:11px; color:white; background:#6234dc; min-width:17px; line-height:17px; border-radius:12px }
+.badge { position:absolute; top:0; left:55%; font-size:11px; color:white; background:var(--brand); min-width:17px; line-height:17px; border-radius:12px }
 .symbol { position:relative; height:20px; width:20px; box-sizing:border-box }
 .icon-index { border:2px solid; transform:rotate(45deg) scale(.88); border-radius:6px }
 .icon-index::after { content:''; position:absolute; inset:4px; background:currentColor; border-radius:3px }
@@ -629,19 +1422,20 @@ onBeforeUnmount(() => {
 .listing,.layout-1 .products,.layout-2 .products { grid-template-columns:minmax(0,1fr) }
 .listing .product,.layout-1 .product { position:relative }
 .listing .inspect,.layout-1 .inspect { display:grid; grid-template-columns:34% 1fr; align-items:start; min-height:138px }
-.listing .art,.layout-1 .product .art { aspect-ratio:auto; height:100%; min-height:138px }
+.listing .product-art,.layout-1 .product-art { align-self:stretch; display:flex; align-items:center; background:var(--tint) }
+.listing .art,.layout-1 .product .art { aspect-ratio:1; border-radius:var(--radius) }
 .listing .description,.layout-1 .description,.layout-2 .description { display:block }
 .listing .buy-row,.layout-1 .buy-row { position:absolute; bottom:0; right:0; left:34% }
-.listing .summary,.layout-1 .product .summary { padding-bottom:51px }
-.group,.detail-copy { display:flex; flex-direction:column; gap:var(--space); margin-top:var(--space) }
-.detail-copy,.profile,.empty { padding:1.4em }
+.listing .summary,.layout-1 .product .summary { padding-bottom:66px }
+.detail-copy { display:flex; flex-direction:column; gap:var(--space); margin-top:var(--space) }
+.detail-copy,.empty { padding:1.4em }
 .detail-copy { margin:0 }
 .empty { text-align:center }
-.basket-item { padding:10px; flex-wrap:wrap }
-.thumb { width:74px; border-radius:var(--radius) }
+.basket-item { flex-wrap:wrap }
+.thumb { flex:none; width:74px; border-radius:var(--radius) }
 .basket-item .summary { padding:0; flex:1; min-width:74px }
 .stepper { margin-left:auto; gap:6px }
-.profile-cart { background:var(--tint) }
+
 @media(min-width:720px) {
   .wrap { padding-left:36px; padding-right:36px }
   .shop-header { min-height:88px }
@@ -662,7 +1456,7 @@ onBeforeUnmount(() => {
   .layout-1 .inspect { grid-template-columns:30% 1fr }
   .layout-1 .buy-row { left:30% }
   .detail { display:grid; grid-template-columns:50% 1fr; align-items:center }
-  .detail-copy { padding:3em }
+
 }
 .shade { position:fixed; inset:0; z-index:10; background:rgba(14,13,33,.34); display:flex; justify-content:flex-end }
 .drawer { width:400px; max-width:100%; height:100vh; background:var(--solid); animation:arrive var(--motion); overscroll-behavior:contain }
@@ -721,6 +1515,96 @@ onBeforeUnmount(() => {
 .menu-item.highlighted:not(.selected),.menu-item:hover { background:var(--glow) }
 .pref-row .search { margin:0 }
 .upload { margin:8px 0 }
+/* 商品入口、价格与限时活动 */
+.stack { display:flex; flex-direction:column; gap:var(--space); min-width:0 }
+.tight { gap:4px }
+.between,.inline,.choices,.quick-grid,.entries { display:flex; align-items:center; gap:8px; flex-wrap:wrap }
+.between { justify-content:space-between }
+.inline { gap:6px }
+.btn[disabled] { opacity:.65; cursor:default; color:var(--muted); background:var(--tint); box-shadow:none }
+.btn[disabled]:active { transform:none }
+.quick-grid { justify-content:space-around }
+.shortcut,.entry { flex:1; flex-direction:column; gap:6px; font-weight:600; font-size:.82em; padding:4px 0 }
+.shortcut-icon { width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:16px; background:linear-gradient(135deg,var(--panel),var(--tint)); color:var(--brand); border:1px solid var(--line); box-shadow:var(--shadow) }
+.icon-paper,.icon-drink,.icon-carry,.icon-other { border:2px solid; border-radius:4px; width:17px; height:21px }
+.icon-paper::before,.icon-drink::before,.icon-carry::before { content:''; position:absolute }
+.icon-paper::before { height:100%; left:2px; border-left:2px solid }
+.icon-drink { border-radius:2px 2px 6px 6px; transform:rotate(10deg); height:19px }
+.icon-drink::before { height:2px; background:currentColor; width:21px; left:-4px; top:-4px; box-shadow:0 8px currentColor }
+.icon-carry { width:21px; height:16px; margin-top:5px }
+.icon-carry::before { width:7px; height:7px; left:3px; top:-8px; border:2px solid; border-bottom:0; border-radius:9px 9px 0 0 }
+.icon-other { border-radius:50%; width:20px }
+.deal { display:grid; grid-template-columns:auto minmax(0,1fr) 68px; gap:12px; text-align:left; padding:10px var(--space); background:linear-gradient(105deg,var(--tint),transparent),var(--panel) }
+.deal-copy { border-left:1px dashed var(--line); padding-left:12px; font-size:.9em }
+.deal-art { border-radius:var(--radius); overflow:hidden }
+.deal-art .sleeve,.thumb .sleeve,.deal-art .edition,.thumb .edition { font-size:5px; white-space:nowrap; overflow:hidden }
+.midnight .sleeve { white-space:nowrap }
+.clock { font-size:.84em; letter-spacing:.08em; font-variant-numeric:tabular-nums; padding:3px 7px; border-radius:6px; background:var(--ink); color:var(--solid) }
+.was,.sold { font-size:.75em; color:var(--muted) }
+.was { text-decoration:line-through }
+.sold { display:block; margin:5px 0 }
+.product { display:flex; flex-direction:column }
+.product .buy-row { margin-top:auto; gap:5px }
+.product .inline { row-gap:0 }
+.product .inspect { flex:none }
+.art { transition:background-color var(--motion),filter var(--motion) }
+.midnight { background:linear-gradient(140deg,var(--glow),var(--tint)) }
+.midnight .book,.midnight .bag,.midnight .sleeve { background:linear-gradient(110deg,#232e54,#657ca9 35%,#20305a); color:#f3f3ff }
+.largeArt .cup,.largeArt .book,.largeArt .bag { scale:1.1 }
+.filters { margin-bottom:var(--space) }
+.choices { align-items:stretch }
+.choices .btn { flex:1 1 auto }
+.pill,.soft,.sort { padding:6px 12px; color:var(--muted); font-size:.89em; font-weight:600 }
+.pill { border:1px solid var(--line); background:var(--panel); border-radius:var(--radius) }
+.pill.picked,.soft { color:var(--brand); background:var(--tint) }
+.pill.picked { border-color:var(--brand) }
+.sort { padding:4px; font-size:.83em }
+.sorting { border-bottom:1px solid var(--line); margin-top:6px }
+.sort.brand { color:var(--brand); box-shadow:inset 0 -2px var(--brand); border-radius:0 }
+.tag { display:inline-block; padding:5px 9px; border-radius:calc(var(--radius) * .75); font-size:.82em; background:var(--tint); color:var(--brand); font-weight:600 }
+.ruled { padding-top:12px; border-top:1px solid var(--line) }
+.btn.ruled { border-radius:0 }
+/* 单列交易流程与选项面板 */
+.flow { max-width:740px; margin:0 auto }
+.block { padding:var(--space) }
+.check-label { gap:8px; justify-content:flex-start; min-width:32px }
+.tick { display:flex; justify-content:center; align-items:center; width:22px; height:22px; border-radius:50%; border:1px solid var(--muted); font-size:15px; font-weight:700; transition:background-color var(--motion),transform var(--motion) }
+.checked { background:var(--brand); color:var(--solid); border-color:var(--brand) }
+.small { font-size:.84em; padding:4px 8px }
+.actions { justify-content:flex-end }
+.address { flex-direction:column; align-items:flex-start; text-align:left; gap:6px; border-left:4px solid var(--brand) }
+.track { height:6px; border-radius:8px; background:var(--tint); overflow:hidden }
+.progress { height:100%; background:linear-gradient(95deg,var(--brand),var(--accent)); transition:width var(--motion) }
+.submit { min-height:50px }
+.search.note { flex:none; width:100%; height:84px; box-sizing:border-box; padding:12px; margin:0; font-size:.92em }
+.notice { display:block; background:var(--tint); color:var(--ink); padding:10px; font-size:.85em; border-radius:var(--radius) }
+.member { background:linear-gradient(145deg,var(--glow),transparent),var(--panel) }
+.member .eyebrow { margin-bottom:0 }
+.entries { gap:6px }
+.entry { min-width:58px; padding:12px 3px; background:var(--tint); font-size:.79em }
+.cover { align-items:flex-end; justify-content:center; z-index:12 }
+.sheet { width:100%; max-width:560px; box-sizing:border-box; padding:var(--space) var(--space) calc(16px + env(safe-area-inset-bottom)); border-radius:22px 22px 0 0; background:var(--solid); animation:rise var(--motion) }
+.sheet-body { max-height:60vh; overscroll-behavior:contain }
+.form { padding:12px 4px 4px }
+.form .search { margin:0; flex:none }
+@keyframes rise { from { transform:translateY(100%) } to { transform:translateY(0) } }
+@media(max-width:380px) {
+  .deal { gap:8px; padding:10px; grid-template-columns:auto minmax(0,1fr) 48px; font-size:.9em }
+  .deal-copy { padding-left:8px }
+  .choices { gap:5px }
+  .pill { padding:7px 9px }
+  .block,.detail-copy { padding:12px }
+  .basket-item .thumb { width:56px }
+  .product .price { font-size:.9em }
+  .product .plus { width:32px; min-height:32px }
+}
+@media(min-width:720px) {
+  .deal { grid-template-columns:auto minmax(0,1fr) 84px; gap:24px }
+  .deal-copy { display:flex; justify-content:space-between; padding-left:24px; font-size:1.05em }
+  .quick-grid { max-width:670px; width:100%; align-self:center }
+  .sheet { border-radius:22px; margin-bottom:6vh }
+  .detail-copy { padding:1.6em }
+}
 @media(prefers-reduced-motion:reduce) {
   .store { --motion:0ms linear }
   .select-menu { --duration:0ms }
