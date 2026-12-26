@@ -1,15 +1,25 @@
 <script setup lang="ts">
 import TemplateIdentity from '../components/TemplateIdentity.vue';
+import SlidingTabs from '../components/SlidingTabs.vue';
 import { getTemplateVisual } from '../utils/template-visuals';
 import { computed, ref } from 'vue';
 import { emptyAssetLock, listAssets, planAssetInstall } from '@forgekit/asset-core';
+import { useI18n } from '../i18n/useI18n';
+import { showToast } from '../toast/toast';
 
+const { t } = useI18n();
 const assets = listAssets();
 const query = ref('');
 const target = ref('all');
 const selectedId = ref(assets[0]?.id ?? '');
 const directory = ref('/path/to/my-app');
 const message = ref('');
+const openId = ref(assets[0]?.id ?? '');
+
+const tabs = computed(() => [
+  { id: 'all', label: t('assets.allTargets') },
+  { id: 'vue-web', label: getTemplateVisual('vue-web').shortName },
+]);
 
 const filtered = computed(() => assets.filter((asset) => {
   const searchable = [asset.id, asset.name, asset.description, ...asset.provides].join(' ').toLowerCase();
@@ -35,59 +45,63 @@ const upgradePreviewCommand = computed(() => cliCommand.value.replace(' asset pl
 const uninstallPreviewCommand = computed(() => cliCommand.value.replace(' asset plan ', ' asset remove ') + ' --dry-run');
 
 async function copy(text: string): Promise<void> {
-  try { await navigator.clipboard.writeText(text); message.value = '命令已复制'; }
-  catch { message.value = '复制失败，请手动选择命令'; }
+  try { await navigator.clipboard.writeText(text); message.value = t('assets.copied'); showToast(t('assets.copied')); }
+  catch { message.value = t('assets.copyFailed'); showToast(t('assets.copyFailed'), '', 'warn'); }
 }
 </script>
 
 <template>
   <div class="content assets-page" data-testid="assets-page">
-    <div class="eyebrow">ASSET REGISTRY</div>
-    <h1>可组合的<span>项目资产</span></h1>
-    <p class="intro">浏览经过验证的能力模块，了解依赖与变更范围，再决定是否加入项目。</p>
+    <div class="eyebrow">{{ t('assets.eyebrow') }}</div>
+    <h1>{{ t('assets.title') }}<span>{{ t('assets.titleAccent') }}</span></h1>
+    <p class="intro">{{ t('assets.intro') }}</p>
 
     <div class="asset-toolbar">
-      <label class="sr-only" for="asset-search">搜索资产</label>
-      <input id="asset-search" v-model="query" type="search" placeholder="搜索名称、能力或资产 ID" />
-      <label class="sr-only" for="asset-target">目标平台</label>
-      <select id="asset-target" v-model="target"><option value="all">全部平台</option><option value="vue-web">{{ getTemplateVisual('vue-web').shortName }}</option></select>
+      <label class="sr-only" for="asset-search">{{ t('assets.search') }}</label>
+      <input id="asset-search" v-model="query" type="search" :placeholder="t('assets.searchPlaceholder')" />
+      <label class="sr-only" for="asset-target">{{ t('assets.target') }}</label>
+      <select id="asset-target" v-model="target"><option value="all">{{ t('assets.allTargets') }}</option><option value="vue-web">{{ getTemplateVisual('vue-web').shortName }}</option></select>
+      <SlidingTabs v-model="target" :tabs="tabs" :label="t('assets.target')" />
     </div>
 
     <div class="asset-layout">
-      <section class="catalog" aria-label="可用资产">
-        <div class="catalog-meta"><strong>官方资产</strong><span>{{ filtered.length }} 项可用</span></div>
-        <button v-for="asset in filtered" :key="asset.id" class="asset-card" :class="{ picked: selected?.id === asset.id }" @click="selectedId = asset.id">
-          <div class="asset-icon">◈</div>
-          <div class="asset-card-content"><div class="asset-title">{{ asset.name }} <small>v{{ asset.version }}</small></div><p>{{ asset.description }}</p><TemplateIdentity v-for="template in asset.target" :key="template" :template="template" short /><span class="asset-tag verified">官方内置</span></div>
-        </button>
-        <div v-if="!filtered.length" class="asset-empty">没有找到匹配的资产。试试其他关键词或平台。</div>
-        <div class="roadmap"><strong>计划中的业务资产</strong><p>用户中心 · 权限管理 · 数据大屏 · 文件管理</p><small>尚未开放，具体实现以之后的版本为准。</small></div>
+      <section class="catalog" :aria-label="t('assets.available')">
+        <div class="catalog-meta"><strong>{{ t('assets.official') }}</strong><span>{{ t('assets.count', { count: filtered.length }) }}</span></div>
+        <div v-for="asset in filtered" :key="asset.id" class="expand-row" :data-open="openId === asset.id">
+          <button class="asset-card" :class="{ picked: selected?.id === asset.id }" @click="selectedId = asset.id; openId = openId === asset.id ? '' : asset.id">
+            <div class="asset-icon">◈</div>
+            <div class="asset-card-content"><div class="asset-title">{{ asset.name }} <small>v{{ asset.version }}</small></div><p>{{ asset.description }}</p><TemplateIdentity v-for="template in asset.target" :key="template" :template="template" short /><span class="asset-tag verified">{{ t('assets.builtin') }}</span></div>
+          </button>
+          <div class="expand-drawer"><div class="expand-clip"><div class="expand-body">{{ asset.provides.join(' · ') }}</div></div></div>
+        </div>
+        <div v-if="!filtered.length" class="asset-empty">{{ t('assets.empty') }}</div>
+        <div class="roadmap"><strong>{{ t('assets.roadmap') }}</strong><p>{{ t('assets.roadmapItems') }}</p><small>{{ t('assets.roadmapNote') }}</small></div>
       </section>
 
-      <section v-if="selected" class="asset-detail" aria-label="资产详情">
-        <div class="detail-top"><span class="asset-tag verified">官方内置</span><span>v{{ selected.version }}</span></div>
+      <section v-if="selected" class="asset-detail" :aria-label="t('assets.detail')">
+        <div class="detail-top"><span class="asset-tag verified">{{ t('assets.builtin') }}</span><span>v{{ selected.version }}</span></div>
         <h2>{{ selected.name }}</h2><p class="detail-desc">{{ selected.description }}</p>
         <dl class="asset-facts">
-          <div><dt>资产 ID</dt><dd><code>{{ selected.id }}</code></dd></div>
-          <div><dt>兼容平台</dt><dd>{{ selected.target.join(', ') }}</dd></div>
-          <div><dt>提供能力</dt><dd>{{ selected.provides.join(', ') }}</dd></div>
-          <div><dt>依赖资产</dt><dd>{{ selected.dependencies.length ? selected.dependencies.join(', ') : '无' }}</dd></div>
+          <div><dt>{{ t('assets.id') }}</dt><dd><code>{{ selected.id }}</code></dd></div>
+          <div><dt>{{ t('assets.compat') }}</dt><dd>{{ selected.target.join(', ') }}</dd></div>
+          <div><dt>{{ t('assets.provides') }}</dt><dd>{{ selected.provides.join(', ') }}</dd></div>
+          <div><dt>{{ t('assets.deps') }}</dt><dd>{{ selected.dependencies.length ? selected.dependencies.join(', ') : t('assets.none') }}</dd></div>
         </dl>
-        <h3>安装变更预览 <small>示例项目</small></h3>
+        <h3>{{ t('assets.previewTitle') }} <small>{{ t('assets.sample') }}</small></h3>
         <div class="change-list"><div v-for="change in examplePlan?.changes" :key="change.path"><span :class="change.action">{{ change.action === 'create' ? '+' : '~' }}</span><code>{{ change.path }}</code></div><div><span class="create">+</span><code>.forgekit/assets.lock.json</code></div></div>
-        <p class="asset-help">这是示例文件清单；针对真实项目，请先运行下方的 plan 命令，检查实际变更后再安装。</p>
-        <label for="project-dir">本地项目路径</label>
+        <p class="asset-help">{{ t('assets.previewHelp') }}</p>
+        <label for="project-dir">{{ t('assets.dir') }}</label>
         <input id="project-dir" v-model="directory" spellcheck="false" />
-        <div class="asset-actions"><button @click="copy(cliCommand)">复制预览命令</button><button class="primary-action" @click="copy(installCommand)">复制安装命令</button></div>
-        <p class="asset-feedback" role="status">{{ message || '命令需要在 YKForgeKit 仓库根目录构建 CLI 后执行；浏览器不会直接修改本地文件。' }}</p>
+        <div class="asset-actions"><button @click="copy(cliCommand)">{{ t('assets.copyPlan') }}</button><button class="primary-action" @click="copy(installCommand)">{{ t('assets.copyInstall') }}</button></div>
+        <p class="asset-feedback" role="status">{{ message || t('assets.cliHelp') }}</p>
         <div class="lifecycle-tools">
-          <h3>已安装资产维护 <small>CLI 操作</small></h3>
-          <p>如项目已安装此资产，可检查可用升级或卸载变更。确认后才在对应命令中添加 <code>--yes</code> 执行。</p>
-          <div class="asset-actions"><button @click="copy(upgradePreviewCommand)">复制升级预览</button><button @click="copy(uninstallPreviewCommand)">复制卸载预览</button></div>
-          <p>如果受管理文件被修改，CLI 会拒绝自动覆盖或删除。</p>
+          <h3>{{ t('assets.maintain') }} <small>{{ t('assets.cliOps') }}</small></h3>
+          <p>{{ t('assets.maintainHelp') }}</p>
+          <div class="asset-actions"><button @click="copy(upgradePreviewCommand)">{{ t('assets.copyUpgrade') }}</button><button @click="copy(uninstallPreviewCommand)">{{ t('assets.copyRemove') }}</button></div>
+          <p>{{ t('assets.cliRefuse') }}</p>
         </div>
       </section>
-      <div v-else class="asset-detail asset-empty">请选择资产查看详情。</div>
+      <div v-else class="asset-detail asset-empty">{{ t('assets.pick') }}</div>
     </div>
   </div>
 </template>

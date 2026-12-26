@@ -7,6 +7,9 @@ import { authBusy, authSession, oidcEnabled, startSignIn, startSignOut } from '.
 import { safeProjectReturnPath } from '../auth/return-path';
 import { redeemInvitation } from '../api/invitations';
 import { initializeCurrentAccount, updateCurrentAccountDisplayName, verifyCurrentIdentity, type AccountProfile } from '../api/identity';
+import { useI18n } from '../i18n/useI18n';
+
+const { t } = useI18n();
 
 const error = ref('');
 const pending = ref(false);
@@ -99,8 +102,8 @@ async function redeem(): Promise<void> {
 <template>
   <div class="content auth-page" data-testid="account-page">
     <div class="eyebrow">ACCOUNT & ACCESS</div>
-    <h1>用户<span>中心</span></h1>
-    <p class="intro">使用统一身份登录，后续可管理项目成员、资产权限与 CLI 设备授权。</p>
+    <h1>{{ t('account.title') }}<span>{{ t('account.titleAccent') }}</span></h1>
+    <p class="intro">{{ t('account.intro') }}</p>
     <section class="panel auth-panel">
       <h2>{{ authSession ? '当前会话' : '账号登录' }}</h2>
       <template v-if="!oidcEnabled"><p>当前为本机开发模式，尚未配置 OIDC 身份提供方。</p><div class="coming">本机模式仅用于开发。正式部署前需配置可信的 OIDC Authority、公开 Client ID 和 API Audience。</div></template>

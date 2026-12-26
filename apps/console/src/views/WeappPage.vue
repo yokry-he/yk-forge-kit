@@ -148,7 +148,7 @@ onBeforeUnmount(() => { ++generation; clear(); });
   </main>
 </template>
 <style scoped>
-.weapp-page { --el-color-primary: var(--brand, #8b5cf6); --el-bg-color: var(--panel, #18181b); --el-fill-color-blank: var(--panel, #18181b); --el-text-color-primary: var(--text, #e4e4e7); --el-text-color-regular: var(--text, #e4e4e7); --el-border-color: var(--line, #3f3f46); min-width: 0; }
+.weapp-page { --el-color-primary: var(--brand); --el-bg-color: var(--panel); --el-fill-color-blank: var(--panel); --el-text-color-primary: var(--text); --el-text-color-regular: var(--text); --el-border-color: var(--line); min-width: 0; }
 section { margin: 1.5rem 0; border-top: 1px solid var(--line, #3f3f46); padding-top: 1rem; }
 .el-form { max-width: 42rem; } li { margin: .75rem 0; overflow-wrap: anywhere; } dd { margin: 0 0 .5rem; overflow-wrap: anywhere; }
 img { max-width: 100%; height: auto; background: white; } input[type=number] { color: var(--text); background: var(--panel); border: 1px solid var(--line); padding: .5rem; }

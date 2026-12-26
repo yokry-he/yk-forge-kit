@@ -11,6 +11,9 @@ import { getTemplateVisual } from '../utils/template-visuals';
 import { getProjectTemplate, listProjectTemplates } from '@forgekit/project-core';
 import { saveProject } from '../api/projects';
 import { classifyNeed, getBeginnerConfig, saveBeginnerConfig, deleteBeginnerConfig } from '../api/beginner';
+import { useI18n } from '../i18n/useI18n';
+
+const { t } = useI18n();
 
 const sampleId = ref<string>();
 const variablesInput = ref<Pick<ProjectOptions, 'templateVersion' | 'templateDigest' | 'templateVariables' | 'sampleId'>>();
@@ -86,8 +89,8 @@ async function updateConfig(remove = false) {
 <template>
   <div class="content beginner-mode" data-testid="beginner-page">
     <div class="eyebrow">NEW PROJECT</div>
-    <h1>新手<span>模式</span></h1>
-    <p class="intro">用一句中文或英文说出需求，确认建议后创建项目配置。</p>
+    <h1>{{ t('beginner.title') }}<span>{{ t('beginner.titleAccent') }}</span></h1>
+    <p class="intro">{{ t('beginner.intro') }}</p>
     <RouterLink class="primary-link" to="/projects/new">手动选择模板 →</RouterLink>
     <div class="steps" aria-label="新手模式步骤">
       <div v-for="(label, i) in ['一句话需求', '确认推荐', '创建项目']" :key="label" :class="{ selected: step === i + 1, done: step > i + 1 }" :aria-current="step === i + 1 ? 'step' : undefined"><em>{{ i + 1 }}</em>{{ label }}</div>
@@ -147,7 +150,7 @@ async function updateConfig(remove = false) {
 </template>
 
 <style scoped>
-.beginner-mode textarea, .beginner-mode select { width: 100%; padding: 12px; font: inherit; color: inherit; background: var(--el-bg-color, #111116); border: 1px solid var(--el-border-color, #44444d); border-radius: 9px; }
+.beginner-mode textarea, .beginner-mode select { width: 100%; padding: 12px; font: inherit; color: inherit; background: var(--el-bg-color); border: 1px solid var(--el-border-color); border-radius: var(--radius); }
 .beginner-mode :is(textarea, select):focus-visible { outline: 2px solid var(--el-color-primary, #22d3ee); outline-offset: 3px; }
 .beginner-mode fieldset { min-width: 0; margin-top: 20px; border: 1px solid var(--el-border-color, #44444d); border-radius: 9px; padding: 14px; }
 .beginner-mode .choice { display: flex; gap: 12px; align-items: center; }

@@ -12,6 +12,9 @@ import { getProject } from '../api/projects';
 import { listProjectAssets, planProjectAsset, upgradeProjectAssetPlan } from '../api/project-assets';
 import { listProjectMembers, updateProjectMemberRole } from '../api/project-members';
 import { issueInvitation, listInvitations, revokeInvitation, type InvitationSummary, type IssuedInvitation } from '../api/invitations';
+import { useI18n } from '../i18n/useI18n';
+
+const { t } = useI18n();
 
 const route = useRoute();
 const project = ref<ProjectRecord | null>(null);
@@ -286,7 +289,7 @@ watch(() => route.params.slug, refresh);
       <div class="project-card-top"><TemplateIdentity :template="project.template" /><span class="asset-tag verified">已保存元数据</span></div>
       <h2>{{ project.name }}</h2>
       <ProjectTemplateConfiguration v-if="project?.templateConfiguration && accessVerified" :key="project.id" :slug="project.slug" :template-id="project.template" :features="project.features" :can-manage="members?.currentRole === 'owner' || members?.currentRole === 'editor'" />
-      <nav v-if="accessVerified" class="project-feature-nav" aria-label="项目功能">
+      <nav v-if="accessVerified" class="project-feature-nav" :aria-label="t('detail.features')">
         <RouterLink v-for="link in featureLinks" :key="link.route" :to="{ name: link.route, params: { slug: project.slug } }">{{ link.label }}</RouterLink>
       </nav>
       <div class="summary">
