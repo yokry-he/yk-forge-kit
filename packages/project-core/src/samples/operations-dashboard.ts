@@ -829,8 +829,14 @@ export interface Column<T> {
 export function columnPresentation({ key,kind }:Pick<Column<unknown>,'key'|'kind'>) {
   const type = kind ?? (key === 'actions' ? 'actions' : 'text')
   const actions = type === 'actions'
-  const align = actions || type === 'number' ? 'right' : type === 'time' || type === 'text' ? 'left' : 'center'
+  const align = type === 'number' ? 'right' : actions || type === 'time' || type === 'text' ? 'left' : 'center'
   return { align,tabular:type === 'number' || type === 'time',actions }
+}
+
+export function scrollEdges({ scrollLeft,scrollWidth,clientWidth }:Pick<HTMLElement,'scrollLeft'|'scrollWidth'|'clientWidth'>) {
+  // scrollLeft 可含小数，宽度则按整像素取整，避免滚到尽头仍残留阴影。
+  const max = scrollWidth - clientWidth
+  return { left:max > 0 && scrollLeft > 0.5,right:max > 0 && max - scrollLeft > 0.5 }
 }
 
 export interface RowAction {
@@ -945,9 +951,11 @@ const panel = ref<HTMLElement>()
 const origin = props.anchor instanceof HTMLElement ? props.anchor : document.activeElement
 
 // 面板靠近卡片边缘时向内平移，箭头仍以按钮中心为基准。定位时不读取入场动画的缩放尺寸。
-function arrowPosition(rect:DOMRect,width:number,height:number,right:number) {
+function arrowPosition(rect:DOMRect,width:number,height:number,right:number,radius:number) {
   const center = rect.left + rect.width / 2
-  const left = Math.max(10,Math.min(center - width / 2,right - width - 10))
+  // 箭头在圆角内侧还需 8px，另留边框与宽度取整余量。窄屏优先缩小面板右间距，避免箭头被 clamp 推偏。
+  const gap = Math.max(0,Math.min(10,right - center - radius - 10))
+  const left = Math.max(10,Math.min(center - width / 2,right - width - gap))
   const below = rect.bottom + 11, above = rect.top - height - 11
   const flip = below + height > innerHeight - 10 && above >= 10
   const top = Math.max(10,Math.min(flip ? above : below,innerHeight - height - 10))
@@ -962,7 +970,8 @@ function position() {
     const edge = anchor.closest('.ops-card')?.getBoundingClientRect().right ?? viewport
     const right = Math.min(viewport,edge)
     box.style.maxWidth = Math.max(0,right - 20) + 'px'
-    const pos = arrowPosition(anchor.getBoundingClientRect(),box.offsetWidth,box.offsetHeight,right)
+    const radius = parseFloat(getComputedStyle(box).borderTopRightRadius)
+    const pos = arrowPosition(anchor.getBoundingClientRect(),box.offsetWidth,box.offsetHeight,right,radius)
     box.style.left = pos.left + 'px'
     box.style.top = pos.top + 'px'
     box.style.setProperty('--arrow-x',pos.x - box.clientLeft + 'px')
@@ -1416,7 +1425,7 @@ import { ElMessage } from 'element-plus'
 import config from '../template-config.json'
 import { useLabels } from '../composables/useLabels'
 import { useActionWidth } from '../composables/useActionWidth'
-import { columnPresentation, contains, matches, preferences, type Column, type Criteria, type Filter, type Option } from './dataTable'
+import { columnPresentation, contains, matches, preferences, scrollEdges, type Column, type Criteria, type Filter, type Option } from './dataTable'
 import YkColumnSettings from './YkColumnSettings.vue'
 import YkColumnFilter from './YkColumnFilter.vue'
 import YkQueryBar from './YkQueryBar.vue'
@@ -1535,16 +1544,35 @@ const visible = computed(() => {
     const before = c.pin === 'right' ? cols.slice(i+1) : cols.slice(0,i)
     const offset = before.reduce((sum,col) => sum + col.width,0)
     const { align,tabular,actions } = c
-    const classes = ['yk-align-' + align,{ 'yk-tabular':tabular,'yk-actions-column':actions,'yk-fixed':actions || (sticky && c.pin) }]
+    const fixed = actions || (sticky && !!c.pin)
+    const neighbor = cols[c.pin === 'right' ? i-1 : i+1]
+    const classes = ['yk-align-' + align,{
+      'yk-tabular':tabular,'yk-actions-column':actions,'yk-fixed':fixed,
+      'yk-fixed-left':fixed && c.pin === 'left','yk-fixed-right':fixed && c.pin === 'right',
+      'yk-fixed-edge':fixed && (!sticky || neighbor?.pin !== c.pin)
+    }]
     return { ...c,classes,style:c.pin ? { [c.pin]:offset + 'px' } : undefined }
   })
 })
 const columnsWidth = computed(() => visible.value.reduce((sum,c) => sum + c.width,miniTotal.value))
 const actionWidth = computed(() => visible.value.find(c => c.actions)?.width ?? 0)
+const grid = ref<HTMLTableElement>()
+const canScrollLeft = ref(false), canScrollRight = ref(false)
+function updateScroll() {
+  if (!body.value) return
+  const edges = scrollEdges(body.value)
+  canScrollLeft.value = edges.left
+  canScrollRight.value = edges.right
+}
 watchEffect(cleanup => {
   if (!body.value) return
-  const observer = new ResizeObserver(([entry]) => { viewport.value = entry.contentRect.width })
+  // 列显隐、按钮宽度或加载状态变化时，表格宽度可能变化而滚动容器保持不变。
+  const observer = new ResizeObserver(entries => {
+    for (const entry of entries) if (entry.target === body.value) viewport.value = entry.contentRect.width
+    updateScroll()
+  })
   observer.observe(body.value)
+  if (grid.value) observer.observe(grid.value)
   cleanup(() => observer.disconnect())
 })
 const fullscreen = ref(false)
@@ -1600,9 +1628,10 @@ onDeactivated(() => { fullscreen.value = false; pop.value = undefined })
         </template>
       </YkPopover>
     </div>
-    <div class="yk-body" ref="body" :style="{ '--action-width':actionWidth + 'px' }" :aria-busy="loading" tabindex="0">
+    <div class="yk-body" ref="body" :class="{ 'can-scroll-left':canScrollLeft,'can-scroll-right':canScrollRight }"
+      @scroll.passive="updateScroll" :style="{ '--action-width':actionWidth + 'px' }" :aria-busy="loading" tabindex="0">
       <el-skeleton v-if="loading" animated :rows="8" class="yk-loading" />
-      <table v-else class="yk-grid" :class="{ 'yk-compact-grid':compact }"
+      <table v-else ref="grid" class="yk-grid" :class="{ 'yk-compact-grid':compact }"
         :style="{ width:columnsWidth + 'px' }">
         <colgroup>
           <col v-if="selectable" :width="miniWidth" />
@@ -2056,12 +2085,13 @@ function submit() {
 }
 </script>
 <template>
-  <section ref="menuCard" class="ops-card">
+  <section ref="menuCard" class="ops-card ops-menu-card">
     <div class="section-heading">
       <el-button type="primary" :icon="Plus" v-permission="'menus:manage'" @click="edit()">{{ tr('新增页面','Add page') }}</el-button>
       <ResetDemo />
     </div>
-    <el-table :data="menus" class="ops-menu-table">
+    <!-- 固定列切换遮挡底色时必须立即生效，避免默认的单元格过渡短暂透出下层文字。 -->
+    <el-table :data="menus" class="ops-menu-table" :cell-style="{ transition:'none' }">
       <el-table-column :label="tr('页面','Page')" min-width="175">
         <template #default="{ row }">
           <div class="actions"><el-icon><component :is="icons[row.icon as keyof typeof icons]" /></el-icon>
@@ -2085,7 +2115,7 @@ function submit() {
           <el-switch :model-value="row[field]" :disabled="!can('menus:manage')" :aria-label="title(row) + field" @change="admin.saveMenu({ ...row,[field]:!row[field] })" />
         </template>
       </el-table-column>
-      <el-table-column :label="tr('操作','Actions')" :width="actionWidth ?? 140" fixed="right" align="right">
+      <el-table-column :label="tr('操作','Actions')" :width="actionWidth ?? 140" fixed="right" align="left">
         <template #header="{ column }"><div class="yk-action-heading">{{ column.label }}</div></template>
         <template #default="{ row }"><YkRowActions :actions="menuActions(row)" /></template>
       </el-table-column>
@@ -2917,10 +2947,24 @@ html[data-layout='topnav'] { --side: 0px; }
   transform: translateY(-65%) rotate(45deg);
 }
 .ops-card .el-table { margin-top:1rem; --el-table-bg-color:transparent; --el-table-tr-bg-color:transparent; --el-table-header-bg-color:color-mix(in srgb,var(--ink) 4%,transparent); --el-table-header-text-color:var(--muted); }
-.ops-card .ops-menu-table {
-  --el-table-bg-color:var(--surface); --el-table-tr-bg-color:var(--surface);
-  --el-table-header-bg-color:color-mix(in srgb,var(--ink) 4%,var(--surface)); --el-table-row-hover-bg-color:var(--tint);
+/* 表格卡片与滚动遮挡层共用实色。玻璃模式按面板透明度混合页面底色，避免壁纸在列边界断开。 */
+.yk-table,.ops-menu-card {
+  --card-solid:var(--surface);
+  --head-bg:color-mix(in srgb,var(--ink) 4%,var(--card-solid));
+  --row-hover:color-mix(in srgb,var(--brand) 4%,var(--card-solid));
+  background:var(--card-solid); backdrop-filter:none;
 }
+@media (prefers-reduced-transparency: no-preference) {
+  html:is([data-surface='glass'],[data-visual-style='wallpaper'][data-wallpaper-mode='full']) :is(.yk-table,.ops-menu-card) {
+    --card-solid:color-mix(in srgb,var(--surface) calc(var(--yk-glass) * 100%),var(--paper));
+  }
+}
+.ops-card .ops-menu-table {
+  --el-table-bg-color:var(--card-solid); --el-table-tr-bg-color:var(--card-solid);
+  --el-table-header-bg-color:var(--head-bg); --el-table-row-hover-bg-color:var(--row-hover);
+}
+/* Element Plus 固定单元格继承行底色。沿用其边缘阴影的滚动状态，升级时复查这两个状态类。 */
+.ops-menu-table:is(.is-scrolling-none,.is-scrolling-right) { --el-table-tr-bg-color:transparent; }
 .order-id { color:var(--brand); font-weight:600; overflow-wrap:anywhere; white-space:normal; text-align:left; min-height:26px; }
 .order-id:hover { text-decoration:underline; }
 .order-tag { color:var(--brand); padding:.3rem .6rem; border-radius:calc(var(--radius)*.65); background:var(--tint); font-size:.78rem; }
@@ -3135,7 +3179,7 @@ html:root {
 html:has(.yk-table-fullscreen) { overflow:hidden; }
 .ops-main .yk-table.yk-table-fullscreen {
   --card-radius:0px;
-  position:fixed; inset:0; z-index:90; max-width:none; background:var(--surface);
+  position:fixed; inset:0; z-index:90; max-width:none;
 }
 .yk-popover {
   position:fixed; z-index:1900; max-width:calc(100vw - 20px); max-height:calc(100dvh - 20px);
@@ -3234,7 +3278,7 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 /* 普通列聚焦时避开固定操作列，操作按钮自身获得焦点时不应推动背后的表格。 */
 .yk-body:not(:has(.yk-actions-column:focus-within)) { scroll-padding-right:var(--action-width); }
 .yk-grid { table-layout:fixed; margin-left:auto; border-spacing:0; font-size:.88rem; text-align:left; line-height:1.5; }
-.yk-head { position:sticky; top:0; z-index:3; color:var(--muted); --head-bg:color-mix(in srgb,var(--ink) 4%,var(--surface)); }
+.yk-head { position:sticky; top:0; z-index:3; color:var(--muted); }
 .yk-heading,.yk-head .yk-mini { background:var(--head-bg); height:44px; font-size:.83rem; font-weight:600; }
 .yk-head .yk-mini:first-child,.yk-heading:first-child { border-top-left-radius:var(--radius); }
 .yk-heading:last-child { border-top-right-radius:var(--radius); }
@@ -3252,14 +3296,18 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-funnel { justify-content:center; width:24px; border-radius:var(--radius); }
 .yk-sort:is(.highlighted,:hover),.yk-funnel:is(.highlighted,:hover,[aria-expanded=true]) { color:var(--brand); }
 .yk-funnel:is(.highlighted,:hover,[aria-expanded=true]) { background:var(--tint); }
-.yk-row:hover { --row-bg:color-mix(in srgb,var(--brand) 4%,var(--surface)); }
-.yk-row.chosen { --row-bg:var(--tint); }
-.yk-row .yk-mini,.yk-cell { background:var(--row-bg,transparent); transition:background-color var(--duration) var(--ease); }
-.yk-fixed { position:sticky; z-index:1; box-shadow:0 0 0 1px var(--line); }
-.yk-cell.yk-fixed { background:var(--row-bg,var(--surface)); }
-.yk-actions-column { right:0; z-index:2; white-space:nowrap; box-shadow:-1px 0 var(--line),-6px 0 10px -8px #10142733; }
-.yk-action-heading,.yk-row-actions { width:max-content; margin-left:auto; white-space:nowrap; }
-.yk-row-actions { display:flex; flex-wrap:nowrap; justify-content:flex-end; align-items:center; gap:10px; }
+.yk-row:hover { --row-bg:var(--row-hover); }
+.yk-row.chosen { --row-bg:color-mix(in srgb,var(--yk-primary) 10%,var(--card-solid)); }
+.yk-row .yk-mini,.yk-cell { background:var(--row-bg,var(--fixed-bg,transparent)); transition:background-color var(--row-duration,var(--duration)) var(--ease); }
+.yk-fixed { position:sticky; z-index:1; }
+/* 横向滚动时即时遮住下方内容，连续固定多列时仅在靠近滚动区的一侧显示阴影。 */
+.yk-body:is(.can-scroll-left,.can-scroll-right) { --row-duration:0s; }
+.can-scroll-left .yk-fixed-left { --fixed-bg:var(--card-solid); --edge-shadow:6px 0 10px -8px #10142733; }
+.can-scroll-right .yk-fixed-right { --fixed-bg:var(--card-solid); --edge-shadow:-6px 0 10px -8px #10142733; }
+.yk-fixed-edge { box-shadow:var(--edge-shadow,none); }
+.yk-actions-column { right:0; z-index:2; white-space:nowrap; }
+.yk-action-heading,.yk-row-actions { width:max-content; text-align:left; white-space:nowrap; }
+.yk-row-actions { display:flex; flex-wrap:nowrap; justify-content:flex-start; align-items:center; gap:10px; }
 .yk-row-actions .yk-action,.yk-action-menu .yk-action { margin:0; flex:none; }
 .yk-row-actions .yk-action { padding:0; min-height:28px; font-size:14px; }
 .yk-row-actions .yk-more { width:28px; height:28px; font-weight:700; letter-spacing:2px; border-radius:var(--radius); }
@@ -3345,7 +3393,7 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 - 订单、用户、角色和审计使用 src/components/YkDataTable.vue。字段与列定义见 dataTable.ts，行必须有唯一字符串 id。heightMode 默认 fill，嵌入普通页面可设为 auto。expandMode 默认 popover，也支持 inline。区间上限使用字段名加 .end，日期按本地自然日筛选。
 - 日期面板只在输入框上方或下方打开。居中时两侧至少留出 16px，否则与靠近视口一侧的输入框边缘对齐。对齐后仍越界时，优先让面板留在视口内。
 - 查询条件与列筛选取交集，行选择限当前页。列设置按 tableKey 本地保存，支持拖动或按钮调整顺序，至少保留一列。窄屏空间不足时仅操作列保持固定，可用 compactWidth 指定表格可视宽度小于 600px 时的列宽。
-- Column.kind 同时决定表头、排序与筛选控件和单元格的对齐。text（默认）及 time 靠左，金额、计数和百分比用 number 靠右，time 和 number 使用等宽数字。status、switch、selection、index、expand、icon、avatar 居中。actions 固定最右且内容右对齐，key 为 actions 时可省略 kind。
+- Column.kind 同时决定表头、排序与筛选控件和单元格的对齐。text（默认）及 time 靠左，金额、计数和百分比用 number 靠右，time 和 number 使用等宽数字。status、switch、selection、index、expand、icon、avatar 居中。actions 固定在最右侧，表头和按钮均左对齐，key 为 actions 时可省略 kind。
 - 操作列按表头和当前页最宽可见按钮组自动定宽，测量前使用 width 或 compactWidth。宽屏剩余空间分给普通列。
 - 操作列使用 YkRowActions，传入含唯一 key、label、run 的 RowAction 数组。先按 visible 和 permission 过滤，再按 view、workflow（默认）、danger 排列。前三项直接显示，其余从“更多操作”打开，方向键选择，Esc 关闭。danger 必须确认，可通过 confirm 指定提示语。确认框箭头指向触发按钮，从菜单发起时指向“更多操作”。
 - 订单的支付方式、负责人、城市均为根据订单号生成的演示数据，不属于接口字段。接入真实业务时请替换 OrdersView.vue 中的 dimension 及对应选项。

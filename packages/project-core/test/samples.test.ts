@@ -118,10 +118,13 @@ describe('six official compositions', () => {
     const source = files['src/components/YkPopover.vue']!.match(/function arrowPosition\b[\s\S]*?\n}/)![0];
     const { outputText } = transpileModule(source, { compilerOptions: { target: ScriptTarget.ES2022 } });
     const position = runInNewContext(outputText + '\narrowPosition', { innerHeight: 600 });
-    const at = (left: number, bottom: number) => position({ left, width: 30, top: bottom - 28, bottom }, 240, 90, 960);
+    const at = (left: number, bottom: number, radius = 10) => position({ left, width: 30, top: bottom - 28, bottom }, 240, 90, 960, radius);
     expect(at(400, 489)).toEqual({ left: 295, top: 500, x: 120, side: 'bottom' });
     expect(at(900, 490)).toEqual({ left: 710, top: 361, x: 205, side: 'top' });
     expect(at(30, 100)).toMatchObject({ left: 10, x: 35, side: 'bottom' });
+    const soft = at(912, 100, 16);
+    expect(soft.left + soft.x).toBe(927);
+    expect(240 - soft.x).toBeGreaterThanOrEqual(16 + 8 + 1);
   });
   function loadTableHelpers(exports: object) {
     const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
@@ -143,13 +146,26 @@ describe('six official compositions', () => {
       expect(present({ key: 'control', kind }).align, kind).toBe('center');
     }
     for (const column of [{ key: 'actions' }, { key: 'details', kind: 'actions' }]) {
-      expect(present(column)).toMatchObject({ align: 'right', actions: true });
+      expect(present(column)).toMatchObject({ align: 'left', actions: true });
       // 历史配置允许移动和左固定操作列。恢复时仍应保留用户的显隐选择。
       const saved = [{ key: column.key, visible: false, pin: 'left' }];
       expect(exports.preferences!([{ key: 'id' }, column], saved)).toMatchObject([
         { key: 'id', visible: true }, { key: column.key, visible: false, pin: 'right' }
       ]);
     }
+  });
+  it('仅在横向滚动仍有内容被遮挡的一侧启用固定列底色和阴影', () => {
+    const exports: {
+      scrollEdges?: (body: { clientWidth: number; scrollWidth: number; scrollLeft: number }) => { left: boolean; right: boolean };
+    } = {};
+    loadTableHelpers(exports);
+    const at = (scrollLeft: number, scrollWidth = 900) => exports.scrollEdges!({ clientWidth: 600, scrollWidth, scrollLeft });
+    expect(at(0, 600)).toEqual({ left: false, right: false });
+    expect(at(0)).toEqual({ left: false, right: true });
+    expect(at(120)).toEqual({ left: true, right: true });
+    expect(at(299.75)).toEqual({ left: true, right: false });
+    expect(at(300)).toEqual({ left: true, right: false });
+    expect(at(0, 480)).toEqual({ left: false, right: false });
   });
   it('运营行操作先过滤隐藏和无权项，再按查看、工作流、危险操作稳定排序', () => {
     const run = vi.fn();
