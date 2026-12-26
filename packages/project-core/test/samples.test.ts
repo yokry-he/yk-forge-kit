@@ -70,18 +70,128 @@ describe('six official compositions', () => {
       }
     });
   }
-  it('keeps the operations layout toggle on the navigation edge with accessible rail hints', () => {
+  it('运营侧栏保留可拖动的折叠按钮和图标提示，账户菜单仅在顶栏显示', () => {
     const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
     const app = files['src/App.vue']!;
     const navigation = app.match(/<nav class="ops-navigation"[\s\S]*?<\/nav>/)?.[0];
     expect(app).not.toContain('fold-nav');
+    expect(app).toMatch(/<header class="ops-header">[\s\S]*?<IdentityMenu[^>]*\/>[\s\S]*?<\/header>/);
+    expect(navigation).not.toContain('IdentityMenu');
     expect(navigation).toContain('class="nav-edge-toggle"');
     expect(navigation).toContain(':aria-expanded="!rail"');
-    expect(navigation).toContain("state.layout = rail ? 'sidebar' : 'rail'");
+    for (const event of ['pointerdown', 'pointermove', 'pointerup', 'pointercancel', 'lostpointercapture', 'click']) {
+      expect(navigation).toContain('@' + event);
+    }
+    expect(app).toContain("state.value.layout = rail.value ? 'sidebar' : 'rail'");
     expect(navigation).toContain(':aria-label="item.title"');
-    expect(navigation).toContain(':data-hint="rail ? item.title : undefined"');
-    expect(files['src/style.css']).toMatch(/\.ops-navigation\s*\{[^}]*overflow:\s*visible/);
-    expect(files['src/style.css']).toContain('.nav-entry[data-hint]:is(:hover,:focus-visible)::after');
+    expect(navigation).toMatch(/<el-tooltip\b[^>]*:disabled="!rail"/);
+    expect(navigation).toContain(':content="item.title"');
+    expect(navigation).toContain(`:trigger="['hover','focus']"`);
+    expect(navigation).toContain(':trigger-keys="[]"');
+  });
+  it('运营侧栏区分点击和拖动，仅在拖动结束时保存限位后的比例，取消时还原', () => {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const { outputText } = transpileModule(files['src/composables/useNavEdge.ts']!, {
+      compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 }
+    });
+    const admin = { storageError: false };
+    const storage = new Map<string, string>();
+    const toggle = vi.fn();
+    const button = { offsetHeight: 28, offsetParent: { clientHeight: 252 }, setPointerCapture: vi.fn() };
+    const pointer = (clientY: number, clientX = 0) => ({
+      currentTarget: button, isPrimary: true, button: 0, pointerId: 1, clientX, clientY
+    });
+    type Handler = (event: ReturnType<typeof pointer>) => void;
+    const api = {} as { useNavEdge: (toggle: () => void) => {
+      down: Handler; move: Handler; up: Handler; cancel: Handler;
+      click: (event: { detail: number }) => void; ratio: { value: number };
+    } };
+    runInNewContext(outputText, {
+      exports: api, location: { pathname: '/' },
+      localStorage: { getItem: (key: string) => storage.get(key) ?? null, setItem: storage.set.bind(storage) },
+      require: () => ({ ref: (value: unknown) => ({ value }), useAdmin: () => admin, default: { name: 'ops', mode: 'mock' } })
+    });
+    const edge = api.useNavEdge(toggle);
+    edge.down(pointer(100));
+    edge.up(pointer(104));
+    edge.click({ detail: 1 });
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(storage.size).toBe(0);
+
+    const initial = edge.ratio.value;
+    edge.down(pointer(100));
+    edge.move(pointer(100, 5));
+    edge.up(pointer(100));
+    edge.click({ detail: 1 });
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(edge.ratio.value).toBe(initial);
+    edge.down(pointer(100));
+    edge.move(pointer(200));
+    expect(edge.ratio.value).toBeCloseTo(initial + .5);
+    expect(api.useNavEdge(toggle).ratio.value).toBe(initial);
+    edge.up(pointer(200));
+    edge.click({ detail: 1 });
+    expect(toggle).toHaveBeenCalledTimes(1);
+    expect(api.useNavEdge(toggle).ratio.value).toBeCloseTo(initial + .5);
+    edge.click({ detail: 0 });
+    expect(toggle).toHaveBeenCalledTimes(2);
+
+    edge.down(pointer(200));
+    edge.move(pointer(-500));
+    expect(edge.ratio.value).toBe(0);
+    edge.cancel(pointer(-500));
+    expect(edge.ratio.value).toBeCloseTo(initial + .5);
+    edge.down(pointer(200));
+    edge.up(pointer(800));
+    expect(api.useNavEdge(toggle).ratio.value).toBe(1);
+    expect(admin.storageError).toBe(false);
+    storage.forEach((_, key) => storage.set(key, 'NaN'));
+    expect(api.useNavEdge(toggle).ratio.value).toBe(initial);
+    expect(admin.storageError).toBe(true);
+  });
+  it('运营侧栏按内容浮动，超出可用高度时仅滚动菜单列表', () => {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const css = files['src/style.css']!;
+    const sidebar = css.match(/\.operations > \.ops-navigation\s*\{([^}]*)\}/)?.[1];
+    expect(sidebar).toMatch(/left:\s*var\(--ops-gutter\)/);
+    expect(sidebar).toMatch(/top:\s*calc\(var\(--header\) \+ var\(--ops-gutter\)\)/);
+    expect(sidebar).toMatch(/max-height:\s*calc\(100dvh - var\(--header\) - 2 \* var\(--ops-gutter\)\)/);
+    expect(sidebar).not.toMatch(/\bbottom:\s*0/);
+    expect(sidebar).toMatch(/border-radius:\s*16px/);
+    expect(sidebar).toMatch(/overflow:\s*visible/);
+    expect(css).toMatch(/\.nav-list\s*\{[^}]*overflow-y:\s*auto/);
+    expect(css).toMatch(/\.nav-list\s*\{[^}]*scrollbar-width:\s*thin/);
+    expect(css).toMatch(/--nav-space:\s*calc\(var\(--side\) \+ var\(--ops-gutter\)\)/);
+    expect(css).toMatch(/\.operations\s*\{[^}]*padding-left:\s*var\(--nav-space\)/);
+  });
+  it('运营工作区铺满可用宽度，避开侧栏按钮，标签栏与页面仅留 8px 间距', () => {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const css = files['src/style.css']!;
+    expect(css).toMatch(/--ops-gutter:\s*13px/);
+    expect(css).toMatch(/\.ops-main\s*\{[^}]*var\(--ops-gutter\)[^}]*max-width:\s*none[^}]*gap:\s*8px/);
+    expect(css).toMatch(/\.ops-navigation ~ \.ops-main[^{]*\{[^}]*padding-left:\s*24px/);
+    expect(css).toMatch(/\.workspace-bar\s*\{[^}]*border-bottom:\s*0;[^}]*padding-bottom:\s*0/);
+    expect(css).not.toMatch(/\.ops-main:has\(> \.yk-fill\)\s*\{[^}]*\bgap:/);
+  });
+  it('运营筛选区共用带计数的圆形箭头，浮层展开时保持字段原点不变', () => {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const query = files['src/components/YkQueryBar.vue']!;
+    const css = files['src/style.css']!;
+    const toggle = query.match(/<el-button\b[^>]*class="yk-filter-toggle"[\s\S]*?<\/el-button>/)?.[0];
+    expect(toggle).toContain('circle');
+    expect(toggle).toContain(':title="toggleLabel"');
+    expect(toggle).toContain(':aria-label="toggleLabel"');
+    expect(toggle).toContain(':aria-expanded="expanded"');
+    expect(toggle).toContain('yk-filter-chevron');
+    expect(toggle).toContain('yk-badge');
+    expect(toggle).not.toMatch(/yk-toggle-label|\{\{\s*(?:tr\(|toggleLabel)/);
+    expect(query).toContain("tr('更多筛选','More filters')");
+    expect(query).toContain("tr('收起筛选','Collapse filters')");
+    expect(css).toMatch(/\.yk-filter-chevron\s*\{[^}]*rotate\(180deg\)/);
+    const panel = css.match(/\.yk-filter-panel\s*\{([^}]*)\}/)?.[1];
+    expect(panel).toContain('top:calc(-1 * var(--table-pad-y))');
+    expect(panel).toContain('inset-inline:calc(-1 * var(--card-padding))');
+    expect(panel).toContain('padding:var(--table-pad-y) var(--card-padding)');
   });
   it('运营日期面板仅上下翻转，居中时保留 16px 安全距离，贴边时保持同侧对齐', () => {
     const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });

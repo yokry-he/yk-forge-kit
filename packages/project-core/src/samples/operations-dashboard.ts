@@ -515,6 +515,68 @@ export function createAdminRouter() {
   return router
 }
 `,
+  'src/composables/useNavEdge.ts': String.raw`import { ref } from 'vue'
+import config from '../template-config.json'
+import { useAdmin } from '../stores/admin'
+
+const key = ['ops:nav-edge',location.pathname,config.name,config.mode].join(':')
+const inset = 12
+
+export function useNavEdge(toggle:() => void) {
+  const admin = useAdmin()
+  const ratio = ref(.06)
+  try {
+    const raw = localStorage.getItem(key)
+    if (raw !== null) {
+      const saved = Number(raw)
+      if (raw.trim() && saved >= 0 && saved <= 1) ratio.value = saved
+      else admin.storageError = true
+    }
+  } catch { admin.storageError = true }
+
+  const dragging = ref(false)
+  let start: { id:number; x:number; y:number; ratio:number } | undefined
+  let moved = false
+  function down(event:PointerEvent) {
+    if (!event.isPrimary || event.button !== 0 || start) return
+    const button = event.currentTarget as HTMLElement
+    button.setPointerCapture(event.pointerId)
+    start = { id:event.pointerId, x:event.clientX, y:event.clientY, ratio:ratio.value }
+    moved = false
+  }
+  function move(event:PointerEvent) {
+    if (!start || event.pointerId !== start.id) return
+    const dy = event.clientY - start.y
+    if (!moved && Math.hypot(event.clientX - start.x,dy) <= 4) return
+    moved = true
+    dragging.value = true
+    const button = event.currentTarget as HTMLElement
+    const travel = (button.offsetParent?.clientHeight ?? 0) - button.offsetHeight - 2 * inset
+    if (travel > 0) ratio.value = Math.min(1,Math.max(0,start.ratio + dy / travel))
+  }
+  function up(event:PointerEvent) {
+    if (!start || event.pointerId !== start.id) return
+    move(event)
+    start = undefined
+    dragging.value = false
+    if (!moved) return
+    try { localStorage.setItem(key,String(ratio.value)) }
+    catch { admin.storageError = true }
+  }
+  function cancel(event:PointerEvent) {
+    if (!start || event.pointerId !== start.id) return
+    ratio.value = start.ratio
+    start = undefined
+    dragging.value = false
+    moved = true
+  }
+  function click(event:MouseEvent) {
+    // 捕获指针后，拖动结束也可能产生 click。键盘和辅助技术激活的 detail 为 0。
+    if (!moved || event.detail === 0) toggle()
+  }
+  return { ratio, inset, dragging, down, move, up, cancel, click }
+}
+`,
   'src/App.vue': String.raw`<script setup lang="ts">
 import { computed, ref, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
@@ -523,6 +585,7 @@ import enLocale from 'element-plus/es/locale/lang/en'
 import zhLocale from 'element-plus/es/locale/lang/zh-cn'
 import AppearanceButton from './components/AppearanceButton.vue'
 import IdentityMenu from './components/IdentityMenu.vue'
+import { useNavEdge } from './composables/useNavEdge'
 import { useAppearanceRuntime } from './composables/useAppearance'
 import { useLabels } from './composables/useLabels'
 import { mock, useAdmin } from './stores/admin'
@@ -533,21 +596,8 @@ const admin = useAdmin()
 const route = useRoute()
 const { tr,en,state,title,workspace } = useLabels()
 const mobile = ref(false)
-const navList = ref<HTMLElement>()
-const scrolling = ref(false)
-// 常规图标栏使用原生 data-hint。菜单超出可用高度时，将提示传送到滚动区外。
-watchEffect(cleanup => {
-  const list = navList.value
-  if (!list) return
-  const measure = () => { scrolling.value = list.scrollHeight > list.clientHeight }
-  const observer = new ResizeObserver(measure)
-  const mutations = new MutationObserver(measure)
-  observer.observe(list)
-  mutations.observe(list,{ childList:true })
-  measure()
-  cleanup(() => { observer.disconnect(); mutations.disconnect() })
-})
 const rail = computed(() => state.value.layout === 'rail')
+const edge = useNavEdge(() => { state.value.layout = rail.value ? 'sidebar' : 'rail' })
 const nav = computed(() => admin.permitted.filter(m => m.visible)
   .map(m => ({ path:m.path, title:title(m), icon:icons[m.icon] })))
 const current = computed(() => admin.permitted.find(m => m.path === route.path))
@@ -598,25 +648,28 @@ watchEffect(cleanup => {
           :aria-label="tr('打开导航','Open navigation')" @click="mobile = true" />
       </header>
       <nav class="ops-navigation" v-if="admin.authenticated && state.layout !== 'topnav'" :aria-label="tr('主导航','Main navigation')">
-        <el-button class="nav-edge-toggle" circle
+        <el-button class="nav-edge-toggle" circle :class="{ dragging:edge.dragging.value }"
+          :style="{ '--edge-ratio':edge.ratio.value, '--edge-inset':edge.inset + 'px' }"
+          @pointerdown="edge.down" @pointermove="edge.move" @pointerup="edge.up"
+          @pointercancel="edge.cancel" @lostpointercapture="edge.cancel" @click="edge.click"
           :aria-label="rail ? tr('展开导航','Expand navigation') : tr('折叠导航','Collapse navigation')"
-          :aria-expanded="!rail" @click="state.layout = rail ? 'sidebar' : 'rail'">
+          :aria-expanded="!rail">
           <svg class="nav-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
             <path d="M10 3.5 5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.8"
               stroke-linecap="round" stroke-linejoin="round" />
           </svg>
         </el-button>
-        <span class="nav-caption">{{ tr('工作空间', 'Workspace') }}</span>
-        <div ref="navList" class="nav-list" :class="{ scrolling }">
-          <el-tooltip v-for="item in nav" :key="item.path" :content="item.title" :disabled="!rail || !scrolling" placement="right" :show-after="80">
-            <router-link class="nav-entry" :to="item.path" :aria-label="item.title"
-              :data-hint="rail ? item.title : undefined">
+        <span v-if="!rail" class="nav-caption">{{ tr('工作空间', 'Workspace') }}</span>
+        <div class="nav-list">
+          <!-- 将提示传送到滚动区外，保留链接原生的 Enter 跳转。 -->
+          <el-tooltip v-for="item in nav" :key="item.path" :content="item.title" :disabled="!rail"
+            :trigger="['hover','focus']" :trigger-keys="[]" placement="right" :offset="32" :show-after="80">
+            <router-link class="nav-entry" :to="item.path" :aria-label="item.title">
               <el-icon class="nav-icon" :size="19"><component :is="item.icon" /></el-icon>
               <span class="nav-title">{{ item.title }}</span>
             </router-link>
           </el-tooltip>
         </div>
-        <IdentityMenu profile />
       </nav>
       <el-drawer v-model="mobile" :title="workspace" size="min(20rem,90%)" append-to-body>
         <nav id="nav-dialog">
@@ -639,7 +692,6 @@ watchEffect(cleanup => {
 import { ArrowDown } from '@element-plus/icons-vue'
 import { useAdmin } from '../stores/admin'
 import { useLabels } from '../composables/useLabels'
-defineProps<{ profile?:boolean }>()
 const admin = useAdmin()
 const { title,tr,roleName } = useLabels()
 function choose(id: string) {
@@ -648,14 +700,12 @@ function choose(id: string) {
 }
 </script>
 <template>
-  <div :class="profile ? 'ops-profile' : 'top-identity'">
+  <div class="top-identity">
     <el-dropdown trigger="click" :max-height="360" @command="choose">
       <button class="identity" :aria-label="tr('切换身份','Switch identity') + ' · ' + title(admin.role)">
         <span class="ops-avatar">{{ admin.user?.name.slice(0,2).toUpperCase() }}</span>
-        <span class="nav-title">{{ profile ? admin.user?.name : title(admin.role) }}
-          <small v-if="profile" class="identity-role">{{ title(admin.role) }}</small>
-        </span>
-        <el-icon v-if="!profile"><ArrowDown /></el-icon>
+        <span class="nav-title">{{ title(admin.role) }}</span>
+        <el-icon><ArrowDown /></el-icon>
       </button>
       <template #dropdown>
         <el-dropdown-menu>
@@ -1223,7 +1273,7 @@ function setDates(key:string,range:string[] | null) {
 `,
   'src/components/YkQueryBar.vue': String.raw`<script setup lang="ts">
 import { computed, onDeactivated, ref, watch } from 'vue'
-import { ArrowDown, ArrowUp, Search } from '@element-plus/icons-vue'
+import { ArrowDown, Search } from '@element-plus/icons-vue'
 import { useLabels } from '../composables/useLabels'
 import type { Criteria, Field } from './dataTable'
 import YkQueryFields from './YkQueryFields.vue'
@@ -1239,6 +1289,7 @@ const form = ref<HTMLFormElement>()
 const rowHeight = ref(0)
 const trigger = ref<HTMLElement>()
 const expanded = ref(false)
+const toggleLabel = computed(() => expanded.value ? tr('收起筛选','Collapse filters') : tr('更多筛选','More filters'))
 const extra = computed(() => props.filters.slice(props.defaultVisibleCount))
 const floating = computed(() => props.expandMode === 'popover' && extra.value.length > 0)
 const active = computed(() => props.filters.filter(f => applied.value[f.key]?.trim() || applied.value[f.key + '.end']))
@@ -1301,13 +1352,10 @@ function describe(field:Field) {
         <div class="actions yk-query-actions">
           <el-button type="primary" :icon="Search" native-type="submit">{{ tr('查询','Search') }}</el-button>
           <el-button @click="emit('reset')">{{ tr('重置','Reset') }}</el-button>
-          <el-button v-if="extra.length" text type="primary" :aria-expanded="expanded" @click="toggle">
-            <span class="yk-toggle-label">
-              <span class="yk-label-option" :class="{ hidden:expanded }">{{ tr('更多筛选','More filters') }}</span>
-              <span class="yk-label-option" :class="{ hidden:!expanded }">{{ tr('收起','Collapse') }}</span>
-            </span>
+          <el-button v-if="extra.length" class="yk-filter-toggle" circle :class="{ 'has-filters':count }"
+            :title="toggleLabel" :aria-label="toggleLabel" :aria-expanded="expanded" @click="toggle">
+            <el-icon class="yk-filter-chevron" :size="16" aria-hidden="true"><ArrowDown /></el-icon>
             <b class="yk-badge" v-if="count">+{{ count }}</b>
-            <el-icon><component :is="expanded ? ArrowUp : ArrowDown" /></el-icon>
           </el-button>
         </div>
       </YkQueryFields>
@@ -2803,7 +2851,7 @@ html:root {
   --side: 228px;
   --nav-motion: var(--duration) var(--ease);
   --header: 62px;
-  --ops-gutter: clamp(1rem,2.4vw,2.25rem);
+  --ops-gutter: 13px;
   scroll-padding-top:calc(var(--header) + 1rem);
   --gap: 1.25rem;
 }
@@ -2812,13 +2860,15 @@ html[data-density='spacious'] { --gap: 1.6rem; }
 html[data-layout='rail'] { --side: 72px; }
 html[data-layout='topnav'] { --side: 0px; }
 .operations {
-  padding-left:var(--side); font-variant-numeric:tabular-nums; font-size:.93rem;
+  --nav-space:calc(var(--side) + var(--ops-gutter));
+  padding-left:var(--nav-space); font-variant-numeric:tabular-nums; font-size:.93rem;
   transition:padding-left var(--nav-motion);
 }
+[data-layout='topnav'] .operations { --nav-space:0px; }
 .ops-navigation,.ops-card {
   background:var(--panel); backdrop-filter:var(--frost); border:1px solid var(--line);
 }
-.ops-header,.ops-brand,.nav-entry,.ops-profile,.section-heading,.environment,.ops-link,.filters,.legend-item {
+.ops-header,.ops-brand,.nav-entry,.section-heading,.environment,.ops-link,.filters,.legend-item {
   display:flex; align-items:center; gap:.75rem;
 }
 .ops-header {
@@ -2833,7 +2883,7 @@ html[data-layout='topnav'] { --side: 0px; }
   width:var(--side); padding:0 19px; gap:.45rem; font-weight:750; font-size:1.18rem; min-width:0;
   transition:width var(--nav-motion),gap var(--nav-motion);
 }
-.brand-title,.nav-caption,.nav-title {
+.brand-title,.nav-title {
   white-space:nowrap; overflow:hidden; max-width:228px; opacity:1;
   transition:max-width var(--nav-motion),opacity var(--nav-motion);
 }
@@ -2842,25 +2892,50 @@ html[data-layout='topnav'] { --side: 0px; }
 .environment { color:var(--muted); font-size:.82rem; margin-left:auto; margin-right:.5rem; gap:.5rem; white-space:nowrap; }
 .live-indicator { background:#10b889; height:8px; width:8px; border-radius:50%; box-shadow:0 0 0 4px #10b8891f; }
 .ops-header .mobile-nav { display:none; }
-.ops-navigation {
-  position:fixed; top:var(--header); bottom:0; left:0; width:var(--side); z-index:15;
-  /* 右侧边框占 1px，图标栏保留居中的 44px 点击区。 */
-  display:flex; flex-direction:column; gap:.4rem; padding:1.7rem 13px 1.7rem 14px; border-width:0 1px 0 0;
+.operations > .ops-navigation {
+  position:fixed; top:calc(var(--header) + var(--ops-gutter)); left:var(--ops-gutter); z-index:15;
+  width:var(--side); min-height:54px; max-height:calc(100dvh - var(--header) - 2 * var(--ops-gutter));
+  display:flex; flex-direction:column; gap:.75rem; padding:13px; border-radius:16px;
+  box-shadow:0 10px 28px -10px #10142724,0 2px 6px #1014270a;
   overflow:visible; transition:width var(--nav-motion);
 }
-.ops-navigation .nav-edge-toggle {
-  position:absolute; right:-14px; top:18px; z-index:20;
-  width:28px; height:28px; padding:0; border-radius:999px; border:1px solid var(--line);
-  background:var(--surface); color:var(--muted); box-shadow:0 2px 6px #10142714,0 1px 2px #1014270a;
-  transition:background-color var(--nav-motion),border-color var(--nav-motion),color var(--nav-motion);
+.nav-caption { flex:none; white-space:nowrap; overflow:hidden; font-size:.8rem; color:var(--muted); margin:.35rem 1rem 0; }
+.nav-list {
+  display:flex; flex-direction:column; gap:.38rem; min-height:0;
+  overflow-y:auto; overflow-x:hidden; scrollbar-width:thin; overscroll-behavior:contain;
 }
-.nav-edge-toggle:is(:hover,:focus-visible) {
-  border-color:var(--yk-primary); color:var(--brand); background:var(--tint);
+.nav-list .nav-entry:focus-visible { outline-offset:-3px; }
+.ops-navigation .nav-edge-toggle {
+  --edge-size:28px;
+  /* 百分比取自侧栏内高，菜单或视口改变时自动按可移动距离重新定位。 */
+  position:absolute; right:-15px; z-index:20;
+  top:calc(var(--edge-inset) + var(--edge-ratio) * (100% - var(--edge-size) - 2 * var(--edge-inset)));
+  width:var(--edge-size); height:var(--edge-size); padding:0; border-radius:50%;
+  cursor:grab; touch-action:none; user-select:none; overflow:hidden;
+  color:white; border:1px solid var(--surface);
+  background:linear-gradient(135deg,var(--yk-primary),var(--fill) 52%,color-mix(in srgb,var(--yk-secondary) 80%,var(--fill)));
+  box-shadow:0 2px 7px color-mix(in srgb,var(--yk-primary) 32%,transparent);
+  transition:transform var(--nav-motion),box-shadow var(--nav-motion);
+}
+.nav-edge-toggle:is(:hover,:focus-visible,.dragging) {
+  box-shadow:0 0 0 4px color-mix(in srgb,var(--yk-primary) 14%,transparent),
+    0 3px 13px color-mix(in srgb,var(--yk-secondary) 48%,transparent);
 }
 .nav-edge-toggle:focus-visible { outline:2px solid var(--brand); outline-offset:3px; }
+.nav-edge-toggle:is(:active,.dragging) { cursor:grabbing; }
 .nav-chevron { transition:transform var(--nav-motion); }
 .nav-edge-toggle[aria-expanded='false'] .nav-chevron { transform:rotate(180deg); }
-.nav-caption { font-size:.8rem; color:var(--muted); margin:0 1rem .4rem; }
+@media (prefers-reduced-motion:no-preference) {
+  html:not([data-motion='reduced']) .nav-edge-toggle:is(:hover,:focus-visible) { transform:scale(1.09); }
+  html:not([data-motion='reduced']) .nav-edge-toggle:active { transform:scale(.92); }
+  html:not([data-motion='reduced']) .nav-edge-toggle.dragging { transform:scale(1.12); }
+  html:not([data-motion='reduced']) .nav-edge-toggle:is(:hover,:focus-visible,.dragging)::after {
+    content:''; position:absolute; inset:0; pointer-events:none;
+    background:linear-gradient(110deg,transparent 30%,#fff6,transparent 70%);
+    animation:nav-shimmer 560ms ease-out both;
+  }
+}
+@keyframes nav-shimmer { from { transform:translateX(-100%); } to { transform:translateX(100%); } }
 .nav-entry {
   position:relative; border-radius:var(--radius); min-height:44px; padding:.55rem 1rem; color:var(--muted); font-weight:550;
   transition:background var(--duration) var(--ease),color var(--duration) var(--ease),
@@ -2868,40 +2943,25 @@ html[data-layout='topnav'] { --side: 0px; }
 }
 .nav-icon,.ops-avatar { flex:none; }
 .nav-entry:hover,.nav-entry[aria-current] { background:var(--tint); color:var(--brand); }
-.ops-profile {
-  margin-top:auto; padding:1.2rem .55rem 0; border-top:1px solid var(--line);
-  transition:padding-inline var(--nav-motion),gap var(--nav-motion);
-}
 .ops-avatar {
   display:grid; place-items:center; width:36px; height:36px; border-radius:50%;
   font-size:.82rem; font-weight:700; color:var(--brand); background:var(--tint);
 }
 @media (width > 1000px) and (height > 500px) {
-  [data-layout='rail'] :is(.nav-caption,.brand-title,.nav-title) { max-width:0; opacity:0; }
-  [data-layout='rail'] :is(.ops-brand,.nav-entry,.ops-profile) { gap:0; }
-  [data-layout='rail'] .nav-entry { padding-inline:12.5px; }
-  [data-layout='rail'] .ops-profile { padding-inline:4px; }
-}
-.nav-entry[data-hint]::after {
-  inset:50% auto auto calc(100% + 12px); transform:translateY(-50%) translateX(-5px);
-  width:max-content; border:1px solid var(--line); border-radius:999px;
-  color:color-mix(in srgb,var(--ink) 65%,var(--brand)); background:var(--tint);
-  box-shadow:0 4px 14px #1014271a,0 1px 3px #1014270d;
-}
-.nav-entry[data-hint]:is(:hover,:focus-visible)::after {
-  transform:translateY(-50%);
-  transition:opacity var(--nav-motion),transform var(--nav-motion);
+  [data-layout='rail'] :is(.brand-title,.nav-title) { max-width:0; opacity:0; }
+  [data-layout='rail'] :is(.ops-brand,.nav-entry) { gap:0; }
+  [data-layout='rail'] .nav-list .nav-entry { padding-inline:0; justify-content:center; }
 }
 .ops-header .ops-navigation {
-  position:static; flex-direction:row; align-items:center; gap:4px; min-width:0;
+  display:flex; align-items:center; gap:4px; min-width:0;
   overflow-x:auto; scrollbar-width:thin; width:auto; padding:6px; border:0;
   background:none; backdrop-filter:none;
 }
 .ops-header .nav-entry { min-height:0; height:32px; padding:0 12px; font-size:.875rem; font-weight:500; white-space:nowrap; }
 .ops-header .nav-entry:hover:not([aria-current]) { background:color-mix(in srgb,var(--ink) 5%,transparent); }
 .ops-main {
-  padding:1.15rem var(--ops-gutter) 3rem; max-width:var(--yk-content); margin:auto;
-  display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap);
+  padding:1.15rem var(--ops-gutter) 3rem; max-width:none;
+  display:grid; grid-template-columns:minmax(0,1fr); gap:8px;
 }
 .section-heading { justify-content:space-between; }
 .ops-title,.ops-heading { margin:0; line-height:1.4; font-weight:700; }
@@ -2998,7 +3058,7 @@ html[data-layout='topnav'] { --side: 0px; }
 @media (max-width:1000px),(max-height:500px) {
   .operations { padding-left:0; }
   .ops-header .mobile-nav { display:flex; padding:0; }
-  .ops-navigation,.ops-header .ops-navigation { display:none; }
+  .operations > .ops-navigation,.ops-header .ops-navigation { display:none; }
   .ops-header .ops-brand { width:auto; padding:0 0 0 1rem; }
 }
 @media (max-width:600px) {
@@ -3036,18 +3096,12 @@ html:root {
   --el-button-hover-bg-color:color-mix(in srgb,var(--fill) 90%,black);
   --el-button-hover-border-color:var(--el-button-hover-bg-color);
 }
-.nav-list { display:flex; flex-direction:column; gap:.38rem; min-height:0; scrollbar-width:none; }
-.nav-list.scrolling { overflow-y:auto; }
-.nav-list::-webkit-scrollbar { display:none; }
-/* 可滚动的图标栏通过 Element Plus 的传送弹层显示提示，避免被滚动边界裁剪。 */
-.nav-list.scrolling .nav-entry[data-hint]::after { content:none; }
 .nav-title,.tab-label { text-overflow:ellipsis; }
 .ops-brand { flex:none; }
 .nav-entry { flex:none; }
 .crumbs { color:var(--muted); font-size:.86rem; overflow:hidden; white-space:nowrap; text-overflow:ellipsis; }
 .separator { padding:0 .6rem; opacity:.6; }
 .identity { display:flex; align-items:center; gap:.55rem; font-weight:600; text-align:left; max-width:100%; color:var(--ink); }
-.identity-role { display:block; margin-top:.24rem; color:var(--muted); font-weight:400; }
 .identity .nav-title { max-width:128px; }
 .top-identity { flex:none; }
 .signed-out { --side:228px; }
@@ -3061,7 +3115,7 @@ html:root {
 .actions,.workspace-bar,.tabs,.tab,.kpi-head,.segment { display:flex; align-items:center; gap:.55rem; }
 .actions { flex-wrap:wrap; }
 :is(.actions,.filters,.pair,.stack) > .el-button + .el-button { margin-left:0; }
-.workspace-bar { min-width:0; border-bottom:1px solid var(--line); padding-bottom:.85rem; }
+.workspace-bar { min-width:0; border-bottom:0; padding-bottom:0; }
 .tabs { margin-right:auto; min-width:0; overflow:auto; scrollbar-width:thin; }
 .tab { flex:none; padding:3px 4px 3px .75rem; color:var(--muted); border:1px solid var(--line); border-radius:var(--radius); font-size:.84rem; background:var(--panel); }
 .tab.active { color:var(--brand); background:var(--tint); border-color:color-mix(in srgb,var(--brand) 24%,transparent); }
@@ -3111,10 +3165,11 @@ html:root {
 .share { margin-left:auto; font-size:.8rem; }
 .funnel { width:100%; height:1.6rem; display:block; margin-top:.45rem; }
 @media (width > 1000px) and (height > 500px) {
-  [data-layout='rail'] .ops-profile .identity { gap:0; }
   [data-layout='rail'] .top-identity .nav-title { max-width:128px; opacity:1; }
   /* 顶栏跨过左侧导航占位，折叠动画与正文保持同步。 */
-  .operations .ops-header { margin-left:calc(-1 * var(--side)); transition:margin-left var(--nav-motion); }
+  .operations .ops-header { margin-left:calc(-1 * var(--nav-space)); transition:margin-left var(--nav-motion); }
+  /* 侧栏按钮向外伸出约 14px，首个标签和卡片再留 10px 净距。 */
+  .ops-navigation ~ .ops-main:not(:has(> .content-fullscreen)) { padding-left:24px; }
   [data-layout='topnav'] .ops-header { padding-inline:calc(max(0px,(100% - var(--yk-content)) / 2) + var(--ops-gutter)); }
   [data-layout='topnav'] .ops-brand { width:auto; max-width:16%; padding:0; }
   .signed-out .brand-title { max-width:160px; opacity:1; }
@@ -3142,9 +3197,8 @@ html:root {
   .tick:nth-of-type(even):not(:last-of-type) { display:none; }
 }
 
-.operations:has(.workspace-bar.content-fullscreen) { --side:0px; --header:0px; }
+.operations:has(.workspace-bar.content-fullscreen) { --nav-space:0px; --header:0px; }
 .operations:has(.workspace-bar.content-fullscreen) > :is(.ops-header,.ops-navigation) { display:none; }
-.operations:has(.workspace-bar.content-fullscreen) .ops-main { max-width:none; }
 .workspace-bar { flex:none; }
 .workspace-bar > .el-button + .el-button { margin-left:0; }
 .tabs { overscroll-behavior-x:contain; }
@@ -3166,7 +3220,7 @@ html:root {
 /* 只有填充型列表接管剩余高度，普通路由和 auto 模式延续文档滚动。 */
 .ops-main:has(> .yk-fill) {
   display:flex; flex-direction:column; min-height:0; height:calc(100dvh - var(--header));
-  padding-block:1rem; gap:1rem;
+  padding-block:1rem;
 }
 .yk-table {
   --table-pad-y:var(--card-padding);
@@ -3223,7 +3277,7 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 }
 .yk-field { display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:.32rem; }
 .yk-field-label { color:var(--muted); font-size:.8rem; font-weight:550; }
-.yk-field .el-input,.yk-query-actions .el-button { min-height:2.25rem; }
+.yk-field .el-input { min-height:2.25rem; }
 .yk-field .yk-trigger { overflow:hidden; text-align:left; white-space:normal; line-height:1.3; }
 .yk-field .yk-list { max-width:100%; }
 .yk-range { display:grid; min-width:0; align-items:center; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:.3rem; color:var(--muted); }
@@ -3238,16 +3292,24 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
   grid-column:-2 / -1; justify-self:end; align-self:end; justify-content:flex-end;
   width:max-content; max-width:100%; gap:.35rem;
 }
-.yk-query-actions .el-button { padding-inline:.6rem; }
-.yk-query-actions .el-button.is-text { padding-inline:.3rem; }
+.yk-query-actions .el-button { height:34px; padding-inline:.6rem; }
 /* 独占新行时，按钮可向左利用整行空间，避免在窄列中折行。 */
 @container (width > 610px) {
   .yk-full-rows .yk-query-actions { max-width:100cqi; }
 }
-.yk-toggle-label { display:grid; }
-.yk-label-option { grid-area:1 / 1; }
-.yk-label-option.hidden { visibility:hidden; }
-.yk-badge { background:var(--tint); padding:3px 5px; margin-inline:.25rem; border-radius:var(--radius); }
+.yk-query-actions .yk-filter-toggle.el-button {
+  position:relative; flex:none; width:34px; padding:0; border-radius:9999px; color:var(--brand);
+}
+.yk-filter-toggle:is(.has-filters,[aria-expanded='true']) {
+  background:var(--tint); border-color:color-mix(in srgb,var(--brand) 45%,var(--line));
+}
+.yk-filter-chevron { transition:transform var(--nav-motion); }
+.yk-filter-toggle[aria-expanded='true'] .yk-filter-chevron { transform:rotate(180deg); }
+.yk-badge {
+  position:absolute; top:-5px; right:-6px; min-width:16px; padding:0 3px; border-radius:9999px;
+  background:var(--fill); color:white; box-shadow:0 0 0 1px var(--surface);
+  font-size:10px; line-height:16px; font-weight:650; pointer-events:none;
+}
 .yk-panel-actions { margin-top:1.1rem; justify-content:flex-end; }
 .yk-chips:not(:empty) { margin-top:.75rem; }
 .yk-chips .el-tag { flex:none; height:26px; }
@@ -3340,7 +3402,7 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
   .yk-query .yk-field-label { position:absolute; clip-path:inset(50%); }
 }
 @media (max-height:620px),(max-width:760px) {
-  .ops-main:has(> .yk-fill) { padding-block:.65rem; gap:.55rem; }
+  .ops-main:has(> .yk-fill) { padding-block:.65rem; }
   .yk-table { --card-padding:.72rem; padding-bottom:var(--table-pad-y); gap:.6rem; }
   .yk-toolbar { gap:.4rem; }
   .yk-tools { gap:0; }
@@ -3361,8 +3423,7 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 }
 @media (max-height:520px) {
   .operations:has(.yk-fill):not(:has(.content-fullscreen)) { --header:46px; }
-  .ops-main:has(> .yk-fill) { padding-block:.3rem; gap:.3rem; }
-  .ops-main:has(> .yk-fill) .workspace-bar { padding-bottom:.3rem; }
+  .ops-main:has(> .yk-fill) { padding-block:.3rem; }
   .yk-toolbar .ops-note { display:none; }
   .yk-table .yk-heading,.yk-table .yk-head .yk-mini { height:34px; padding-block:.16rem; }
   .yk-table .yk-cell { padding-block:.25rem; }
@@ -3385,14 +3446,14 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 - src/router/index.ts 只注册当前身份允许的页面。菜单隐藏保留直达能力。更改角色权限会更新路由和操作；删除角色前请转移成员。新增页面后在角色矩阵中勾选对应权限。内置视图还会校验其基础权限。KPI 页读取概览数据，表格、表单和公告按菜单 ID 保存记录。
 - mock 使用本地订单。订单可收款、发货、完成或退款。模板允许导出并具有 orders:export 时，CSV 导出当前选择或全部筛选结果。
 - live 通过 src/api/operations.ts 匿名读取 GET /operations。返回 orders 数组（唯一 id、customer、数值 amount、status，可选 channel 和 ISO 时间 createdAt）和 users 客户数组（id、name、email）。客户与管理账户分开。接口订单只读，趋势只统计有时间的订单。净收入排除待处理和已退款订单。
-- 侧栏右边缘可切换 72px 图标栏。右上角外观面板可切换主题、布局、语言与动效，偏好独立保存。
+- 点击悬浮侧栏右侧按钮或聚焦后按 Enter、空格，可切换 72px 图标栏。上下拖动按钮可调整位置，松开后在本机保存相对位置。右上角外观面板可切换主题、布局、语言与动效，偏好独立保存。
 
 ## 标签与列表
 
 - 右键标签或按 Shift+F10 打开菜单。中键关闭未固定的标签，至少保留一个。固定项按身份保存，刷新只重建目标页面。Esc 先关闭浮层，再退出表格或内容区全屏。
 - 订单、用户、角色和审计使用 src/components/YkDataTable.vue。字段与列定义见 dataTable.ts，行必须有唯一字符串 id。heightMode 默认 fill，嵌入普通页面可设为 auto。expandMode 默认 popover，也支持 inline。区间上限使用字段名加 .end，日期按本地自然日筛选。
 - 日期面板只在输入框上方或下方打开。居中时两侧至少留出 16px，否则与靠近视口一侧的输入框边缘对齐。对齐后仍越界时，优先让面板留在视口内。
-- 查询条件与列筛选取交集，行选择限当前页。列设置按 tableKey 本地保存，支持拖动或按钮调整顺序，至少保留一列。窄屏空间不足时仅操作列保持固定，可用 compactWidth 指定表格可视宽度小于 600px 时的列宽。
+- 点击重置旁的圆形箭头展开或收起更多筛选，角标表示已应用的额外筛选项数。查询条件与列筛选取交集，行选择限当前页。列设置按 tableKey 本地保存，支持拖动或按钮调整顺序，至少保留一列。窄屏空间不足时仅操作列保持固定，可用 compactWidth 指定表格可视宽度小于 600px 时的列宽。
 - Column.kind 同时决定表头、排序与筛选控件和单元格的对齐。text（默认）及 time 靠左，金额、计数和百分比用 number 靠右，time 和 number 使用等宽数字。status、switch、selection、index、expand、icon、avatar 居中。actions 固定在最右侧，表头和按钮均左对齐，key 为 actions 时可省略 kind。
 - 操作列按表头和当前页最宽可见按钮组自动定宽，测量前使用 width 或 compactWidth。宽屏剩余空间分给普通列。
 - 操作列使用 YkRowActions，传入含唯一 key、label、run 的 RowAction 数组。先按 visible 和 permission 过滤，再按 view、workflow（默认）、danger 排列。前三项直接显示，其余从“更多操作”打开，方向键选择，Esc 关闭。danger 必须确认，可通过 confirm 指定提示语。确认框箭头指向触发按钮，从菜单发起时指向“更多操作”。
