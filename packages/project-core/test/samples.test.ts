@@ -70,6 +70,19 @@ describe('six official compositions', () => {
       }
     });
   }
+  it('keeps the operations layout toggle on the navigation edge with accessible rail hints', () => {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const app = files['src/App.vue']!;
+    const navigation = app.match(/<nav class="ops-navigation"[\s\S]*?<\/nav>/)?.[0];
+    expect(app).not.toContain('fold-nav');
+    expect(navigation).toContain('class="nav-edge-toggle"');
+    expect(navigation).toContain(':aria-expanded="!rail"');
+    expect(navigation).toContain("state.layout = rail ? 'sidebar' : 'rail'");
+    expect(navigation).toContain(':aria-label="item.title"');
+    expect(navigation).toContain(':data-hint="rail ? item.title : undefined"');
+    expect(files['src/style.css']).toMatch(/\.ops-navigation\s*\{[^}]*overflow:\s*visible/);
+    expect(files['src/style.css']).toContain('.nav-entry[data-hint]:is(:hover,:focus-visible)::after');
+  });
   it('switches the operations adapter between isolated demo data and validated live responses', async () => {
     const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
     const config = JSON.parse(files['src/template-config.json']!);

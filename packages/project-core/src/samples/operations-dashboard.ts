@@ -8,7 +8,7 @@ export const files: Record<string, string> = {
   "forgekit.template.json": "{\n  \"schemaVersion\": 1,\n  \"variables\": {\n    \"app.name\": {\n      \"label\": \"应用名称\",\n      \"default\": \"运营工作台\"\n    },\n    \"api.baseUrl\": {\n      \"label\": \"接口地址\",\n      \"default\": \"https://api.example.com\",\n      \"validation\": {\n        \"format\": \"http-url\"\n      }\n    },\n    \"api.mode\": {\n      \"label\": \"接口模式\",\n      \"default\": \"mock\",\n      \"type\": \"enum\",\n      \"options\": [\n        \"mock\",\n        \"live\"\n      ]\n    },\n    \"table.pageSize\": {\n      \"label\": \"每页条数\",\n      \"default\": 20,\n      \"type\": \"number\",\n      \"validation\": {\n        \"min\": 1,\n        \"max\": 100,\n        \"integer\": true\n      }\n    },\n    \"features.export\": {\n      \"label\": \"允许导出\",\n      \"default\": false,\n      \"type\": \"boolean\"\n    }\n  }\n}",
   'src/App.vue': String.raw`<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, watch } from 'vue'
-import { ArrowRight, Download, Fold, Expand, Grid, List, Menu, Refresh, Search, Setting, User } from '@element-plus/icons-vue'
+import { ArrowRight, Download, Grid, List, Menu, Refresh, Search, Setting, User } from '@element-plus/icons-vue'
 import enLocale from 'element-plus/es/locale/lang/en'
 import zhLocale from 'element-plus/es/locale/lang/zh-cn'
 import AppearanceButton from './components/AppearanceButton.vue'
@@ -108,9 +108,6 @@ onBeforeUnmount(() => {
           </svg>
           <span class="brand-title">{{ name }}</span>
         </a>
-        <el-button v-if="state.layout !== 'topnav'" class="fold-nav" text :icon="rail ? Expand : Fold"
-          :aria-label="rail ? tr('展开导航','Expand navigation') : tr('折叠导航','Collapse navigation')"
-          @click="state.layout = rail ? 'sidebar' : 'rail'" />
         <span class="environment"><i class="live-indicator"></i>{{ demo ? tr('演示环境', 'Demo') : tr('实时接口', 'Live') }}</span>
         <AppearanceButton />
         <el-button class="mobile-nav" :icon="Menu" :aria-expanded="mobile" aria-controls="nav-dialog"
@@ -118,11 +115,19 @@ onBeforeUnmount(() => {
       </header>
 
       <nav class="ops-navigation" :aria-label="tr('主导航','Main navigation')">
+        <el-button v-if="state.layout !== 'topnav'" class="nav-edge-toggle" circle
+          :aria-label="rail ? tr('展开导航','Expand navigation') : tr('折叠导航','Collapse navigation')"
+          :aria-expanded="!rail" @click="state.layout = rail ? 'sidebar' : 'rail'">
+          <svg class="nav-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
+            <path d="M10 3.5 5.5 8 10 12.5" fill="none" stroke="currentColor" stroke-width="1.8"
+              stroke-linecap="round" stroke-linejoin="round" />
+          </svg>
+        </el-button>
         <span class="nav-caption">{{ tr('工作空间', 'Workspace') }}</span>
         <a v-for="item in nav" :key="item.path" class="nav-entry" :href="'#' + item.path"
           :aria-label="item.title" :aria-current="item.path === current.path ? 'page' : undefined"
           :data-hint="rail ? item.title : undefined">
-          <el-icon :size="19"><component :is="item.icon" /></el-icon><span class="nav-title">{{ item.title }}</span>
+          <el-icon class="nav-icon" :size="19"><component :is="item.icon" /></el-icon><span class="nav-title">{{ item.title }}</span>
         </a>
         <div class="ops-profile">
           <span class="ops-avatar">OP</span>
@@ -327,6 +332,7 @@ html:root {
   --series2: #f8a641;
   --series3: #e774a4;
   --side: 228px;
+  --nav-motion: var(--duration) var(--ease);
   --header: 68px;
   --gap: 1.25rem;
 }
@@ -334,7 +340,10 @@ html[data-density='compact'] { --gap: .85rem; }
 html[data-density='spacious'] { --gap: 1.6rem; }
 html[data-layout='rail'] { --side: 72px; }
 html[data-layout='topnav'] { --side: 0px; }
-.operations { padding: var(--header) 0 0 var(--side); font-variant-numeric: tabular-nums; font-size: .93rem; }
+.operations {
+  padding: var(--header) 0 0 var(--side); font-variant-numeric: tabular-nums; font-size: .93rem;
+  transition:padding-left var(--nav-motion);
+}
 .ops-header,.ops-navigation,.ops-card {
   background:var(--panel); backdrop-filter:var(--frost); border:1px solid var(--line);
 }
@@ -345,31 +354,69 @@ html[data-layout='topnav'] { --side: 0px; }
   position:fixed; inset:0 0 auto; height:var(--header); z-index:5; border-width:0 0 1px;
   padding-right:clamp(1rem,2.4vw,2.25rem);
 }
-.ops-brand { width:var(--side); padding:0 1.25rem; gap:.45rem; font-weight:750; font-size:1.18rem; min-width:0; }
-.brand-title { white-space:nowrap; text-overflow:ellipsis; overflow:hidden; }
+.ops-brand {
+  width:var(--side); padding:0 19px; gap:.45rem; font-weight:750; font-size:1.18rem; min-width:0;
+  transition:width var(--nav-motion),gap var(--nav-motion);
+}
+.brand-title,.nav-caption,.nav-title {
+  white-space:nowrap; overflow:hidden; max-width:228px; opacity:1;
+  transition:max-width var(--nav-motion),opacity var(--nav-motion);
+}
+.brand-title { text-overflow:ellipsis; }
 .ops-mark { width:34px; height:34px; flex:none; color:var(--yk-primary); }
 .environment { color:var(--muted); font-size:.82rem; margin-left:auto; margin-right:.5rem; gap:.5rem; white-space:nowrap; }
 .live-indicator { background:#10b889; height:8px; width:8px; border-radius:50%; box-shadow:0 0 0 4px #10b8891f; }
 .ops-header .mobile-nav { display:none; }
 .ops-navigation {
   position:fixed; top:var(--header); bottom:0; left:0; width:var(--side); z-index:6;
-  display:flex; flex-direction:column; gap:.4rem; padding:1.7rem .9rem; border-width:0 1px 0 0;
+  /* 右侧边框占 1px，图标栏保留居中的 44px 点击区。 */
+  display:flex; flex-direction:column; gap:.4rem; padding:1.7rem 13px 1.7rem 14px; border-width:0 1px 0 0;
+  overflow:visible; transition:width var(--nav-motion);
 }
+.ops-navigation .nav-edge-toggle {
+  position:absolute; right:-14px; top:18px; z-index:20;
+  width:28px; height:28px; padding:0; border-radius:999px; border:1px solid var(--line);
+  background:var(--surface); color:var(--muted); box-shadow:0 2px 6px #10142714,0 1px 2px #1014270a;
+  transition:background-color var(--nav-motion),border-color var(--nav-motion),color var(--nav-motion);
+}
+.nav-edge-toggle:is(:hover,:focus-visible) {
+  border-color:var(--yk-primary); color:var(--brand); background:var(--tint);
+}
+.nav-edge-toggle:focus-visible { outline:2px solid var(--brand); outline-offset:3px; }
+.nav-chevron { transition:transform var(--nav-motion); }
+.nav-edge-toggle[aria-expanded='false'] .nav-chevron { transform:rotate(180deg); }
 .nav-caption { font-size:.8rem; color:var(--muted); margin:0 1rem .4rem; }
 .nav-entry {
-  border-radius:var(--radius); min-height:44px; padding:.55rem 1rem; color:var(--muted); font-weight:550;
-  transition:background var(--duration) var(--ease),color var(--duration) var(--ease);
+  position:relative; border-radius:var(--radius); min-height:44px; padding:.55rem 1rem; color:var(--muted); font-weight:550;
+  transition:background var(--duration) var(--ease),color var(--duration) var(--ease),
+    padding-inline var(--nav-motion),gap var(--nav-motion);
 }
+.nav-icon,.ops-avatar { flex:none; }
 .nav-entry:hover,.nav-entry[aria-current] { background:var(--tint); color:var(--brand); }
-.ops-profile { margin-top:auto; padding:1.2rem .55rem 0; border-top:1px solid var(--line); }
+.ops-profile {
+  margin-top:auto; padding:1.2rem .55rem 0; border-top:1px solid var(--line);
+  transition:padding-inline var(--nav-motion),gap var(--nav-motion);
+}
 .ops-avatar {
   display:grid; place-items:center; width:36px; height:36px; border-radius:50%;
   font-size:.82rem; font-weight:700; color:var(--brand); background:var(--tint);
 }
-[data-layout='rail'] :is(.nav-caption,.brand-title,.nav-title) { display:none; }
-[data-layout='rail'] .nav-entry { padding:0; justify-content:center; }
-.nav-entry[data-hint]::after { inset:5px auto auto calc(100% + .6rem); white-space:nowrap; }
-[data-layout='rail'] .ops-profile { padding-inline:0; justify-content:center; }
+@media (width > 1000px) and (height > 500px) {
+  [data-layout='rail'] :is(.nav-caption,.brand-title,.nav-title) { max-width:0; opacity:0; }
+  [data-layout='rail'] :is(.ops-brand,.nav-entry,.ops-profile) { gap:0; }
+  [data-layout='rail'] .nav-entry { padding-inline:12.5px; }
+  [data-layout='rail'] .ops-profile { padding-inline:4px; }
+}
+.nav-entry[data-hint]::after {
+  inset:50% auto auto calc(100% + 12px); transform:translateY(-50%) translateX(-5px);
+  width:max-content; border:1px solid var(--line); border-radius:999px;
+  color:color-mix(in srgb,var(--ink) 65%,var(--brand)); background:var(--tint);
+  box-shadow:0 4px 14px #1014271a,0 1px 3px #1014270d;
+}
+.nav-entry[data-hint]:is(:hover,:focus-visible)::after {
+  transform:translateY(-50%);
+  transition:opacity var(--nav-motion),transform var(--nav-motion);
+}
 [data-layout='topnav'] .ops-brand { width:210px; }
 [data-layout='topnav'] .ops-navigation {
   flex-direction:row; align-items:center; inset:0 auto auto 210px; height:calc(var(--header) - 1px);
@@ -478,9 +525,8 @@ html[data-layout='topnav'] { --side: 0px; }
 @media (max-width:1000px),(max-height:500px) {
   .operations { padding-left:0; }
   .ops-header .mobile-nav { display:flex; width:42px; height:42px; }
-  .ops-navigation,.ops-header .fold-nav,[data-layout='topnav'] .ops-navigation { display:none; }
+  .ops-navigation,[data-layout='topnav'] .ops-navigation { display:none; }
   .ops-header .ops-brand { width:auto; padding:0 0 0 1rem; }
-  [data-layout='rail'] .ops-header .brand-title { display:block; }
 }
 @media (max-width:600px) {
   .operations { --gap:.85rem; }
@@ -504,5 +550,5 @@ html[data-layout='topnav'] { --side: 0px; }
   .ops-main { padding-inline:.6rem; }
 }
 `,
-  'README.md': '# 运营工作台\n\n运行 `pnpm install`、`pnpm dev`，使用 `pnpm build` 执行类型检查并构建。\n\n应用从 src/App.vue 进入，按 URL 哈希切换概览、订单、用户与会话设置。概览按订单金额降序显示前 16 笔，点击柱子查看匹配订单。外观与语言在本机保存。\n\nsrc/template-config.json 仅供公开配置使用。mock 模式直接展示内存数据。live 模式通过 src/api/operations.ts 读取 GET /operations，预期 orders 与 users 两个数组。没有身份验证。允许导出时，可将筛选后的全部订单导出为 JSON。\n'
+  'README.md': '# 运营工作台\n\n运行 `pnpm install`、`pnpm dev`，使用 `pnpm build` 执行类型检查并构建。\n\n应用从 src/App.vue 进入，按 URL 哈希切换概览、订单、用户与会话设置。概览按订单金额降序显示前 16 笔，点击柱子查看匹配订单。桌面端可点击侧栏右边缘的箭头切换到 72px 图标栏，悬停或用键盘聚焦图标即可查看导航名称。布局、外观与语言在本机保存。\n\nsrc/template-config.json 仅供公开配置使用。mock 模式直接展示内存数据。live 模式通过 src/api/operations.ts 读取 GET /operations，预期 orders 与 users 两个数组。没有身份验证。允许导出时，可将筛选后的全部订单导出为 JSON。\n'
 };
