@@ -8,11 +8,20 @@ import { clearSession, oidcEnabled } from '../auth/session';
 import { useBuildProjectAccess } from '../composables/useBuildProjectAccess';
 import BuildStatusBadge from '../components/builds/BuildStatusBadge.vue';
 import BuildTriggerForm from '../components/builds/BuildTriggerForm.vue';
+import SlidingTabs from '../components/SlidingTabs.vue';
 
 const route = useRoute();
 const router = useRouter();
 
 const slug = computed(() => route.params.slug as string);
+const statusFilter = ref('all');
+const openBuildId = ref('');
+const statusTabs = [
+  { id: 'all', label: '全部' },
+  { id: 'running', label: '进行中' },
+  { id: 'succeeded', label: '已完成' },
+  { id: 'failed', label: '未完成' },
+];
 const {
   project,
   loading: accessLoading,
@@ -22,6 +31,12 @@ const {
 } = useBuildProjectAccess(slug);
 
 const builds = ref<Build[]>([]);
+const filteredBuilds = computed(() => builds.value.filter((build) => {
+  if (statusFilter.value === 'running') return ['queued', 'running', 'uploading'].includes(build.status);
+  if (statusFilter.value === 'succeeded') return build.status === 'succeeded';
+  if (statusFilter.value === 'failed') return ['failed', 'timed_out', 'cancelled'].includes(build.status);
+  return true;
+}));
 const loadingBuilds = ref(false);
 const loadingMore = ref(false);
 const buildError = ref('');
@@ -306,6 +321,7 @@ onUnmounted(() => {
 
       <section>
         <h2>构建记录</h2>
+        <SlidingTabs v-model="statusFilter" :tabs="statusTabs" label="构建状态筛选" />
 
         <p v-if="loadingBuilds" class="state-card" role="status">正在加载构建记录...</p>
 
@@ -326,10 +342,11 @@ onUnmounted(() => {
               </tr>
             </thead>
             <tbody>
-              <tr v-if="builds.length === 0">
+              <tr v-if="filteredBuilds.length === 0">
                 <td colspan="5" class="empty-state">暂无构建记录。</td>
               </tr>
-              <tr v-for="build in builds" :key="build.id">
+              <template v-for="build in filteredBuilds" :key="build.id">
+              <tr>
                 <td>
                   <RouterLink
                     :to="{ name: 'project-build', params: { slug: project.slug, buildId: build.id } }"
@@ -337,12 +354,23 @@ onUnmounted(() => {
                   >
                     #{{ build.number }}
                   </RouterLink>
+                  <button type="button" class="subtle-button" @click="openBuildId = openBuildId === build.id ? '' : build.id">{{ openBuildId === build.id ? '收起' : '展开' }}</button>
                 </td>
                 <td><BuildStatusBadge :status="build.status" /></td>
                 <td class="source-ref">{{ build.sourceRef }}</td>
                 <td>{{ formatTime(build.queuedAt) }}</td>
                 <td>{{ formatDuration(build) }}</td>
               </tr>
+              <tr>
+                <td colspan="5">
+                  <div class="expand-drawer" :data-open="openBuildId === build.id" :class="{ 'is-open': openBuildId === build.id }">
+                    <div class="expand-clip">
+                      <div class="expand-body">来源 {{ build.sourceRef }} · 状态 {{ build.status }} · <RouterLink class="inline-link" :to="{ name: 'project-build', params: { slug: project.slug, buildId: build.id } }">打开构建详情</RouterLink></div>
+                    </div>
+                  </div>
+                </td>
+              </tr>
+              </template>
             </tbody>
           </table>
 

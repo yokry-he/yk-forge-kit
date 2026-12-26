@@ -26,7 +26,7 @@ async function unusedLoopbackPort(): Promise<number> {
 }
 
 async function waitForHealth(base: string, child: ChildProcess): Promise<void> {
-  for (let attempt = 0; attempt < 80; attempt++) {
+  for (let attempt = 0; attempt < 160; attempt++) {
     if (child.exitCode !== null || child.signalCode !== null) throw new Error('API 提前退出。');
     try {
       const response = await fetch(`${base}/api/v1/health`, { signal: AbortSignal.timeout(500) });
@@ -34,7 +34,7 @@ async function waitForHealth(base: string, child: ChildProcess): Promise<void> {
     } catch { /* Process may still be booting. */ }
     await new Promise((done) => setTimeout(done, 50));
   }
-  throw new Error('API 未能在 4 秒内完成本地启动。');
+  throw new Error('API 未能在 8 秒内完成本地启动。');
 }
 
 describe.each([

@@ -114,7 +114,7 @@ onBeforeUnmount(() => { ++generation; rows.value = []; reset(); });
   </main>
 </template>
 <style scoped>
-.variables-page { --el-color-primary: var(--brand, #8b5cf6); --el-bg-color: var(--panel, #18181b); --el-fill-color-blank: var(--panel, #18181b); --el-text-color-primary: var(--text, #e4e4e7); --el-text-color-regular: var(--text, #e4e4e7); --el-border-color: var(--line, #3f3f46); min-width: 0; }
+.variables-page { --el-color-primary: var(--brand); --el-bg-color: var(--panel); --el-fill-color-blank: var(--panel); --el-text-color-primary: var(--text); --el-text-color-regular: var(--text); --el-border-color: var(--line); min-width: 0; }
 .variable-list { padding: 0; list-style: none; }
 .variable-list li { padding: 1rem 0; border-bottom: 1px solid var(--line, #3f3f46); overflow-wrap: anywhere; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }

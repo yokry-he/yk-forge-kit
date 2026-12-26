@@ -158,7 +158,7 @@ onBeforeUnmount(() => { disposed = true; ++generation; clearTimeout(refreshTimer
   </main>
 </template>
 <style scoped>
-.deploy-page { --el-color-primary: var(--brand, #8b5cf6); --el-bg-color: var(--panel, #18181b); --el-fill-color-blank: var(--panel, #18181b); --el-text-color-primary: var(--text, #e4e4e7); --el-text-color-regular: var(--text, #e4e4e7); --el-border-color: var(--line, #3f3f46); }
+.deploy-page { --el-color-primary: var(--brand); --el-bg-color: var(--panel); --el-fill-color-blank: var(--panel); --el-text-color-primary: var(--text); --el-text-color-regular: var(--text); --el-border-color: var(--line); }
 .deploy-row { display: flex; align-items: center; flex-wrap: wrap; gap: 1rem; border-top: 1px solid var(--line, #3f3f46); padding: 1rem 0; overflow-wrap: anywhere; }
 .deploy-row > div { flex: 1; min-width: 200px; }
 .el-form { max-width: 720px; margin-block: 1.5rem; }
