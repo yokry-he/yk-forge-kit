@@ -63,7 +63,7 @@ watch(() => props.value, (value) => animate(value));
     @pointerleave="onLeave"
     @click="emit('select')"
   >
-    <span class="metric-top-row"><span class="metric-label">{{ label }}</span><span class="metric-cue">{{ cue }}</span></span>
+    <span class="metric-top-row"><span class="metric-label"><i class="metric-icon" aria-hidden="true" />{{ label }}</span><span class="metric-cue">{{ cue }}</span></span>
     <span class="metric-value">{{ display.toLocaleString() }}</span>
     <span class="metric-foot">{{ hint }}</span>
   </button>

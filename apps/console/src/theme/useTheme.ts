@@ -3,12 +3,16 @@ import {
   THEME_DEFAULTS, applyThemeToDocument, persistTheme, prefersDarkScheme, readStoredTheme,
   type ThemeState,
 } from './theme';
+import { activeWallpaperSrc, persistCustomWallpaper, readCustomWallpaper } from './wallpaper';
+import { wallpaperCssUrl } from './wallpapers';
 
 const theme = reactive<ThemeState>(readStoredTheme());
 let mediaBound = false;
 
 function syncDocument(): void {
   applyThemeToDocument(theme, prefersDarkScheme());
+  const src = activeWallpaperSrc(theme.wallpaperId, readCustomWallpaper());
+  document.documentElement.style.setProperty('--wall-image', wallpaperCssUrl(src));
 }
 
 function bindSystemScheme(): void {
@@ -36,6 +40,17 @@ export function useTheme() {
 
   function reset(): void {
     Object.assign(theme, THEME_DEFAULTS);
+    persistCustomWallpaper('');
+    persistTheme({ ...theme });
+    syncDocument();
+  }
+
+  function setCustomWallpaper(dataUrl: string): void {
+    persistCustomWallpaper(dataUrl);
+    Object.assign(theme, {
+      wallpaperId: dataUrl ? 'custom' : 'mist',
+      extractedPrimary: '', extractedSecondary: '', extractedDarkPrimary: '', extractedDarkSecondary: '',
+    });
     persistTheme({ ...theme });
     syncDocument();
   }
@@ -45,5 +60,7 @@ export function useTheme() {
     scheme,
     patch,
     reset,
+    setCustomWallpaper,
+    customWallpaper: () => readCustomWallpaper(),
   };
 }

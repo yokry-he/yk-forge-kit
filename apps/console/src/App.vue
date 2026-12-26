@@ -70,6 +70,7 @@ onUnmounted(() => window.removeEventListener('keydown', onGlobalKey));
 <template>
   <ElConfigProvider :locale="elementLocale">
     <div class="layout">
+      <div v-if="theme.visualStyle === 'wallpaper'" class="wallpaper-layer" aria-hidden="true" />
       <div class="side-scrim" :class="{ 'is-visible': mobileNav }" @click="mobileNav = false" />
       <aside class="sidebar" :class="{ 'is-mobile-open': mobileNav }">
         <div class="sidebar-inner">

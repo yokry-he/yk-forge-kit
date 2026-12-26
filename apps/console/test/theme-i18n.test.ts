@@ -17,14 +17,17 @@ describe('console theme and i18n', () => {
     applyThemeToDocument(theme, false);
     expect(document.documentElement.getAttribute('data-mode')).toBe('light');
     expect(document.documentElement.getAttribute('data-palette')).toBe('obsidian-violet');
+    expect(document.documentElement.getAttribute('data-visual-style')).toBe('vibrant');
     expect(document.documentElement.lang).toBe('zh-CN');
     expect(document.documentElement.classList.contains('dark')).toBe(false);
   });
 
   it('persists appearance changes and keeps Chinese copy as the default locale', () => {
     const { patch, reset } = useTheme();
-    patch({ mode: 'dark', palette: 'matcha-sage', layout: 'rail', lang: 'en' });
-    expect(JSON.parse(localStorage.getItem(THEME_STORAGE_KEY) || '{}')).toMatchObject({ mode: 'dark', palette: 'matcha-sage', lang: 'en' });
+    patch({ mode: 'dark', palette: 'matcha-sage', layout: 'rail', lang: 'en', visualStyle: 'wallpaper', wallpaperMode: 'hero', wallpaperScrim: 42 });
+    expect(JSON.parse(localStorage.getItem(THEME_STORAGE_KEY) || '{}')).toMatchObject({ mode: 'dark', palette: 'matcha-sage', lang: 'en', visualStyle: 'wallpaper', wallpaperMode: 'hero', wallpaperScrim: 42 });
+    expect(document.documentElement.getAttribute('data-visual-style')).toBe('wallpaper');
+    expect(document.documentElement.getAttribute('data-wallpaper-mode')).toBe('hero');
     expect(document.documentElement.getAttribute('data-scheme')).toBe('dark');
     expect(translate('zh-CN', 'projects.loading')).toBe('正在加载项目列表…');
     expect(translate('en', 'nav.projects')).toBe('Projects');

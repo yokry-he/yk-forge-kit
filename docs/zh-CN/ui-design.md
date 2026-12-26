@@ -7,6 +7,7 @@
 - 默认浅色模式，默认配色为曜石紫（`#6941FF` 主色、`#22D3EE` 强调色、冷中性色、`10px` 圆角）。
 - 动效默认 Apple Spring：`cubic-bezier(0.22, 1, 0.36, 1)`，基准时长 `260ms`；系统 `prefers-reduced-motion` 与外观抽屉中的减弱动效都会关闭位移与倾斜。
 - 5D 外观维度写入 `<html>`：`data-mode`（light / dark / system）、`data-palette`（10 套浅色空气感配色）、`data-layout`（sidebar / topnav / rail）、`data-width`、`data-radius`（sharp / balanced / soft）、`data-density`、`data-surface`、`data-motion`、`data-font-scale`。
+- 氛围风格写入 `data-visual-style`：默认 `vibrant`（色彩，主色 + 副色双色搭配与顶部光晕），另有 `minimal`（简约中性画布与多彩语义徽章）和 `wallpaper`（背景图，全局雾化或顶部画卷，可上传配图并按配图取色）。
 - 字号通过根节点 `html` 百分比与 `rem` 缩放，不使用 `body { zoom }`，侧栏高度保持 `100dvh`。
 - 语义 CSS 变量桥接到 Element Plus（`--el-color-primary`、`--el-bg-color`、`--el-text-color-*`、`--el-border-color*`、`--el-border-radius-*` 等），浅色与深色共用一套视觉系统。
 - 外观与语言抽屉、页头语言切换和 `⌘K` / `Ctrl+K` 命令面板可即时切换主题与 `zh-CN` / `en` / `ja`，选择写入 `localStorage`，并同步 `document.documentElement.lang`。默认语言仍为 `zh-CN`。

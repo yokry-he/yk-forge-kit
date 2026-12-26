@@ -1,35 +1,104 @@
 <script setup lang="ts">
 import { computed, ref } from 'vue';
-import { PALETTE_SWATCHES, THEME_ALLOWED, type ThemeFontScale, type ThemePalette, type ThemeState } from '../theme/theme';
+import { PALETTE_SWATCHES, THEME_ALLOWED, type ThemeFontScale, type ThemePalette, type ThemeState, type ThemeWallpaperId } from '../theme/theme';
 import { useTheme } from '../theme/useTheme';
+import { extractColorsFromImage, resizeImageFile, resizeImageSrc, activeWallpaperSrc } from '../theme/wallpaper';
+import { wallpaperCssUrl, wallpaperDataUrl } from '../theme/wallpapers';
 import { useI18n } from '../i18n/useI18n';
 import { showToast } from '../toast/toast';
 import SlidingSegment from './SlidingSegment.vue';
 
 const props = defineProps<{ open: boolean }>();
 const emit = defineEmits<{ close: [] }>();
-const { theme, patch, reset } = useTheme();
+const { theme, patch, reset, setCustomWallpaper, customWallpaper } = useTheme();
 const { t, setLocale } = useI18n();
 
 const palettes = THEME_ALLOWED.palette;
 const fontStops: ThemeFontScale[] = ['sm', 'md', 'lg'];
 const fontPercents: Record<ThemeFontScale, string> = { sm: '92%', md: '100%', lg: '108%' };
 const dragging = ref(false);
+const urlDraft = ref('');
+const fileInput = ref<HTMLInputElement | null>(null);
 
 const modeOptions = computed(() => THEME_ALLOWED.mode.map((id) => ({ id, label: t(`theme.mode.${id}`) })));
+const styleOptions = computed(() => THEME_ALLOWED.visualStyle.map((id) => ({ id, label: t(`theme.style.${id}`) })));
+const wallModeOptions = computed(() => THEME_ALLOWED.wallpaperMode.map((id) => ({ id, label: t(`theme.wallpaper.${id}`) })));
 const widthOptions = computed(() => THEME_ALLOWED.width.map((id) => ({ id, label: t(`theme.width.${id}`) })));
 const densityOptions = computed(() => THEME_ALLOWED.density.map((id) => ({ id, label: t(`theme.density.${id}`) })));
 const motionOptions = computed(() => THEME_ALLOWED.motion.map((id) => ({ id, label: t(`theme.motion.${id}`) })));
 const fontIndex = computed(() => fontStops.indexOf(theme.fontScale));
+const blurValue = computed(() => theme.wallpaperMode === 'hero' ? theme.wallpaperBlurHero : theme.wallpaperBlurFull);
+const presetWallpapers = ['mist', 'prism', 'warm', 'deep'] as const;
 
 function set<K extends keyof ThemeState>(key: K, value: ThemeState[K]): void {
-  patch({ [key]: value } as Partial<ThemeState>);
+  const extra = key === 'palette'
+    ? { extractedPrimary: '', extractedSecondary: '', extractedDarkPrimary: '', extractedDarkSecondary: '' }
+    : {};
+  patch({ [key]: value, ...extra } as Partial<ThemeState>);
   if (key === 'lang') {
     setLocale(value as ThemeState['lang']);
     showToast(t('toast.langSaved'));
   } else {
     showToast(t('toast.themeSaved'));
   }
+}
+
+function setWallpaper(id: ThemeWallpaperId): void {
+  if (id === 'custom' && !customWallpaper()) return;
+  patch({
+    wallpaperId: id,
+    extractedPrimary: '', extractedSecondary: '', extractedDarkPrimary: '', extractedDarkSecondary: '',
+  });
+  showToast(t('toast.wallpaperSaved'));
+}
+
+function setBlur(value: number): void {
+  patch(theme.wallpaperMode === 'hero' ? { wallpaperBlurHero: value } : { wallpaperBlurFull: value });
+}
+
+async function onFile(event: Event): Promise<void> {
+  const file = (event.target as HTMLInputElement).files?.[0];
+  (event.target as HTMLInputElement).value = '';
+  if (!file) return;
+  try {
+    setCustomWallpaper(await resizeImageFile(file));
+    showToast(t('toast.wallpaperSaved'));
+  } catch { showToast(t('toast.extractFailed')); }
+}
+
+async function applyUrl(): Promise<void> {
+  const value = urlDraft.value.trim();
+  if (!/^(https?:|data:image\/)/i.test(value)) return;
+  try {
+    setCustomWallpaper(await resizeImageSrc(value));
+    showToast(t('toast.wallpaperSaved'));
+  } catch {
+    setCustomWallpaper(value);
+    showToast(t('toast.wallpaperSaved'));
+  }
+}
+
+function resetWallpaper(): void {
+  setCustomWallpaper('');
+  patch({
+    wallpaperId: 'mist', wallpaperMode: 'full', wallpaperBlurFull: 6, wallpaperBlurHero: 0,
+    wallpaperScrim: 35, wallpaperGlass: 78,
+    extractedPrimary: '', extractedSecondary: '', extractedDarkPrimary: '', extractedDarkSecondary: '',
+  });
+  showToast(t('toast.wallpaperSaved'));
+}
+
+async function extractColors(): Promise<void> {
+  try {
+    const colors = await extractColorsFromImage(activeWallpaperSrc(theme.wallpaperId, customWallpaper()));
+    patch({
+      extractedPrimary: colors.primary,
+      extractedSecondary: colors.secondary,
+      extractedDarkPrimary: colors.darkPrimary,
+      extractedDarkSecondary: colors.darkSecondary,
+    });
+    showToast(t('toast.extractSaved'));
+  } catch { showToast(t('toast.extractFailed')); }
 }
 
 function restore(): void {
@@ -93,10 +162,48 @@ const preview = computed(() => `${t(`theme.mode.${theme.mode}`)} · ${t(`pal.${t
             </SlidingSegment>
           </div>
           <div class="theme-section">
+            <h4>{{ t('theme.style') }}</h4>
+            <SlidingSegment :model-value="theme.visualStyle" :options="styleOptions" :label="t('theme.style')" @update:model-value="set('visualStyle', $event as ThemeState['visualStyle'])">
+              <template #icon="{ id }">
+                <svg v-if="id === 'minimal'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="4" y="4" width="16" height="16" rx="3"/></svg>
+                <svg v-else-if="id === 'vibrant'" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><circle cx="9" cy="12" r="4"/><circle cx="15" cy="12" r="4"/></svg>
+                <svg v-else viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m7 15 3-3 3 3 2-2 3 3"/></svg>
+              </template>
+            </SlidingSegment>
+          </div>
+          <div v-if="theme.visualStyle === 'wallpaper'" class="theme-section" data-testid="wallpaper-controls">
+            <h4>{{ t('theme.wallpaper') }}</h4>
+            <SlidingSegment :model-value="theme.wallpaperMode" :options="wallModeOptions" :label="t('theme.wallpaper.mode')" @update:model-value="set('wallpaperMode', $event as ThemeState['wallpaperMode'])" />
+            <div class="wallpaper-grid">
+              <button v-for="id in presetWallpapers" :key="id" type="button" class="wallpaper-card" :class="{ 'is-active': theme.wallpaperId === id }" @click="setWallpaper(id)">
+                <span class="wallpaper-thumb" :style="{ backgroundImage: wallpaperCssUrl(wallpaperDataUrl(id)) }" />
+                <span>{{ t(`theme.wallpaper.${id}`) }}</span>
+              </button>
+              <button v-if="customWallpaper()" type="button" class="wallpaper-card" :class="{ 'is-active': theme.wallpaperId === 'custom' }" @click="setWallpaper('custom')">
+                <span class="wallpaper-thumb" :style="{ backgroundImage: wallpaperCssUrl(customWallpaper()) }" />
+                <span>{{ t('theme.wallpaper.custom') }}</span>
+              </button>
+            </div>
+            <div class="wall-actions">
+              <button type="button" class="subtle-button" @click="fileInput?.click()">{{ t('theme.wallpaper.upload') }}</button>
+              <button type="button" class="subtle-button" @click="extractColors">{{ t('theme.wallpaper.extract') }}</button>
+              <button type="button" class="subtle-button" @click="resetWallpaper">{{ t('theme.wallpaper.reset') }}</button>
+              <span v-if="theme.extractedPrimary" class="extract-dots"><i :style="{ background: theme.extractedPrimary }" /><i :style="{ background: theme.extractedSecondary }" /></span>
+            </div>
+            <input ref="fileInput" class="sr-only" type="file" accept="image/*" @change="onFile">
+            <div class="wall-url">
+              <input v-model="urlDraft" type="url" :placeholder="t('theme.wallpaper.url')" :aria-label="t('theme.wallpaper.url')">
+              <button type="button" class="subtle-button" @click="applyUrl">{{ t('theme.wallpaper.applyUrl') }}</button>
+            </div>
+            <label class="wall-slider"><span>{{ t('theme.wallpaper.blur') }}</span><output>{{ blurValue }}px</output><input type="range" min="0" max="24" :value="blurValue" @input="setBlur(Number(($event.target as HTMLInputElement).value))"></label>
+            <label class="wall-slider"><span>{{ t('theme.wallpaper.scrim') }}</span><output>{{ theme.wallpaperScrim }}%</output><input type="range" min="10" max="85" :value="theme.wallpaperScrim" @input="set('wallpaperScrim', Number(($event.target as HTMLInputElement).value))"></label>
+            <label class="wall-slider"><span>{{ t('theme.wallpaper.glass') }}</span><output>{{ theme.wallpaperGlass }}%</output><input type="range" min="50" max="95" :value="theme.wallpaperGlass" @input="set('wallpaperGlass', Number(($event.target as HTMLInputElement).value))"></label>
+          </div>
+          <div class="theme-section">
             <h4>{{ t('theme.palette') }}</h4>
             <div class="palette-grid">
               <button v-for="id in palettes" :key="id" type="button" class="palette-card" :class="{ 'is-active': theme.palette === id }" :aria-pressed="theme.palette === id" @click="set('palette', id as ThemePalette)">
-                <span class="palette-swatch" :style="{ background: `linear-gradient(135deg, ${PALETTE_SWATCHES[id].primary}, ${PALETTE_SWATCHES[id].accent})` }" />
+                <span class="palette-swatch" :style="{ background: `linear-gradient(135deg, ${PALETTE_SWATCHES[id].primary}, ${PALETTE_SWATCHES[id].secondary})` }" />
                 <span>{{ t(`pal.${id}`) }}</span>
               </button>
             </div>

@@ -1,5 +1,5 @@
 <!doctype html>
-<html lang="zh-CN" data-mode="light" data-palette="obsidian-violet" data-layout="sidebar" data-width="centered" data-radius="balanced" data-density="default" data-surface="elevated" data-motion="spring" data-font-scale="md" data-lang="zh-CN" data-scheme="light">
+<html lang="zh-CN" data-mode="light" data-palette="obsidian-violet" data-layout="sidebar" data-width="centered" data-radius="balanced" data-density="default" data-surface="elevated" data-motion="spring" data-font-scale="md" data-lang="zh-CN" data-scheme="light" data-visual-style="vibrant" data-wallpaper-mode="full" data-wallpaper="mist">
   <head>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
@@ -7,10 +7,10 @@
     <script>
       (function () {
         try {
-          var d = { mode: 'light', palette: 'obsidian-violet', layout: 'sidebar', width: 'centered', radius: 'balanced', density: 'default', surface: 'elevated', motion: 'spring', fontScale: 'md', lang: 'zh-CN' };
+          var d = { mode: 'light', palette: 'obsidian-violet', layout: 'sidebar', width: 'centered', radius: 'balanced', density: 'default', surface: 'elevated', motion: 'spring', fontScale: 'md', lang: 'zh-CN', visualStyle: 'vibrant', wallpaperMode: 'full', wallpaperId: 'mist' };
           var s = JSON.parse(localStorage.getItem('yk-forgekit-console-theme-v1') || 'null') || {};
           var h = document.documentElement;
-          var map = { fontScale: 'font-scale' };
+          var map = { fontScale: 'font-scale', visualStyle: 'visual-style', wallpaperMode: 'wallpaper-mode', wallpaperId: 'wallpaper' };
           Object.keys(d).forEach(function (k) {
             var v = (typeof s[k] === 'string') ? s[k] : d[k];
             if (k === 'radius' && v === 'default') v = 'balanced';

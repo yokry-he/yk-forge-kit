@@ -17,10 +17,17 @@ describe('appearance drawer controls', () => {
     const { theme } = useTheme();
 
     expect(wrapper.get('[data-testid="appearance-drawer"]').text()).toContain('色彩与模式');
+    expect(wrapper.get('[data-testid="appearance-drawer"]').text()).toContain('氛围风格');
+    expect(wrapper.find('[data-testid="wallpaper-controls"]').exists()).toBe(false);
     expect(wrapper.findAll('.wire')).toHaveLength(3);
     expect(wrapper.findAll('.surface-tile')).toHaveLength(3);
     expect(wrapper.findAll('.radius-specimen')).toHaveLength(3);
     expect(wrapper.get('[role="slider"]').attributes('aria-valuetext')).toContain('100%');
+
+    await wrapper.get('button[aria-label="背景图"]').trigger('click');
+    expect(theme.visualStyle).toBe('wallpaper');
+    expect(wrapper.get('[data-testid="wallpaper-controls"]').text()).toContain('晨雾山峦');
+    expect(wrapper.get('[data-testid="wallpaper-controls"]').text()).toContain('按配图取色');
 
     await wrapper.get('button[aria-label="图标轨"]').trigger('click');
     expect(theme.layout).toBe('rail');
