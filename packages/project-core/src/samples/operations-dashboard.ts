@@ -835,7 +835,6 @@ async function refresh(path: string) {
 </script>
 <template>
   <TabsView :tabs="tabs" :pins="pins" :home="admin.home" @close="close" @pin="togglePin" @refresh="refresh" />
-  <h1 v-if="!listPage && current?.component !== 'DashboardView'" class="ops-title">{{ title(current) }}</h1>
   <el-alert v-if="admin.error" type="error" :closable="false">
     {{ ['接口数据格式无效','接口地址无效'].includes(admin.error) ? label(admin.error) : tr('接口请求失败','Request failed') }}
     <el-button @click="admin.load">{{ tr('重试','Retry') }}</el-button>
@@ -2659,13 +2658,10 @@ function go(query: Record<string,string>) {
 </script>
 <template>
   <div class="stack">
-    <div class="section-heading">
-      <h1 class="ops-title">{{ title(admin.permitted.find(m => m.id === props.pageId)) }}</h1>
-      <div v-if="destination || (can('users:manage') && admin.page('UsersView'))" class="actions quick">
+    <div v-if="destination || (can('users:manage') && admin.page('UsersView'))" class="actions quick dashboard-actions">
         <el-button v-if="mock && destination" type="primary" :icon="Plus" v-permission="'orders:create'" @click="go({create:'1'})">{{ tr('创建订单','Create order') }}</el-button>
         <el-button v-if="destination" v-permission="'orders:view'" @click="go({status:'pending'})">{{ tr('查看待处理','Review pending') }}</el-button>
         <el-button v-if="admin.page('UsersView')" v-permission="'users:manage'" @click="router.push(admin.page('UsersView')!.path)">{{ tr('管理用户','Manage users') }}</el-button>
-      </div>
     </div>
     <div class="stats">
       <KpiCard v-for="m in metrics" :key="m.name" :name="m.name" :value="m.value" :icon="m.icon" :currency="m.currency" :hint="m.hint" :interactive="!!destination" @click="go({status:m.status})" />
