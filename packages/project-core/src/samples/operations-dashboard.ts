@@ -785,7 +785,7 @@ async function refresh(path: string) {
 </script>
 <template>
   <TabsView :tabs="tabs" :pins="pins" :home="admin.home" @close="close" @pin="togglePin" @refresh="refresh" />
-  <h1 v-if="current?.component !== 'DashboardView'" class="ops-title">{{ title(current) }}</h1>
+  <h1 v-if="!listPage && current?.component !== 'DashboardView'" class="ops-title">{{ title(current) }}</h1>
   <el-alert v-if="admin.error" type="error" :closable="false">
     {{ ['接口数据格式无效','接口地址无效'].includes(admin.error) ? label(admin.error) : tr('接口请求失败','Request failed') }}
     <el-button @click="admin.load">{{ tr('重试','Retry') }}</el-button>
@@ -897,7 +897,7 @@ export function preferences<T>(columns:Column<T>[], saved:unknown = []) {
   'src/components/YkPopover.vue': String.raw`<script setup lang="ts">
 import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
 
-const props = defineProps<{ anchor: HTMLElement | { x:number; y:number } }>()
+const props = defineProps<{ anchor: HTMLElement | { x:number; y:number }; align?:'start'|'end' }>()
 const emit = defineEmits<{ close:[] }>()
 const panel = ref<HTMLElement>()
 const origin = props.anchor instanceof HTMLElement ? props.anchor : document.activeElement
@@ -907,11 +907,16 @@ function position() {
   if (!box) return
   const anchor = props.anchor
   const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor
-  const x = rect.x
+  const end = props.align === 'end' && rect instanceof DOMRect
+  const clamp = (n:number, max:number) => Math.max(10,Math.min(n,max - 10))
+  // 直接定位右边缘，避免字号缩放时 offsetWidth 取整造成偏移。窄屏只向左收窄。
+  const viewport = document.documentElement.clientWidth
+  const right = end ? Math.min(rect.right,viewport - 10) : 0
+  box.style.maxWidth = end ? Math.max(0,right - 10) + 'px' : ''
+  box.style.right = end ? viewport - right + 'px' : ''
+  box.style.left = end ? '' : clamp(rect.x,innerWidth - box.offsetWidth) + 'px'
   const y = rect instanceof DOMRect ? rect.bottom + 6 : rect.y
   const above = (rect instanceof DOMRect ? rect.top - 6 : y) - box.offsetHeight
-  const clamp = (n:number, max:number) => Math.max(10,Math.min(n,max - 10))
-  box.style.left = clamp(x,innerWidth - box.offsetWidth) + 'px'
   box.style.top = clamp(y + box.offsetHeight > innerHeight - 10 && above >= 10 ? above : y,innerHeight - box.offsetHeight) + 'px'
 }
 function outside(e:PointerEvent) {
@@ -927,10 +932,16 @@ function escape(e:KeyboardEvent) {
   if (origin instanceof HTMLElement) origin.focus({ preventScroll:true })
 }
 const observer = new ResizeObserver(position)
-watch(() => props.anchor,position,{ flush:'post' })
+watch([() => props.anchor,() => props.align],position,{ flush:'post' })
 onMounted(() => {
   position()
   observer.observe(panel.value!)
+  if (props.align === 'end' && props.anchor instanceof HTMLElement) {
+    // 侧栏过渡时，已达到最大宽度的工具栏仍会平移，需同时观察外层内容宽度。
+    const workspace = props.anchor.closest('.operations')
+    if (workspace) observer.observe(workspace)
+    observer.observe(props.anchor.closest('.yk-toolbar') ?? props.anchor)
+  }
   panel.value!.focus({ preventScroll:true })
   document.addEventListener('pointerdown',outside,true)
   document.addEventListener('keydown',escape)
@@ -1039,6 +1050,7 @@ function toggle(event:Event,last = false) {
 </template>
 `,
   'src/components/YkQueryFields.vue': String.raw`<script setup lang="ts">
+import { onBeforeUnmount, ref } from 'vue'
 import { Search } from '@element-plus/icons-vue'
 import { useLabels } from '../composables/useLabels'
 import type { Field, Criteria, Option } from './dataTable'
@@ -1047,12 +1059,26 @@ import YkSelect from './YkSelect.vue'
 defineProps<{ fields:Field[]; columns:number }>()
 const draft = defineModel<Criteria>({ required:true })
 const { tr } = useLabels()
+const narrow = matchMedia('(max-width: 680px)')
+const singleMonth = ref(narrow.matches)
+function resizeCalendar() { singleMonth.value = narrow.matches }
+narrow.addEventListener('change',resizeCalendar)
+onBeforeUnmount(() => narrow.removeEventListener('change',resizeCalendar))
+
 function options(field:Field):Option[] {
   const current = draft.value[field.key]
   const list = field.options ?? []
   const items:Option[] = [['',field.placeholder ?? tr('全部' + field.label,field.label)], ...list]
   if (current && !list.some(([value]) => value === current)) items.push([current,current])
   return items
+}
+function dateRange(key:string):[string,string] | undefined {
+  const start = draft.value[key], end = draft.value[key + '.end']
+  return start && end ? [start,end] : undefined
+}
+function setDates(key:string,range:string[] | null) {
+  draft.value[key] = range?.[0] ?? ''
+  draft.value[key + '.end'] = range?.[1] ?? ''
 }
 </script>
 <template>
@@ -1063,11 +1089,15 @@ function options(field:Field):Option[] {
         :model-value="draft[field.key] || ''" @update:model-value="draft[field.key] = $event" />
       <el-input v-else-if="field.type === 'text'" v-model="draft[field.key]" :aria-label="field.label"
         :placeholder="field.placeholder ?? field.label" clearable :prefix-icon="Search" />
+      <el-date-picker v-else-if="field.type === 'date-range'" class="yk-dates" type="daterange"
+        value-format="YYYY-MM-DD" range-separator="–" popper-class="yk-date-popper" :single-panel="singleMonth"
+        :start-placeholder="tr('开始日期','Start date')" :end-placeholder="tr('结束日期','End date')"
+        :aria-label="field.label" :model-value="dateRange(field.key)" @update:model-value="setDates(field.key,$event)" />
       <div v-else class="yk-range">
-        <el-input v-model="draft[field.key]" :type="field.type === 'date-range' ? 'date' : 'number'"
+        <el-input v-model="draft[field.key]" type="number"
           :aria-label="field.label + tr('下限',' from')" :placeholder="tr('最小','Min')" step="any" />
         <span>–</span>
-        <el-input v-model="draft[field.key + '.end']" :type="field.type === 'date-range' ? 'date' : 'number'"
+        <el-input v-model="draft[field.key + '.end']" type="number"
           :aria-label="field.label + tr('上限',' to')" :placeholder="tr('最大','Max')" step="any" />
       </div>
     </div>
@@ -1079,7 +1109,6 @@ import { computed, onDeactivated, ref, watch } from 'vue'
 import { ArrowDown, ArrowUp, Search } from '@element-plus/icons-vue'
 import { useLabels } from '../composables/useLabels'
 import type { Criteria, Field } from './dataTable'
-import YkPopover from './YkPopover.vue'
 import YkQueryFields from './YkQueryFields.vue'
 
 const props = defineProps<{
@@ -1088,17 +1117,50 @@ const props = defineProps<{
 const applied = defineModel<Criteria>({ required:true })
 const emit = defineEmits<{ reset:[] }>()
 const { tr } = useLabels()
-const draft = ref({ ...applied.value }), staged = ref<Criteria>({})
+const draft = ref({ ...applied.value })
+const form = ref<HTMLFormElement>()
+const firstRow = ref<HTMLElement>()
+const rowHeight = ref(0)
 const trigger = ref<HTMLElement>()
 const expanded = ref(false)
 const extra = computed(() => props.filters.slice(props.defaultVisibleCount))
+const floating = computed(() => props.expandMode === 'popover' && extra.value.length > 0)
 const active = computed(() => props.filters.filter(f => applied.value[f.key]?.trim() || applied.value[f.key + '.end']))
 const count = computed(() => active.value.filter(f => extra.value.includes(f)).length)
 watch(applied,value => { draft.value = { ...value }; expanded.value = false })
 onDeactivated(() => { expanded.value = false })
+// 浮层始终使用原表单。只为首行留位，换行或缩放时同步高度，展开不会推开工具栏。
+watch(() => floating.value && firstRow.value,(row,_,cleanup) => {
+  if (!row) return
+  const measure = () => { rowHeight.value = row.getBoundingClientRect().height }
+  const observer = new ResizeObserver(measure)
+  measure()
+  observer.observe(row)
+  cleanup(() => observer.disconnect())
+},{ flush:'post' })
+
+watch(() => floating.value && expanded.value,(open,_,cleanup) => {
+  if (!open) return
+  function outside(event:PointerEvent) {
+    const target = event.target
+    if (target instanceof Element && (form.value?.contains(target) || target.closest('.yk-date-popper'))) return
+    expanded.value = false
+  }
+  function escape(event:KeyboardEvent) {
+    if (event.key !== 'Escape' || event.defaultPrevented) return
+    event.preventDefault()
+    expanded.value = false
+    trigger.value?.focus({ preventScroll:true })
+  }
+  document.addEventListener('pointerdown',outside,true)
+  document.addEventListener('keydown',escape)
+  cleanup(() => {
+    document.removeEventListener('pointerdown',outside,true)
+    document.removeEventListener('keydown',escape)
+  })
+})
 function toggle(event:MouseEvent) {
   trigger.value = event.currentTarget as HTMLElement
-  staged.value = { ...draft.value }
   expanded.value = !expanded.value
 }
 function remove(key:string) {
@@ -1115,33 +1177,28 @@ function describe(field:Field) {
 }
 </script>
 <template>
-  <div class="yk-query">
-    <form class="yk-query-form" @submit.prevent="applied = { ...draft }">
-      <YkQueryFields v-model="draft" :fields="filters.slice(0,defaultVisibleCount)" :columns="Math.min(columnsPerRow,defaultVisibleCount)" />
-      <div v-if="expandMode === 'inline'" class="yk-reveal yk-extra" :class="{ shown:expanded }" :inert="!expanded">
+  <div class="yk-query" :style="{ paddingTop:floating ? rowHeight + 'px' : undefined }">
+    <form ref="form" class="yk-query-form" :class="{ 'yk-floating':floating,'yk-filter-panel':floating && expanded }"
+      @submit.prevent="applied = { ...draft }">
+      <div ref="firstRow" class="yk-query-row">
+        <YkQueryFields v-model="draft" :fields="filters.slice(0,defaultVisibleCount)" :columns="Math.min(columnsPerRow,defaultVisibleCount)" />
+        <div class="actions yk-query-actions">
+          <el-button type="primary" :icon="Search" native-type="submit">{{ tr('查询','Search') }}</el-button>
+          <el-button @click="emit('reset')">{{ tr('重置','Reset') }}</el-button>
+          <el-button v-if="extra.length" text type="primary" :aria-expanded="expanded" @click="toggle">
+            <span class="yk-toggle-label">
+              <span class="yk-label-option" :class="{ hidden:expanded }">{{ tr('更多筛选','More filters') }}</span>
+              <span class="yk-label-option" :class="{ hidden:!expanded }">{{ tr('收起','Collapse') }}</span>
+            </span>
+            <b class="yk-badge" v-if="count">+{{ count }}</b>
+            <el-icon><component :is="expanded ? ArrowUp : ArrowDown" /></el-icon>
+          </el-button>
+        </div>
+      </div>
+      <div v-if="extra.length" class="yk-reveal yk-extra" :class="{ shown:expanded }" :inert="!expanded">
         <div class="yk-extra-clip"><YkQueryFields v-model="draft" :fields="extra" :columns="columnsPerRow" /></div>
       </div>
-      <div class="actions yk-query-actions">
-        <el-button type="primary" :icon="Search" native-type="submit">{{ tr('查询','Search') }}</el-button>
-        <el-button @click="emit('reset')">{{ tr('重置','Reset') }}</el-button>
-        <el-button v-if="extra.length" text type="primary" :aria-expanded="expanded" @click="toggle">
-          {{ expanded ? tr('收起','Collapse') : tr('更多筛选','More filters') }}
-          <b class="yk-badge" v-if="count">+{{ count }}</b>
-          <el-icon><component :is="expanded ? ArrowUp : ArrowDown" /></el-icon>
-        </el-button>
-      </div>
     </form>
-    <YkPopover v-if="expandMode === 'popover' && expanded && trigger" :anchor="trigger"
-      class="yk-filter-panel" role="dialog" :aria-label="tr('全部筛选','All filters')" @close="expanded = false">
-      <form @submit.prevent="applied = { ...staged }">
-        <h2 class="ops-heading">{{ tr('全部筛选','All filters') }}</h2>
-        <YkQueryFields v-model="staged" :fields="filters" :columns="columnsPerRow" />
-        <div class="actions yk-panel-actions">
-          <el-button @click="staged = {}">{{ tr('重置','Reset') }}</el-button>
-          <el-button type="primary" native-type="submit">{{ tr('应用筛选','Apply filters') }}</el-button>
-        </div>
-      </form>
-    </YkPopover>
     <div v-if="active.length || $slots.chips" class="actions yk-chips">
       <el-tag v-for="field in active" :key="field.key" closable @close="remove(field.key)">
         {{ field.label }} · {{ describe(field) }}
@@ -1420,7 +1477,8 @@ onDeactivated(() => { fullscreen.value = false; pop.value = undefined })
           :title="fullscreen ? tr('退出全屏','Exit fullscreen') : tr('表格全屏','Table fullscreen')" @click="fullscreen = !fullscreen" />
         <el-button text circle :icon="Setting" :aria-label="tr('列设置','Column settings')" :title="tr('列设置','Column settings')" :aria-expanded="pop?.kind === 'columns'" @click="toggle('columns',$event)" />
       </div>
-      <YkPopover v-if="pop" :anchor="pop.anchor" :class="'yk-' + pop.kind" @close="pop = undefined">
+      <YkPopover v-if="pop" :anchor="pop.anchor" :align="pop.kind === 'columns' ? 'end' : 'start'"
+        :class="'yk-' + pop.kind" @close="pop = undefined">
         <YkColumnSettings v-if="pop.kind === 'columns'" v-model="settings" :columns="columns" @reset="settings = preferences(columns)" />
         <template v-else>
           <el-button v-for="[value,text] in densities" :key="value" text :type="(density ?? state.density) === value ? 'primary' : 'default'"
@@ -2968,12 +3026,23 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 }
 .yk-popover:focus { outline:none; }
 @keyframes yk-arrive { from { opacity:0; transform:translateY(-5px) scale(.98); } }
-.yk-query,.yk-filter-panel { container-type:inline-size; --select-padding:.36rem .72rem; }
-.yk-query { border-bottom:1px solid var(--line); padding-bottom:1rem; }
-.yk-query-form,.yk-toolbar,.yk-tools,.yk-pager,.yk-setting,.yk-heading-inner,.yk-sort,.yk-funnel,.yk-detail-inner {
+.yk-query {
+  position:relative; container-type:inline-size; --select-padding:.36rem .72rem;
+  border-bottom:1px solid var(--line); padding-bottom:1rem;
+}
+.yk-toolbar,.yk-tools,.yk-pager,.yk-setting,.yk-heading-inner,.yk-sort,.yk-funnel,.yk-detail-inner {
   display:flex; align-items:center; gap:.6rem;
 }
-.yk-query-form { flex-wrap:wrap; align-items:flex-end; gap:.75rem 1.15rem; }
+.yk-query-form { display:grid; grid-template-columns:minmax(0,1fr) auto; column-gap:1.15rem; }
+.yk-query-row { display:grid; grid-column:1 / -1; grid-template-columns:subgrid; align-items:end; row-gap:.75rem; }
+.yk-floating {
+  position:absolute; top:0; left:0; right:0; width:100%; z-index:25; border-radius:var(--radius);
+  transition:box-shadow var(--duration) var(--ease),background-color 0s var(--duration);
+}
+.yk-filter-panel {
+  background:var(--surface); transition-delay:0s;
+  box-shadow:0 1px var(--line),0 14px 28px -10px #0b133633,0 4px 6px -3px #0b133611;
+}
 .yk-fields { flex:1; display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); gap:.85rem; min-width:0; }
 .yk-field { display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:.32rem; }
 .yk-field-label { color:var(--muted); font-size:.8rem; font-weight:550; }
@@ -2981,22 +3050,35 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-field .yk-trigger { overflow:hidden; text-align:left; white-space:normal; line-height:1.3; }
 .yk-field .yk-list { max-width:100%; }
 .yk-range { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:.3rem; color:var(--muted); }
+.yk-field .yk-dates { width:100%; min-width:0; min-height:2.25rem; }
+.yk-date-popper { --el-border-color-extra-light:var(--tint); --el-disabled-border-color:var(--line); }
+@media (max-width:340px) {
+  .yk-date-popper { max-width:calc(100vw - 12px); overflow:auto; }
+}
 .yk-query-actions { margin-left:auto; gap:.5rem; }
 .yk-query-actions .el-button.is-text { padding-inline:.45rem; }
+.yk-toggle-label { display:grid; }
+.yk-label-option { grid-area:1 / 1; }
+.yk-label-option.hidden { visibility:hidden; }
 .yk-badge { background:var(--tint); padding:3px 5px; margin-inline:.25rem; border-radius:var(--radius); }
-.yk-filter-panel { width:58rem; padding:1.2rem; }
-@media (min-height:640px) { .yk-filter-panel { overflow:visible; } }
-.yk-filter-panel .yk-fields { margin-top:.9rem; }
 .yk-panel-actions { margin-top:1.1rem; justify-content:flex-end; }
 .yk-chips:not(:empty) { margin-top:.75rem; }
 .yk-chips .el-tag { flex:none; height:26px; }
 .yk-chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; overscroll-behavior-x:contain; }
 .yk-reveal { display:grid; grid-template-rows:0fr; transition:grid-template-rows var(--duration) var(--ease); }
 .yk-reveal.shown { grid-template-rows:1fr; }
-.yk-extra { order:1; flex-basis:100%; margin-top:-.75rem; }
+.yk-extra {
+  grid-column:1 / -1; opacity:0; visibility:hidden;
+  transition:grid-template-rows var(--duration) var(--ease),opacity var(--duration) var(--ease),visibility var(--duration);
+}
+.yk-floating .yk-extra { grid-column:1; }
+.yk-extra.shown { opacity:1; visibility:visible; }
 .yk-extra-clip { min-height:0; overflow:hidden; }
-.yk-extra.shown .yk-extra-clip { overflow:visible; }
+/* 展开结束后再放开裁剪，允许下拉菜单超出筛选区域。 */
+.yk-extra.shown .yk-extra-clip { overflow:visible; animation:yk-unfurl var(--duration); }
+@keyframes yk-unfurl { from,to { overflow:hidden; } }
 .yk-extra .yk-fields { padding-top:.75rem; }
+.yk-floating .yk-extra .yk-fields { padding-bottom:1rem; }
 .yk-toolbar { flex-wrap:wrap; justify-content:space-between; }
 .yk-business { flex:1 1 auto; }
 .yk-business:empty,.yk-chips:empty { display:none; }
@@ -3006,7 +3088,7 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-tools .el-button { font-size:17px; color:var(--muted); width:32px; height:32px; }
 .yk-tools .el-button:is(:hover,[aria-pressed=true],[aria-expanded=true]) { background:var(--tint); color:var(--brand); }
 .yk-density { display:grid; gap:2px; padding:6px; min-width:8rem; }
-.yk-columns { width:23rem; }
+.yk-columns { width:23rem; transform-origin:top right; }
 .yk-settings-head { padding-bottom:.4rem; margin-bottom:.4rem; border-bottom:1px solid var(--line); }
 .yk-setting { gap:.4rem; padding-block:.18rem; }
 .yk-setting[draggable=true] { cursor:grab; }
@@ -3068,21 +3150,20 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 .yk-pager .yk-select { min-width:7rem; }
 .yk-pager .el-pagination { margin-left:auto; }
 @container (max-width: 750px) {
-  .yk-query-form .yk-fields { flex-basis:100%; }
+  .yk-query-form { grid-template-columns:minmax(0,1fr); }
   .yk-query-actions { justify-content:flex-end; }
 }
 @container (max-width: 610px) {
   .yk-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
-  .yk-field:first-child:nth-last-child(3),.yk-field:has(.yk-range) { grid-column:1 / -1; }
+  .yk-field:first-child:nth-last-child(3),.yk-field:has(.yk-range,.yk-dates) { grid-column:1 / -1; }
 }
 @container (max-width: 430px) {
-  .yk-query-form,.yk-fields { gap:.5rem; }
+  .yk-query-row,.yk-fields { gap:.5rem; }
   .yk-query-actions { gap:.3rem; }
   .yk-query-actions .el-button { padding-inline:.55rem; }
   .yk-query .yk-field-label { position:absolute; clip-path:inset(50%); }
 }
 @media (max-height:620px),(max-width:760px) {
-  .yk-filter-panel { padding:.85rem; }
   .ops-main:has(> .yk-fill) { padding-block:.65rem; gap:.55rem; }
   .yk-table { padding:.72rem; gap:.6rem; }
   .yk-toolbar { gap:.4rem; }
@@ -3098,7 +3179,6 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
   .yk-detail-inner { width:calc(100vw - 4rem); gap:.45rem 1rem; }
 }
 @media (max-height:650px) {
-  .ops-main:has(> .yk-fill) .ops-title { display:none; }
   .yk-table { gap:.45rem; }
   .yk-query { padding-bottom:.45rem; }
   .yk-pager { padding-top:.35rem; }
@@ -3110,7 +3190,7 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
   .yk-toolbar .ops-note { display:none; }
   .yk-table .yk-heading,.yk-table .yk-head .yk-mini { height:34px; padding-block:.16rem; }
   .yk-table .yk-cell { padding-block:.25rem; }
-  .yk-query-form { gap:.35rem; }
+  .yk-query-row { row-gap:.35rem; }
   .yk-query .yk-field-label { position:absolute; clip-path:inset(50%); }
   .yk-table { padding-block:.35rem; }
 }
