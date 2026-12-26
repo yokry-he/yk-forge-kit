@@ -1,5 +1,5 @@
 import { runInNewContext } from 'node:vm';
-import { transpileModule, ModuleKind } from 'typescript';
+import { transpileModule, ModuleKind, ScriptTarget } from 'typescript';
 import { describe, expect, it, vi } from 'vitest';
 import fixtures from '../../../scripts/fixtures/template-samples.json';
 import { createProjectPlan, listProjectSamples, listProjectTemplates, renderPinnedProjectFiles, renderProjectFiles, resolveTemplateConfiguration, resolveTemplateVariables, scanTemplateVariables, validateTemplateValues, type ProjectTemplateId } from '../src/index.js';
@@ -82,6 +82,49 @@ describe('six official compositions', () => {
     expect(navigation).toContain(':data-hint="rail ? item.title : undefined"');
     expect(files['src/style.css']).toMatch(/\.ops-navigation\s*\{[^}]*overflow:\s*visible/);
     expect(files['src/style.css']).toContain('.nav-entry[data-hint]:is(:hover,:focus-visible)::after');
+  });
+  function loadTableHelpers(exports: object) {
+    const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
+    const compilerOptions = { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 };
+    runInNewContext(transpileModule(files['src/components/dataTable.ts']!, { compilerOptions }).outputText, { exports });
+  }
+  it('按列语义对齐运营表格，恢复旧偏好时将操作列固定在末尾', () => {
+    type Column = { key: string; kind?: string };
+    const exports: {
+      columnPresentation?: (column: Column) => { align: string; tabular: boolean; actions: boolean };
+      preferences?: (columns: Column[], saved: unknown) => { key: string; visible: boolean; pin: string }[];
+    } = {};
+    loadTableHelpers(exports);
+    const present = exports.columnPresentation!;
+    expect(present({ key: 'id' })).toMatchObject({ align: 'left', actions: false });
+    expect(present({ key: 'orderedAt', kind: 'time' })).toMatchObject({ align: 'left', tabular: true });
+    expect(present({ key: 'members', kind: 'number' })).toMatchObject({ align: 'right', tabular: true });
+    for (const kind of ['status', 'switch', 'index', 'selection', 'expand', 'icon', 'avatar']) {
+      expect(present({ key: 'control', kind }).align, kind).toBe('center');
+    }
+    for (const column of [{ key: 'actions' }, { key: 'details', kind: 'actions' }]) {
+      expect(present(column)).toMatchObject({ align: 'right', actions: true });
+      // 历史配置允许移动和左固定操作列。恢复时仍应保留用户的显隐选择。
+      const saved = [{ key: column.key, visible: false, pin: 'left' }];
+      expect(exports.preferences!([{ key: 'id' }, column], saved)).toMatchObject([
+        { key: 'id', visible: true }, { key: column.key, visible: false, pin: 'right' }
+      ]);
+    }
+  });
+  it('运营行操作先过滤隐藏和无权项，再按查看、工作流、危险操作稳定排序', () => {
+    const run = vi.fn();
+    const actions = [
+      { key: 'refund', kind: 'danger', permission: 'orders:refund' },
+      { key: 'ship', kind: 'workflow' },
+      { key: 'hidden', visible: false },
+      { key: 'inspect', kind: 'view' },
+      { key: 'export', kind: 'workflow', permission: 'orders:export' },
+    ].map(action => ({ ...action, label: action.key, run }));
+    const exports: { visibleActions?: (items: typeof actions, can: (code: string) => boolean) => typeof actions } = {};
+    loadTableHelpers(exports);
+    expect(exports.visibleActions!(actions, code => code === 'orders:export').map(a => a.key)).toEqual(['inspect', 'ship', 'export']);
+    expect(exports.visibleActions!(actions, () => true).map(a => a.key)).toEqual(['inspect', 'ship', 'export', 'refund']);
+    expect(run).not.toHaveBeenCalled();
   });
   it('switches the operations adapter between isolated demo data and validated live responses', async () => {
     const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });

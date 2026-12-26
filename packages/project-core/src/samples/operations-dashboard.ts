@@ -723,6 +723,7 @@ const { tr,title } = useLabels()
   'src/layouts/AdminLayout.vue': String.raw`<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import config from '../template-config.json'
 import { useAdmin } from '../stores/admin'
 import { useLabels } from '../composables/useLabels'
 import TabsView from '../components/TabsView.vue'
@@ -731,40 +732,65 @@ const admin = useAdmin()
 const route = useRoute()
 const router = useRouter()
 const { title,tr,label } = useLabels()
-const paths = ref<string[]>([])
 const versions = ref<Record<string,number>>({})
-const tabs = computed(() => paths.value.flatMap(path => admin.permitted.filter(m => m.path === path)))
 const current = computed(() => admin.permitted.find(m => m.path === route.path))
+const listPage = computed(() => current.value &&
+  ['OrdersView','UsersView','RolesView','AuditView'].includes(current.value.component))
+
+// 菜单路径可编辑，按身份和菜单 ID 保存固定项，恢复时仍以当前权限为准。
+const pinKey = ['ops:pins',location.pathname,config.name,config.mode,admin.db.accountId].join(':')
+function restorePins(): string[] {
+  try {
+    const ids: unknown = JSON.parse(localStorage.getItem(pinKey) ?? '[]')
+    if (Array.isArray(ids) && ids.every(id => typeof id === 'string')) return [...new Set<string>(ids)]
+    admin.storageError = true
+  } catch { admin.storageError = true }
+  return []
+}
+const pins = ref(restorePins())
+const opened = ref([...pins.value])
+const tabs = computed(() => {
+  const entries = opened.value.flatMap(id => admin.permitted.filter(m => m.id === id))
+  return entries.sort((a,b) => Number(pins.value.includes(b.id)) - Number(pins.value.includes(a.id)))
+})
 watch([current, () => admin.permitted], () => {
-  const next = tabs.value.map(m => m.path)
-  if (current.value && !next.includes(route.path)) next.push(route.path)
-  paths.value = next
+  const next = opened.value.filter(id => admin.permitted.some(m => m.id === id))
+  if (current.value && !next.includes(current.value.id)) next.push(current.value.id)
+  opened.value = next
 }, { immediate:true })
-function close(path: string) {
-  const index = paths.value.indexOf(path)
-  paths.value = paths.value.filter(p => p !== path)
-  if (route.path === path) {
-    if (!paths.value.length && path === admin.home) paths.value = [path]
-    else void router.push(paths.value[Math.max(0,index-1)] ?? admin.home)
+
+function togglePin(id: string) {
+  pins.value = pins.value.includes(id) ? pins.value.filter(key => key !== id) : [...pins.value,id]
+  try { localStorage.setItem(pinKey,JSON.stringify(pins.value)) }
+  catch { admin.storageError = true }
+}
+function close(ids: string[], destination?: string) {
+  const before = tabs.value
+  const keep = before.filter(tab => pins.value.includes(tab.id) || !ids.includes(tab.id))
+  if (!keep.length && !destination) return
+  opened.value = keep.map(tab => tab.id)
+  if (destination) void router.push(destination)
+  else if (!keep.some(tab => tab.path === route.path)) {
+    const index = before.findIndex(tab => tab.path === route.path)
+    const previous = before.slice(0,index).reverse().find(tab => keep.includes(tab))
+    void router.push(previous?.path ?? keep[0]?.path ?? admin.home)
   }
 }
-function closeAll() {
-  paths.value = [admin.home]
-  void router.push(admin.home)
-}
-function refresh() {
-  versions.value[route.path] = (versions.value[route.path] ?? 0) + 1
-  if (current.value && ['DashboardView','OrdersView'].includes(current.value.component)) void admin.load()
+async function refresh(path: string) {
+  if (route.path !== path) await router.push(path)
+  if (route.path !== path || !current.value) return
+  versions.value[path] = (versions.value[path] ?? 0) + 1
+  if (['DashboardView','OrdersView'].includes(current.value.component)) void admin.load()
 }
 </script>
 <template>
-  <TabsView :tabs="tabs" @close="close" @others="paths = [route.path]" @all="closeAll" @refresh="refresh" />
+  <TabsView :tabs="tabs" :pins="pins" :home="admin.home" @close="close" @pin="togglePin" @refresh="refresh" />
   <h1 v-if="current?.component !== 'DashboardView'" class="ops-title">{{ title(current) }}</h1>
   <el-alert v-if="admin.error" type="error" :closable="false">
     {{ ['接口数据格式无效','接口地址无效'].includes(admin.error) ? label(admin.error) : tr('接口请求失败','Request failed') }}
     <el-button @click="admin.load">{{ tr('重试','Retry') }}</el-button>
   </el-alert>
-  <el-skeleton v-if="admin.busy" animated :rows="3" />
+  <el-skeleton v-if="admin.busy && !listPage" animated :rows="3" />
   <router-view v-slot="{ Component }">
     <!-- 每个标签单独持有缓存。关闭或刷新只销毁对应实例。 -->
     <template v-for="tab in tabs" :key="tab.id + tab.component + (versions[tab.path] ?? 0)">
@@ -776,38 +802,818 @@ function refresh() {
   </router-view>
 </template>
 `,
-  'src/components/TabsView.vue': String.raw`<script setup lang="ts">
-import { nextTick,watch } from 'vue'
-import { useRoute } from 'vue-router'
-import { Close, MoreFilled, Refresh } from '@element-plus/icons-vue'
-import type { MenuEntry } from '../domain'
-import { useLabels } from '../composables/useLabels'
-defineProps<{ tabs:MenuEntry[] }>()
-defineEmits<{ close:[path:string]; others:[]; all:[]; refresh:[] }>()
-const { title,tr } = useLabels()
-const route = useRoute()
-watch(() => route.path, () => nextTick(() => {
-  document.querySelector('.tab.active')?.scrollIntoView({ block:'nearest',inline:'nearest' })
-}))
+  'src/components/dataTable.ts': String.raw`export type Option = [string,string]
+export type Criteria = Record<string,string>
+export interface Field {
+  key:string
+  label:string
+  type:'text' | 'select' | 'number-range' | 'date-range'
+  options?:Option[]
+  placeholder?:string
+}
+export interface Filter<T> extends Field { value:(row:T) => string | number }
+export type ColumnKind = 'text' | 'time' | 'number' | 'status' | 'switch' | 'selection' | 'index' | 'expand' | 'icon' | 'avatar' | 'actions'
+export interface Column<T> {
+  key:string
+  kind?:ColumnKind
+  label:string
+  width:number
+  compactWidth?:number
+  value?:(row:T) => string | number
+  sortable?:boolean
+  filterable?:boolean
+  options?:Option[]
+  hidden?:boolean
+}
+// 金额、计数和百分比统一使用 number，订单号等标识即使全是数字也按文本展示。
+export function columnPresentation({ key,kind }:Pick<Column<unknown>,'key'|'kind'>) {
+  const type = kind ?? (key === 'actions' ? 'actions' : 'text')
+  const actions = type === 'actions'
+  const align = actions || type === 'number' ? 'right' : type === 'time' || type === 'text' ? 'left' : 'center'
+  return { align,tabular:type === 'number' || type === 'time',actions }
+}
+
+export interface RowAction {
+  key:string
+  label:string
+  kind?:'view' | 'workflow' | 'danger'
+  permission?:string
+  visible?:boolean
+  disabled?:boolean
+  confirm?:string
+  run:() => void
+}
+export function visibleActions(actions:RowAction[], can:(code:string) => boolean) {
+  const rank = { view:0,workflow:1,danger:2 }
+  return actions.filter(a => a.visible !== false && (!a.permission || can(a.permission)))
+    .sort((a,b) => rank[a.kind ?? 'workflow'] - rank[b.kind ?? 'workflow'])
+}
+
+export interface Preference {
+  fixedAction:boolean
+  key:string
+  visible:boolean
+  pin:'' | 'left' | 'right'
+}
+
+export const contains = (value:string | number, query:string) =>
+  String(value).toLowerCase().includes(query.trim().toLowerCase())
+
+// 区间上限使用独立的 .end 键。日期按用户所在时区的自然日计算，包含首尾两天。
+export function matches<T>(row:T, filter:Filter<T>, criteria:Criteria) {
+  const start = criteria[filter.key]?.trim()
+  const end = criteria[filter.key + '.end']
+  if (!start && !end) return true
+  const value = filter.value(row)
+  if (filter.type === 'select') return value === start
+  if (filter.type === 'text') return contains(value,start)
+  if (filter.type === 'number-range')
+    return (!start || Number(value) >= Number(start)) && (!end || Number(value) <= Number(end))
+  const time = new Date(value).getTime()
+  const until = new Date(end + 'T00:00:00')
+  until.setDate(until.getDate() + 1)
+  return (!start || time >= Date.parse(start + 'T00:00:00')) && (!end || time < until.getTime())
+}
+
+export function preferences<T>(columns:Column<T>[], saved:unknown = []) {
+  // 操作列始终排在其他固定列之后。只恢复它的显隐，忽略旧版本保存的顺序和固定方向。
+  const defaults = columns.map<Preference>(c => {
+    const fixedAction = columnPresentation(c).actions
+    return { key:c.key, visible:!c.hidden, pin:fixedAction ? 'right' : '', fixedAction }
+  })
+  const pending = new Map(defaults.map(c => [c.key,c]))
+  const result:Preference[] = []
+  for (const item of Array.isArray(saved) ? saved : []) {
+    const pref = pending.get(item?.key)
+    if (!pref || typeof item.visible !== 'boolean' || !['','left','right'].includes(item.pin)) continue
+    result.push({ ...pref,visible:item.visible,pin:pref.fixedAction ? 'right' : item.pin })
+    pending.delete(pref.key)
+  }
+  result.push(...pending.values())
+  const restored = result.some(c => c.visible) ? result : defaults
+  return restored.sort((a,b) => Number(a.fixedAction) - Number(b.fixedAction))
+}
+`,
+  'src/components/YkPopover.vue': String.raw`<script setup lang="ts">
+import { onMounted, onBeforeUnmount, ref, watch } from 'vue'
+
+const props = defineProps<{ anchor: HTMLElement | { x:number; y:number } }>()
+const emit = defineEmits<{ close:[] }>()
+const panel = ref<HTMLElement>()
+const origin = props.anchor instanceof HTMLElement ? props.anchor : document.activeElement
+
+function position() {
+  const box = panel.value
+  if (!box) return
+  const anchor = props.anchor
+  const rect = anchor instanceof HTMLElement ? anchor.getBoundingClientRect() : anchor
+  const x = rect.x
+  const y = rect instanceof DOMRect ? rect.bottom + 6 : rect.y
+  const above = (rect instanceof DOMRect ? rect.top - 6 : y) - box.offsetHeight
+  const clamp = (n:number, max:number) => Math.max(10,Math.min(n,max - 10))
+  box.style.left = clamp(x,innerWidth - box.offsetWidth) + 'px'
+  box.style.top = clamp(y + box.offsetHeight > innerHeight - 10 && above >= 10 ? above : y,innerHeight - box.offsetHeight) + 'px'
+}
+function outside(e:PointerEvent) {
+  if (panel.value?.contains(e.target as Node)) return
+  if (props.anchor instanceof HTMLElement && props.anchor.contains(e.target as Node)) return
+  emit('close')
+}
+function escape(e:KeyboardEvent) {
+  if (e.key !== 'Escape' || e.defaultPrevented) return
+  e.preventDefault()
+  e.stopPropagation()
+  emit('close')
+  if (origin instanceof HTMLElement) origin.focus({ preventScroll:true })
+}
+const observer = new ResizeObserver(position)
+watch(() => props.anchor,position,{ flush:'post' })
+onMounted(() => {
+  position()
+  observer.observe(panel.value!)
+  panel.value!.focus({ preventScroll:true })
+  document.addEventListener('pointerdown',outside,true)
+  document.addEventListener('keydown',escape)
+  window.addEventListener('resize',position)
+  window.addEventListener('scroll',position,true)
+})
+onBeforeUnmount(() => {
+  observer.disconnect()
+  document.removeEventListener('pointerdown',outside,true)
+  document.removeEventListener('keydown',escape)
+  window.removeEventListener('resize',position)
+  window.removeEventListener('scroll',position,true)
+})
+defineOptions({ inheritAttrs:false })
 </script>
 <template>
-  <div class="workspace-bar">
-    <div class="tabs">
-      <div v-for="tab in tabs" :key="tab.id" class="tab" :class="{ active:route.path === tab.path }">
-        <router-link class="tab-label" :to="tab.path">{{ title(tab) }}</router-link>
-        <el-button text circle size="small" :icon="Close" :aria-label="tr('关闭 ','Close ') + title(tab)" @click="$emit('close',tab.path)" />
+  <Teleport to="body">
+    <div ref="panel" class="yk-popover" tabindex="-1" v-bind="$attrs"><slot /></div>
+  </Teleport>
+</template>
+`,
+  'src/components/YkRowActions.vue': String.raw`<script setup lang="ts">
+import { computed, nextTick, onDeactivated, ref, shallowRef, watch } from 'vue'
+import { useLabels } from '../composables/useLabels'
+import { usePermission } from '../composables/usePermission'
+import { visibleActions, type RowAction } from './dataTable'
+import YkPopover from './YkPopover.vue'
+
+const props = defineProps<{ actions:RowAction[] }>()
+const { tr } = useLabels()
+const { can } = usePermission()
+const visible = computed(() => visibleActions(props.actions,can))
+const inlineLimit = 3
+const inline = computed(() => visible.value.slice(0,inlineLimit))
+const overflow = computed(() => visible.value.slice(inlineLimit))
+const more = computed(() => tr('更多操作','More actions'))
+const menu = ref<HTMLElement>()
+// 确认态只记录键，执行时取当前仍有权限的操作。菜单内确认沿用“更多”作为定位和焦点锚点。
+const pop = shallowRef<{ anchor:HTMLElement; confirmKey?:string }>()
+const pending = computed(() => visible.value.find(a => a.key === pop.value?.confirmKey && !a.disabled))
+function close(restore = false) {
+  const anchor = pop.value?.anchor
+  pop.value = undefined
+  if (restore) anchor?.focus({ preventScroll:true })
+}
+watch(visible,() => {
+  if (!pop.value) return
+  const confirming = pop.value.confirmKey !== undefined
+  if (confirming ? !pending.value : !overflow.value.length) close()
+})
+onDeactivated(() => close())
+function activate(action:RowAction,event:MouseEvent) {
+  if (action.disabled) return
+  if (action.kind === 'danger' || action.confirm) {
+    if (pop.value?.confirmKey === action.key) return close(true)
+    pop.value = { anchor:pop.value?.anchor ?? event.currentTarget as HTMLElement,confirmKey:action.key }
+  } else {
+    close(true)
+    action.run()
+  }
+}
+function confirm() {
+  const action = pending.value
+  close(true)
+  action?.run()
+}
+function focusItem(key:string) {
+  const items = Array.from(menu.value?.querySelectorAll<HTMLElement>('[role="menuitem"]:not(:disabled)') ?? [])
+  if (!items.length) return
+  const current = items.indexOf(document.activeElement as HTMLElement)
+  const index = key === 'Home' ? 0 : key === 'End' ? items.length - 1 : current + (key === 'ArrowDown' ? 1 : -1)
+  items[(index + items.length) % items.length]?.focus()
+}
+function toggle(event:Event,last = false) {
+  if (pop.value) return close(true)
+  pop.value = { anchor:event.currentTarget as HTMLElement }
+  nextTick(() => focusItem(last ? 'End' : 'Home'))
+}
+</script>
+<template>
+  <div v-if="visible.length" class="yk-row-actions">
+    <el-button v-for="a in inline" :key="a.key" link class="yk-action" :disabled="a.disabled"
+      :type="a.kind === 'danger' ? 'danger' : 'primary'" @click="activate(a,$event)">{{ a.label }}</el-button>
+    <el-button v-if="overflow.length" link type="primary" class="yk-action yk-more" aria-haspopup="menu"
+      :aria-label="more" :aria-expanded="!!pop && !pending" @click="toggle($event)"
+      @keydown.down.prevent="toggle($event)" @keydown.up.prevent="toggle($event,true)">···</el-button>
+    <YkPopover v-if="pop && pending" :anchor="pop.anchor" role="dialog" :aria-label="tr('确认操作','Confirm action')"
+      class="yk-confirm" @close="close()" @focusout="$event.relatedTarget && !$event.currentTarget.contains($event.relatedTarget) && close()">
+      {{ pending.confirm || tr('确认执行','Confirm ') + pending.label + '?' }}
+      <div class="actions yk-panel-actions">
+        <el-button size="small" @click="close(true)">{{ tr('取消','Cancel') }}</el-button>
+        <el-button size="small" :type="pending.kind === 'danger' ? 'danger' : 'primary'" @click="confirm">{{ tr('确认','Confirm') }}</el-button>
+      </div>
+    </YkPopover>
+    <YkPopover v-else-if="pop" :anchor="pop.anchor" @close="close()" @keydown.tab="close(true)">
+      <div ref="menu" role="menu" :aria-label="more" class="yk-action-menu"
+        @keydown.down.prevent="focusItem('ArrowDown')" @keydown.up.prevent="focusItem('ArrowUp')"
+        @keydown.home.prevent="focusItem('Home')" @keydown.end.prevent="focusItem('End')">
+        <el-button v-for="a in overflow" :key="a.key" text role="menuitem" tabindex="-1" class="yk-action"
+          :type="a.kind === 'danger' ? 'danger' : 'default'" :disabled="a.disabled" @click="activate(a,$event)">
+          {{ a.label }}
+        </el-button>
+      </div>
+    </YkPopover>
+  </div>
+</template>
+`,
+  'src/components/YkQueryFields.vue': String.raw`<script setup lang="ts">
+import { Search } from '@element-plus/icons-vue'
+import { useLabels } from '../composables/useLabels'
+import type { Field, Criteria, Option } from './dataTable'
+import YkSelect from './YkSelect.vue'
+
+defineProps<{ fields:Field[]; columns:number }>()
+const draft = defineModel<Criteria>({ required:true })
+const { tr } = useLabels()
+function options(field:Field):Option[] {
+  const current = draft.value[field.key]
+  const list = field.options ?? []
+  const items:Option[] = [['',field.placeholder ?? tr('全部' + field.label,field.label)], ...list]
+  if (current && !list.some(([value]) => value === current)) items.push([current,current])
+  return items
+}
+</script>
+<template>
+  <div class="yk-fields" :style="{ '--columns':columns }">
+    <div v-for="field in fields" :key="field.key" class="yk-field">
+      <span class="yk-field-label">{{ field.label }}</span>
+      <YkSelect v-if="field.type === 'select'" :label="field.label" :options="options(field)"
+        :model-value="draft[field.key] || ''" @update:model-value="draft[field.key] = $event" />
+      <el-input v-else-if="field.type === 'text'" v-model="draft[field.key]" :aria-label="field.label"
+        :placeholder="field.placeholder ?? field.label" clearable :prefix-icon="Search" />
+      <div v-else class="yk-range">
+        <el-input v-model="draft[field.key]" :type="field.type === 'date-range' ? 'date' : 'number'"
+          :aria-label="field.label + tr('下限',' from')" :placeholder="tr('最小','Min')" step="any" />
+        <span>–</span>
+        <el-input v-model="draft[field.key + '.end']" :type="field.type === 'date-range' ? 'date' : 'number'"
+          :aria-label="field.label + tr('上限',' to')" :placeholder="tr('最大','Max')" step="any" />
       </div>
     </div>
-    <el-button text circle :icon="Refresh" :aria-label="tr('刷新标签','Refresh tab')" @click="$emit('refresh')" />
-    <el-dropdown trigger="click">
-      <el-button text circle :icon="MoreFilled" :aria-label="tr('标签操作','Tab actions')" />
-      <template #dropdown>
-        <el-dropdown-menu>
-          <el-dropdown-item @click="$emit('others')">{{ tr('关闭其他','Close others') }}</el-dropdown-item>
-          <el-dropdown-item @click="$emit('all')">{{ tr('关闭全部','Close all') }}</el-dropdown-item>
-        </el-dropdown-menu>
+  </div>
+</template>
+`,
+  'src/components/YkQueryBar.vue': String.raw`<script setup lang="ts">
+import { computed, onDeactivated, ref, watch } from 'vue'
+import { ArrowDown, ArrowUp, Search } from '@element-plus/icons-vue'
+import { useLabels } from '../composables/useLabels'
+import type { Criteria, Field } from './dataTable'
+import YkPopover from './YkPopover.vue'
+import YkQueryFields from './YkQueryFields.vue'
+
+const props = defineProps<{
+  filters:Field[]; defaultVisibleCount:number; columnsPerRow:number; expandMode:'popover'|'inline'
+}>()
+const applied = defineModel<Criteria>({ required:true })
+const emit = defineEmits<{ reset:[] }>()
+const { tr } = useLabels()
+const draft = ref({ ...applied.value }), staged = ref<Criteria>({})
+const trigger = ref<HTMLElement>()
+const expanded = ref(false)
+const extra = computed(() => props.filters.slice(props.defaultVisibleCount))
+const active = computed(() => props.filters.filter(f => applied.value[f.key]?.trim() || applied.value[f.key + '.end']))
+const count = computed(() => active.value.filter(f => extra.value.includes(f)).length)
+watch(applied,value => { draft.value = { ...value }; expanded.value = false })
+onDeactivated(() => { expanded.value = false })
+function toggle(event:MouseEvent) {
+  trigger.value = event.currentTarget as HTMLElement
+  staged.value = { ...draft.value }
+  expanded.value = !expanded.value
+}
+function remove(key:string) {
+  const next = { ...applied.value }
+  delete next[key]
+  delete next[key + '.end']
+  applied.value = next
+}
+function describe(field:Field) {
+  const start = applied.value[field.key]
+  const end = applied.value[field.key + '.end']
+  if (field.type.endsWith('-range')) return (start || '…') + ' – ' + (end || '…')
+  return field.options?.find(([key]) => key === start)?.[1] ?? start
+}
+</script>
+<template>
+  <div class="yk-query">
+    <form class="yk-query-form" @submit.prevent="applied = { ...draft }">
+      <YkQueryFields v-model="draft" :fields="filters.slice(0,defaultVisibleCount)" :columns="Math.min(columnsPerRow,defaultVisibleCount)" />
+      <div v-if="expandMode === 'inline'" class="yk-reveal yk-extra" :class="{ shown:expanded }" :inert="!expanded">
+        <div class="yk-extra-clip"><YkQueryFields v-model="draft" :fields="extra" :columns="columnsPerRow" /></div>
+      </div>
+      <div class="actions yk-query-actions">
+        <el-button type="primary" :icon="Search" native-type="submit">{{ tr('查询','Search') }}</el-button>
+        <el-button @click="emit('reset')">{{ tr('重置','Reset') }}</el-button>
+        <el-button v-if="extra.length" text type="primary" :aria-expanded="expanded" @click="toggle">
+          {{ expanded ? tr('收起','Collapse') : tr('更多筛选','More filters') }}
+          <b class="yk-badge" v-if="count">+{{ count }}</b>
+          <el-icon><component :is="expanded ? ArrowUp : ArrowDown" /></el-icon>
+        </el-button>
+      </div>
+    </form>
+    <YkPopover v-if="expandMode === 'popover' && expanded && trigger" :anchor="trigger"
+      class="yk-filter-panel" role="dialog" :aria-label="tr('全部筛选','All filters')" @close="expanded = false">
+      <form @submit.prevent="applied = { ...staged }">
+        <h2 class="ops-heading">{{ tr('全部筛选','All filters') }}</h2>
+        <YkQueryFields v-model="staged" :fields="filters" :columns="columnsPerRow" />
+        <div class="actions yk-panel-actions">
+          <el-button @click="staged = {}">{{ tr('重置','Reset') }}</el-button>
+          <el-button type="primary" native-type="submit">{{ tr('应用筛选','Apply filters') }}</el-button>
+        </div>
+      </form>
+    </YkPopover>
+    <div v-if="active.length || $slots.chips" class="actions yk-chips">
+      <el-tag v-for="field in active" :key="field.key" closable @close="remove(field.key)">
+        {{ field.label }} · {{ describe(field) }}
+      </el-tag>
+      <slot name="chips" />
+    </div>
+  </div>
+</template>
+`,
+  'src/components/YkColumnFilter.vue': String.raw`<script setup lang="ts">
+import { ref, onDeactivated } from 'vue'
+import { useLabels } from '../composables/useLabels'
+import type { Option } from './dataTable'
+import YkPopover from './YkPopover.vue'
+
+const props = defineProps<{ label:string; options?:Option[] }>()
+const active = defineModel<string[]>({ required:true })
+const { tr } = useLabels()
+const anchor = ref<HTMLElement>()
+const values = ref<string[]>([])
+const keyword = ref('')
+function toggle(event:MouseEvent) {
+  values.value = [...active.value]
+  keyword.value = active.value[0] ?? ''
+  anchor.value = anchor.value ? undefined : event.currentTarget as HTMLElement
+}
+function apply(reset = false) {
+  active.value = reset ? [] : props.options ? values.value : [keyword.value.trim()].filter(Boolean)
+  anchor.value = undefined
+}
+onDeactivated(() => { anchor.value = undefined })
+</script>
+<template>
+  <button class="yk-funnel" :class="{ highlighted:active.length }" :aria-label="tr('筛选','Filter ') + label"
+    :aria-expanded="!!anchor" @click.stop="toggle">
+    <svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linejoin="round" aria-hidden="true">
+      <path d="M2 3h16l-6.4 7.5v5L8.4 17v-6.5Z" />
+    </svg>
+  </button>
+  <YkPopover v-if="anchor" class="yk-column-panel" :anchor="anchor" @close="anchor = undefined" role="dialog" :aria-label="label">
+    <form @submit.prevent="apply()">
+      <strong>{{ label }}</strong>
+      <el-checkbox-group class="yk-enum" v-if="options" v-model="values">
+        <el-checkbox v-for="[value,text] in options" :key="value" :value="value">{{ text }}</el-checkbox>
+      </el-checkbox-group>
+      <el-input v-else v-model="keyword" clearable :aria-label="label" :placeholder="tr('输入关键词','Keyword')" />
+      <div class="actions yk-panel-actions">
+        <el-button @click="apply(true)">{{ tr('重置','Reset') }}</el-button>
+        <el-button type="primary" native-type="submit">{{ tr('确定','Confirm') }}</el-button>
+      </div>
+    </form>
+  </YkPopover>
+</template>
+`,
+  'src/components/YkColumnSettings.vue': String.raw`<script setup lang="ts">
+import { computed, ref } from 'vue'
+import { ArrowUp, ArrowDown, Back, Right, Rank } from '@element-plus/icons-vue'
+import type { Preference } from './dataTable'
+import { useLabels } from '../composables/useLabels'
+
+const props = defineProps<{ columns:{ key:string; label:string }[] }>()
+defineEmits<{ reset:[] }>()
+const items = defineModel<Preference[]>({ required:true })
+const { tr } = useLabels()
+const labels = computed(() => new Map(props.columns.map(c => [c.key,c.label])))
+const visible = computed(() => items.value.filter(c => c.visible).length)
+const dragging = ref(-1), target = ref(-1)
+function toggleAll(checked:boolean|string|number) {
+  // 保留一列，避免整张表失去可操作的表头。
+  items.value.forEach((item,i) => { item.visible = !!checked || i === 0 })
+}
+function move(from:number,to:number) {
+  if (from < 0 || from === to || items.value[from]?.fixedAction || items.value[to]?.fixedAction) return
+  const next = items.value.slice()
+  next.splice(to,0,next.splice(from,1)[0]!)
+  items.value = next
+}
+function start(e:DragEvent,i:number) {
+  dragging.value = i
+  e.dataTransfer?.setData('text/plain',items.value[i].key)
+}
+function stop() { dragging.value = target.value = -1 }
+</script>
+<template>
+  <div class="section-heading yk-settings-head">
+    <el-checkbox :model-value="visible === items.length" :indeterminate="visible > 0 && visible < items.length"
+      @change="toggleAll">{{ tr('全选','Select all') }}</el-checkbox>
+    <el-button link type="primary" @click="$emit('reset')">{{ tr('恢复默认','Reset defaults') }}</el-button>
+  </div>
+  <div v-for="(item,i) in items" :key="item.key" class="yk-setting" :class="{ dropping:target === i }"
+    :draggable="!item.fixedAction" @dragstart="start($event,i)" @dragover.prevent="target = item.fixedAction ? -1 : i"
+    @drop.prevent="move(dragging,i); stop()" @dragend="stop">
+    <el-icon class="yk-grip" v-if="!item.fixedAction"><Rank /></el-icon>
+    <el-checkbox v-model="item.visible" :disabled="item.visible && visible === 1">{{ labels.get(item.key) }}</el-checkbox>
+    <span v-if="item.fixedAction" class="ops-note">{{ tr('固定在最右侧','Fixed at right') }}</span>
+    <div v-else class="yk-tools">
+      <el-button text circle :icon="ArrowUp" :disabled="i === 0" :aria-label="tr('上移','Move up') + ' ' + labels.get(item.key)" @click="move(i,i-1)" />
+      <el-button text circle :icon="ArrowDown" :disabled="i === items.length-1 || items[i+1]?.fixedAction" :aria-label="tr('下移','Move down') + ' ' + labels.get(item.key)" @click="move(i,i+1)" />
+      <el-button v-for="side in (['left','right'] as const)" :key="side" text circle :icon="side === 'left' ? Back : Right"
+        :title="side === 'left' ? tr('固定到左侧','Pin left') : tr('固定到右侧','Pin right')"
+        :aria-label="(side === 'left' ? tr('固定到左侧','Pin left') : tr('固定到右侧','Pin right')) + ' ' + labels.get(item.key)"
+        :aria-pressed="item.pin === side" @click="item.pin = item.pin === side ? '' : side" />
+    </div>
+  </div>
+</template>
+`,
+  'src/components/YkDataTable.vue': String.raw`<script setup lang="ts" generic="T extends { id:string }">
+import { computed, onDeactivated, ref, watch, watchEffect } from 'vue'
+import { ArrowRight, FullScreen, Operation, Refresh, ScaleToOriginal, Setting } from '@element-plus/icons-vue'
+import { ElMessage } from 'element-plus'
+import config from '../template-config.json'
+import { useLabels } from '../composables/useLabels'
+import { columnPresentation, contains, matches, preferences, type Column, type Criteria, type Filter, type Option } from './dataTable'
+import YkColumnSettings from './YkColumnSettings.vue'
+import YkColumnFilter from './YkColumnFilter.vue'
+import YkQueryBar from './YkQueryBar.vue'
+import YkSelect from './YkSelect.vue'
+import YkPopover from './YkPopover.vue'
+
+const props = withDefaults(defineProps<{
+  tableKey:string; rows:T[]; columns:Column<T>[]; filters:Filter<T>[]
+  heightMode?:'fill'|'auto'; defaultVisibleCount?:number; columnsPerRow?:3|4; expandMode?:'popover'|'inline'
+  query?:Criteria; pageSize?:number; loading?:boolean; emptyText?:string; selectable?:boolean
+}>(),{ heightMode:'fill',defaultVisibleCount:3,columnsPerRow:3,expandMode:'popover',pageSize:20 })
+const emit = defineEmits<{ refresh:[] }>()
+defineSlots<{
+  toolbar?(props:{ selected:T[]; filtered:T[]; clearSelection:()=>void }):unknown
+  detail?(props:{ row:T }):unknown
+} & Record<string,(props:{ row:T }) => unknown>>()
+const { tr, state } = useLabels()
+const body = ref<HTMLElement>()
+const revision = ref(0)
+const page = ref(1), size = ref(String(props.pageSize))
+const sizes = computed<Option[]>(() => [...new Set([10,20,50,100,props.pageSize])].sort((a,b) => a-b)
+  .map(n => [String(n),n + tr(' 条/页',' / page')]))
+watch(() => props.pageSize,n => { size.value = String(n) })
+const query = ref<Criteria>({})
+const headers = ref<Record<string,string[]>>({})
+const sort = ref<{key:string; direction:1|-1}>()
+const selectedIds = ref<string[]>([]), expanded = ref('')
+function clearSelection() { selectedIds.value = [] }
+function reset(value:Criteria = {}) {
+  query.value = { ...value }
+  headers.value = {}
+  page.value = 1
+}
+watch(() => props.query,value => { reset(value); sort.value = undefined },{ immediate:true })
+watch([query,headers,size,sort],() => { page.value = 1 },{ deep:true })
+function cycle(key:string) {
+  sort.value = sort.value?.key !== key ? { key,direction:1 } :
+    sort.value.direction === 1 ? { key,direction:-1 } : undefined
+}
+const activeHeaders = computed(() => props.columns.filter(c => headers.value[c.key]?.length))
+const filtered = computed(() => {
+  const result = props.rows.filter(row => props.filters.every(f => matches(row,f,query.value))
+    && activeHeaders.value.every(c => {
+      const values = headers.value[c.key]
+      const cell = c.value?.(row) ?? ''
+      return c.options ? values.includes(String(cell)) : contains(cell,values[0])
+    }))
+  const order = sort.value
+  const read = props.columns.find(c => c.key === order?.key)?.value
+  if (read && order) {
+    const collator = new Intl.Collator(undefined,{ numeric:true })
+    result.sort((a,b) => {
+      const x = read(a), y = read(b)
+      return order.direction * (typeof x === 'number' && typeof y === 'number' ? x-y : collator.compare(String(x),String(y)))
+    })
+  }
+  return result
+})
+watch(() => filtered.value.length,total => { page.value = Math.min(page.value,Math.ceil(total / +size.value) || 1) })
+const rowsOnPage = computed(() => {
+  const start = (page.value - 1) * Number(size.value)
+  return filtered.value.slice(start,start + Number(size.value))
+})
+const selected = computed(() => rowsOnPage.value.filter(r => selectedIds.value.includes(r.id)))
+watch(rowsOnPage,() => {
+  clearSelection()
+  expanded.value = ''
+  body.value?.scrollTo({ top:0 })
+})
+// 本地表格重新挂载行视图，远程表格由父页面同步拉取数据。
+function refresh() {
+  revision.value++
+  clearSelection()
+  expanded.value = ''
+  body.value?.scrollTo({ top:0,left:0 })
+  emit('refresh')
+}
+function select(id:string, checked:boolean) {
+  selectedIds.value = checked ? [...selectedIds.value,id] : selectedIds.value.filter(key => key !== id)
+}
+
+const storageKey = ['ops:columns',location.pathname,config.name,config.mode,props.tableKey].join(':')
+function storageWarning() { ElMessage.warning(tr('无法读取或保存列设置','Could not load or save column settings')) }
+function restore() {
+  try { return preferences(props.columns,JSON.parse(localStorage.getItem(storageKey) ?? '[]')) }
+  catch { storageWarning(); return preferences(props.columns) }
+}
+const settings = ref(restore())
+watch(settings,value => {
+  try { localStorage.setItem(storageKey,JSON.stringify(value)) }
+  catch { storageWarning() }
+},{ deep:true })
+const viewport = ref(0)
+const compact = computed(() => viewport.value > 0 && viewport.value < 600)
+const miniWidth = computed(() => compact.value ? 28 : 40)
+const visible = computed(() => {
+  const rank = { left:0,'':1,right:2 }
+  const cols = settings.value.filter(s => s.visible).sort((a,b) => rank[a.pin]-rank[b.pin])
+    .map(s => {
+      const column = props.columns.find(c => c.key === s.key)!
+      const width = compact.value ? column.compactWidth ?? column.width : column.width
+      return { ...column,pin:s.pin,width }
+    })
+  // 窄屏仅保留操作列固定，其余固定列恢复滚动，避免遮住数据。
+  const sticky = cols.reduce((w,c) => w + (c.pin ? c.width : 0),0) + 120 < viewport.value
+  return cols.map((c,i) => {
+    const before = c.pin === 'right' ? cols.slice(i+1) : cols.slice(0,i)
+    const offset = before.reduce((sum,col) => sum + col.width,0)
+    const { align,tabular,actions } = columnPresentation(c)
+    const classes = ['yk-align-' + align,{ 'yk-tabular':tabular,'yk-actions-column':actions,'yk-fixed':actions || (sticky && c.pin) }]
+    return { ...c,actions,classes,style:c.pin ? { [c.pin]:offset + 'px' } : undefined }
+  })
+})
+const columnsWidth = computed(() => visible.value.reduce((sum,c) => sum + c.width,0))
+const actionWidth = computed(() => visible.value.find(c => c.actions)?.width ?? 0)
+watchEffect(cleanup => {
+  if (!body.value) return
+  const observer = new ResizeObserver(([entry]) => { viewport.value = entry.contentRect.width })
+  observer.observe(body.value)
+  cleanup(() => observer.disconnect())
+})
+const fullscreen = ref(false)
+const pop = ref<{ kind:'density'|'columns'; anchor:HTMLElement }>()
+const densities = computed(() => [
+  ['compact',tr('紧凑','Compact')],['comfortable',tr('默认','Default')],['spacious',tr('宽松','Spacious')]
+])
+const density = ref<string>()
+function toggle(kind:'density'|'columns',e:MouseEvent) {
+  pop.value = pop.value?.kind === kind ? undefined : { kind,anchor:e.currentTarget as HTMLElement }
+}
+watch(fullscreen,(active,_,cleanup) => {
+  if (!active) return
+  function escape(e:KeyboardEvent) {
+    if (e.key !== 'Escape' || e.defaultPrevented || [...document.querySelectorAll('[aria-modal="true"]')].some(el => el.getClientRects().length)) return
+    e.preventDefault()
+    fullscreen.value = false
+  }
+  window.addEventListener('keydown',escape)
+  cleanup(() => window.removeEventListener('keydown',escape))
+})
+onDeactivated(() => { fullscreen.value = false; pop.value = undefined })
+</script>
+<template>
+  <section class="ops-card yk-table" :class="{ 'yk-fill':heightMode === 'fill','yk-table-fullscreen':fullscreen }"
+    :data-table-density="density ?? state.density" :data-table-key="tableKey">
+    <YkQueryBar v-model="query" :filters="filters" :default-visible-count="defaultVisibleCount"
+      :columns-per-row="columnsPerRow" :expand-mode="expandMode" @reset="reset()">
+      <template #chips>
+        <el-tag v-for="c in activeHeaders" :key="c.key" closable @close="delete headers[c.key]">
+          {{ c.label }} · {{ headers[c.key].map(v => c.options?.find(o => o[0] === v)?.[1] ?? v).join(' / ') }}
+        </el-tag>
       </template>
-    </el-dropdown>
+    </YkQueryBar>
+    <div class="yk-toolbar">
+      <div class="actions yk-business">
+        <slot name="toolbar" :selected="selected" :filtered="filtered" :clear-selection="clearSelection" />
+      </div>
+      <div class="yk-tools">
+        <el-button text circle :icon="Refresh" :disabled="loading" :aria-label="tr('刷新表格','Refresh table')" :title="tr('刷新','Refresh')" @click="refresh" />
+        <el-button text circle :icon="Operation" :aria-label="tr('行密度','Density')" :title="tr('行密度','Density')" :aria-expanded="pop?.kind === 'density'" @click="toggle('density',$event)" />
+        <el-button text circle :icon="fullscreen ? ScaleToOriginal : FullScreen" :aria-pressed="fullscreen"
+          :aria-label="fullscreen ? tr('退出表格全屏','Exit table fullscreen') : tr('表格全屏','Table fullscreen')"
+          :title="fullscreen ? tr('退出全屏','Exit fullscreen') : tr('表格全屏','Table fullscreen')" @click="fullscreen = !fullscreen" />
+        <el-button text circle :icon="Setting" :aria-label="tr('列设置','Column settings')" :title="tr('列设置','Column settings')" :aria-expanded="pop?.kind === 'columns'" @click="toggle('columns',$event)" />
+      </div>
+      <YkPopover v-if="pop" :anchor="pop.anchor" :class="'yk-' + pop.kind" @close="pop = undefined">
+        <YkColumnSettings v-if="pop.kind === 'columns'" v-model="settings" :columns="columns" @reset="settings = preferences(columns)" />
+        <template v-else>
+          <el-button v-for="[value,text] in densities" :key="value" text :type="(density ?? state.density) === value ? 'primary' : 'default'"
+            @click="density = value; pop = undefined">{{ text }}</el-button>
+        </template>
+      </YkPopover>
+    </div>
+    <div class="yk-body" ref="body" :style="{ '--action-width':actionWidth + 'px' }" :aria-busy="loading" tabindex="0">
+      <el-skeleton v-if="loading" animated :rows="8" class="yk-loading" />
+      <table v-else class="yk-grid" :class="{ 'yk-compact-grid':compact }"
+        :style="{ minWidth:(columnsWidth + (selectable ? miniWidth : 0) + ($slots.detail ? miniWidth : 0)) + 'px' }">
+        <colgroup>
+          <col v-if="selectable" :width="miniWidth" />
+          <col v-if="$slots.detail" :width="miniWidth" />
+          <col v-for="c in visible" :key="c.key" :width="c.width" />
+        </colgroup>
+        <thead class="yk-head">
+          <tr>
+            <th class="yk-mini yk-align-center" v-if="selectable">
+              <el-checkbox :aria-label="tr('全选本页','Select page')" :disabled="!rowsOnPage.length"
+                :model-value="!!selected.length && selected.length === rowsOnPage.length"
+                :indeterminate="!!selected.length && selected.length < rowsOnPage.length"
+                @change="selectedIds = $event ? rowsOnPage.map(r => r.id) : []" />
+            </th>
+            <th class="yk-mini yk-align-center" v-if="$slots.detail"><span class="sr">{{ tr('展开','Expand') }}</span></th>
+            <th v-for="c in visible" :key="c.key" scope="col" class="yk-heading" :class="c.classes" :style="c.style"
+              :aria-sort="sort?.key === c.key ? (sort.direction === 1 ? 'ascending' : 'descending') : undefined">
+              <div class="yk-heading-inner">
+                <button v-if="c.sortable" class="yk-sort" :class="{ highlighted:sort?.key === c.key }" @click="cycle(c.key)">
+                  {{ c.label }}
+                  <svg width="12" height="18" viewBox="0 0 12 18" aria-hidden="true" fill="currentColor">
+                    <path d="M1 7 6 1l5 6Z" :opacity="sort?.key === c.key && sort.direction !== 1 ? .25 : 1" />
+                    <path d="m1 11 5 6 5-6Z" :opacity="sort?.key === c.key && sort.direction !== -1 ? .25 : 1" />
+                  </svg>
+                </button>
+                <template v-else>{{ c.label }}</template>
+                <YkColumnFilter v-if="c.filterable" :model-value="headers[c.key] ?? []" :options="c.options" :label="c.label"
+                  @update:model-value="headers[c.key] = $event" />
+              </div>
+            </th>
+          </tr>
+        </thead>
+        <tbody :key="revision">
+          <template v-for="row in rowsOnPage" :key="row.id">
+            <tr class="yk-row" :class="{ chosen:selectedIds.includes(row.id) }">
+              <td v-if="selectable" class="yk-mini yk-align-center">
+                <el-checkbox :model-value="selectedIds.includes(row.id)" :aria-label="tr('选择 ','Select ') + row.id" @change="select(row.id,!!$event)" />
+              </td>
+              <td v-if="$slots.detail" class="yk-mini yk-align-center">
+                <el-button text circle size="small" :icon="ArrowRight" class="yk-expand" :aria-expanded="expanded === row.id"
+                  :aria-label="tr('展开详情 ','Expand details ') + row.id" @click="expanded = expanded === row.id ? '' : row.id" />
+              </td>
+              <td v-for="c in visible" :key="c.key" class="yk-cell" :class="c.classes" :style="c.style">
+                <slot :name="'cell-' + c.key" :row="row">{{ c.value?.(row) }}</slot>
+              </td>
+            </tr>
+            <tr v-if="$slots.detail" :inert="expanded !== row.id">
+              <td class="yk-detail" :colspan="visible.length + (selectable ? 2 : 1)">
+                <div class="yk-reveal" :class="{ shown:expanded === row.id }">
+                  <div class="yk-clip"><div class="yk-detail-inner"><slot name="detail" :row="row" /></div></div>
+                </div>
+              </td>
+            </tr>
+          </template>
+        </tbody>
+      </table>
+      <el-empty v-if="!loading && !rowsOnPage.length" :image-size="76" :description="emptyText ?? tr('暂无数据','No data')" />
+    </div>
+    <footer class="yk-pager">
+      <span class="ops-note">{{ tr('共计','Total') }} {{ filtered.length }}</span>
+      <YkSelect v-model="size" :options="sizes" :label="tr('每页条数','Page size')" />
+      <el-pagination v-model:current-page="page" :page-size="+size" :total="filtered.length" layout="prev, pager, next"
+        :size="viewport < 600 ? 'small' : 'default'" :pager-count="5" />
+    </footer>
+  </section>
+</template>
+`,
+  'src/components/TabsView.vue': String.raw`<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
+import { useRoute, useRouter } from 'vue-router'
+import { Close, CircleClose, DArrowLeft, DArrowRight, FullScreen, MoreFilled,
+  Refresh, Remove, ScaleToOriginal, TopRight } from '@element-plus/icons-vue'
+import type { MenuEntry } from '../domain'
+import { useLabels } from '../composables/useLabels'
+import YkPopover from '../components/YkPopover.vue'
+
+const props = defineProps<{ tabs:MenuEntry[]; pins:string[]; home:string }>()
+const emit = defineEmits<{ close:[ids:string[],destination?:string]; refresh:[path:string]; pin:[id:string] }>()
+const { title,tr,state } = useLabels()
+const route = useRoute(), router = useRouter()
+const strip = ref<HTMLElement>(), menu = ref<HTMLElement>()
+const fullscreen = ref(false)
+const popup = shallowRef<{ tab:MenuEntry; anchor:HTMLElement | { x:number; y:number } }>()
+const pinPath = 'M15 3l6 6-3 1-4 5v4l-9-9h4l5-4zM9.5 14.5 3 21'
+const pinned = (tab:MenuEntry) => props.pins.includes(tab.id)
+const closable = (tab:MenuEntry) => !pinned(tab) && props.tabs.length > 1
+function closeTab(tab:MenuEntry) {
+  if (closable(tab)) emit('close',[tab.id])
+}
+function openMenu(tab:MenuEntry, anchor:HTMLElement | { x:number; y:number }) {
+  popup.value = { tab,anchor }
+  nextTick(() => menu.value?.querySelector<HTMLElement>('.tab-command')?.focus({ preventScroll:true }))
+}
+function more(event: MouseEvent) {
+  const tab = props.tabs.find(t => t.path === route.path)
+  if (popup.value) popup.value = undefined
+  else if (tab) openMenu(tab,event.currentTarget as HTMLElement)
+}
+const commands = computed(() => {
+  if (!popup.value) return []
+  const { tab } = popup.value
+  const index = props.tabs.indexOf(tab)
+  const removable = (items:MenuEntry[]) => items.filter(t => !pinned(t)).map(t => t.id)
+  const left = removable(props.tabs.slice(0,index))
+  const right = removable(props.tabs.slice(index+1))
+  const others = [...left,...right]
+  const all = removable(props.tabs.filter(t => t.path !== props.home))
+  return [
+    { label:tr('刷新当前页','Refresh page'), icon:Refresh, run:() => emit('refresh',tab.path) },
+    { label:pinned(tab) ? tr('取消固定','Unpin tab') : tr('固定标签','Pin tab'), run:() => emit('pin',tab.id) },
+    { label:tr('关闭当前','Close tab'), icon:Close, divider:true, disabled:!closable(tab), run:() => closeTab(tab) },
+    { label:tr('关闭其他','Close others'), icon:Remove, disabled:!others.length, run:() => emit('close',others,tab.path) },
+    { label:tr('关闭左侧','Close to the left'), icon:DArrowLeft, disabled:!left.length, run:() => emit('close',left) },
+    { label:tr('关闭右侧','Close to the right'), icon:DArrowRight, disabled:!right.length, run:() => emit('close',right) },
+    { label:tr('关闭全部','Close all'), icon:CircleClose, run:() => emit('close',all,props.home) },
+    { label:fullscreen.value ? tr('退出全屏','Exit fullscreen') : tr('内容区全屏','Content fullscreen'),
+      icon:fullscreen.value ? ScaleToOriginal : FullScreen, divider:true, run:() => { fullscreen.value = !fullscreen.value } },
+    { label:tr('在新标签页打开','Open in new tab'), icon:TopRight,
+      run:() => window.open(router.resolve(tab.path).href,'_blank','noopener,noreferrer') }
+  ]
+})
+function moveFocus(event:KeyboardEvent) {
+  const items = Array.from(menu.value?.querySelectorAll<HTMLElement>('.tab-command:not(:disabled)') ?? [])
+  const index = items.indexOf(document.activeElement as HTMLElement)
+  const delta = event.key === 'ArrowDown' ? 1 : -1
+  items[(index + delta + items.length) % items.length]?.focus()
+}
+function scrollTabs(event:WheelEvent) {
+  const list = strip.value
+  if (!list || list.scrollWidth <= list.clientWidth || event.ctrlKey || Math.abs(event.deltaX) >= Math.abs(event.deltaY)) return
+  event.preventDefault()
+  const unit = event.deltaMode === 1 ? 16 : event.deltaMode === 2 ? list.clientWidth : 1
+  const reduced = state.value.motion === 'reduced' || matchMedia('(prefers-reduced-motion: reduce)').matches
+  list.scrollBy({ left:event.deltaY * unit, behavior:reduced ? 'instant' : 'smooth' })
+}
+watch([() => route.path,() => props.tabs], () => {
+  popup.value = undefined
+  nextTick(() => strip.value?.querySelector('.tab.active')?.scrollIntoView({ block:'nearest',inline:'nearest' }))
+}, { immediate:true })
+function escape(event:KeyboardEvent) {
+  if (!fullscreen.value || event.key !== 'Escape' || event.defaultPrevented || popup.value) return
+  // 抽屉关闭后可能仍留在 DOM 中，只有可见的上层控件优先处理 Esc。
+  const layers = document.querySelectorAll('.yk-table-fullscreen, [role="dialog"][aria-modal="true"], .yk-trigger[aria-expanded="true"]')
+  if (![...layers].some(el => el.getClientRects().length)) fullscreen.value = false
+}
+onMounted(() => window.addEventListener('keydown',escape))
+onBeforeUnmount(() => window.removeEventListener('keydown',escape))
+</script>
+<template>
+  <div class="workspace-bar" :class="{ 'content-fullscreen':fullscreen }">
+    <div class="tabs" ref="strip" @wheel="scrollTabs">
+      <div v-for="tab in tabs" :key="tab.id" class="tab" :class="{ active:route.path === tab.path, pinned:pinned(tab) }"
+        @contextmenu.prevent="openMenu(tab,{ x:$event.clientX,y:$event.clientY })"
+        @keydown.shift.f10.prevent="openMenu(tab,$event.currentTarget as HTMLElement)"
+        @mousedown.middle.prevent @auxclick.middle.prevent="closeTab(tab)">
+        <router-link class="tab-label" :to="tab.path" aria-haspopup="menu">
+          <svg v-if="pinned(tab)" class="tab-pin" viewBox="0 0 24 24" role="img" :aria-label="tr('已固定','Pinned')">
+            <path :d="pinPath" />
+          </svg>
+          <span class="tab-title">{{ title(tab) }}</span>
+        </router-link>
+        <el-button v-if="!pinned(tab)" text circle size="small" :icon="Close" :disabled="!closable(tab)"
+          :aria-label="tr('关闭 ','Close ') + title(tab)" @click="closeTab(tab)" />
+      </div>
+    </div>
+    <el-button text circle :icon="Refresh" :aria-label="tr('刷新标签','Refresh tab')" @click="emit('refresh',route.path)" />
+    <el-button v-if="fullscreen" text circle :icon="ScaleToOriginal" :aria-label="tr('退出全屏','Exit fullscreen')" @click="fullscreen=false" />
+    <el-button text circle :icon="MoreFilled" :aria-label="tr('标签操作','Tab actions')" aria-haspopup="menu"
+      :aria-expanded="!!popup" @click="more" />
+    <YkPopover v-if="popup" :anchor="popup.anchor" @close="popup=undefined">
+      <div ref="menu" role="menu" :aria-label="title(popup.tab)" class="tab-menu" @contextmenu.prevent
+        @keydown.down.prevent="moveFocus" @keydown.up.prevent="moveFocus">
+        <template v-for="command in commands" :key="command.label">
+          <div v-if="command.divider" class="tab-divider" role="separator"></div>
+          <el-button class="tab-command" text role="menuitem" :disabled="command.disabled"
+            @click="command.run(); popup=undefined">
+            <el-icon v-if="command.icon" :size="16"><component :is="command.icon" /></el-icon>
+            <svg v-else class="tab-pin" viewBox="0 0 24 24" aria-hidden="true"><path :d="pinPath" /></svg>
+            <span class="tab-command-text">{{ command.label }}</span>
+          </el-button>
+        </template>
+      </div>
+    </YkPopover>
   </div>
 </template>
 `,
@@ -862,20 +1668,42 @@ watch(() => admin.db.settings, settings => Object.assign(draft,settings))
 `,
   'src/views/UsersView.vue': String.raw`<script setup lang="ts">
 import { computed, ref } from 'vue'
-import { Search, Plus } from '@element-plus/icons-vue'
-import YkSelect from '../components/YkSelect.vue'
+import { Plus } from '@element-plus/icons-vue'
 import { useAdmin } from '../stores/admin'
 import { useLabels } from '../composables/useLabels'
 import { usePermission } from '../composables/usePermission'
 import type { Account } from '../domain'
+import YkDataTable from '../components/YkDataTable.vue'
+import YkRowActions from '../components/YkRowActions.vue'
+import type { Column, Filter, RowAction } from '../components/dataTable'
+
+defineProps<{ pageId:string }>()
 const admin = useAdmin()
-const { tr,title,roleName,notify } = useLabels()
+const { en,tr,title,roleName,notify } = useLabels()
 const { can } = usePermission()
-const keyword = ref(''), role = ref(''), status = ref('')
 const roles = computed<[string,string][]>(() => admin.db.roles.map(r => [r.id,title(r)]))
-const users = computed(() => admin.db.users.filter(u => (!role.value || role.value === u.role)
-  && (!status.value || u.active === (status.value === 'active'))
-  && (u.name + ' ' + u.email).toLowerCase().includes(keyword.value.trim().toLowerCase())))
+const statuses = computed<[string,string][]>(() => [
+  ['active',tr('正常','Active')],['disabled',tr('停用','Disabled')]
+])
+const status = (user:Account) => user.active ? 'active' : 'disabled'
+const filters = computed<Filter<Account>[]>(() => [
+  { key:'q', label:tr('用户','User'), type:'text', placeholder:tr('姓名或邮箱','Name or email'), value:u => u.name + ' ' + u.email },
+  { key:'role', label:tr('角色','Role'), type:'select', placeholder:tr('全部角色','All roles'), options:roles.value, value:u => u.role },
+  { key:'status', label:tr('账户状态','Account status'), type:'select', placeholder:tr('全部状态','All statuses'), options:statuses.value, value:status }
+])
+const columns = computed<Column<Account>[]>(() => [
+  { key:'name', kind:'text', label:tr('用户','User'), width:220, sortable:true, filterable:true, value:u => u.name },
+  { key:'role', kind:'text', label:tr('角色','Role'), width:170, filterable:true, options:roles.value, value:u => u.role },
+  { key:'active', kind:'switch', label:tr('启用','Active'), width:115, filterable:true, options:statuses.value, value:status },
+  { key:'actions', kind:'actions', label:tr('操作','Actions'), width:215, compactWidth:en.value ? 162 : 136 }
+])
+function userActions(row:Account):RowAction[] {
+  return [
+    { key:'edit',label:tr('编辑','Edit'),permission:'users:manage',run:() => edit(row) },
+    { key:'login',label:tr('以此身份登录','Sign in as user'),permission:'users:manage',
+      disabled:!row.active || row.id === admin.user?.id,run:() => admin.signIn(row.id) }
+  ]
+}
 const open = ref(false)
 const draft = ref<Account>()
 function edit(u?: Account) {
@@ -887,45 +1715,33 @@ function submit() {
 }
 </script>
 <template>
-  <section class="ops-card">
-    <div class="filters">
-      <el-input v-model="keyword" clearable :prefix-icon="Search" :placeholder="tr('姓名或邮箱','Name or email')" />
-      <YkSelect v-model="role" :label="tr('角色','Role')" :options="[['',tr('全部角色','All roles')],...roles]" />
-      <YkSelect v-model="status" :label="tr('账户状态','Account status')" :options="[['',tr('全部状态','All statuses')],['active',tr('正常','Active')],['disabled',tr('停用','Disabled')]]" />
+  <YkDataTable table-key="users" :rows="admin.db.users" :columns="columns" :filters="filters"
+    :page-size="admin.db.settings.pageSize" :empty-text="tr('没有匹配的用户','No matching users')">
+    <template #toolbar>
       <el-button type="primary" v-permission="'users:manage'" :icon="Plus" @click="edit()">{{ tr('新建用户','Create user') }}</el-button>
-    </div>
-    <el-table :data="users" :empty-text="tr('没有匹配的用户','No matching users')">
-      <el-table-column :label="tr('用户','User')" min-width="195">
-        <template #default="{ row }"><b>{{ row.name }}</b><div class="ops-note">{{ row.email }}</div></template>
-      </el-table-column>
-      <el-table-column :label="tr('角色','Role')" min-width="150"><template #default="{ row }">{{ roleName(row.role) }}</template></el-table-column>
-      <el-table-column :label="tr('启用','Active')" width="100">
-        <template #default="{ row }">
-          <el-switch :model-value="row.active" :aria-label="row.name" :disabled="!can('users:manage') || row.id === '0'"
-            @change="notify(admin.saveUser({ ...row,active:!row.active }))" />
-        </template>
-      </el-table-column>
-      <el-table-column :label="tr('操作','Actions')" min-width="175">
-        <template #default="{ row }">
-          <el-button link type="primary" v-permission="'users:manage'" @click="edit(row)">{{ tr('编辑','Edit') }}</el-button>
-          <el-button link type="primary" v-permission="'users:manage'" :disabled="!row.active || row.id === admin.user?.id"
-            @click="admin.signIn(row.id)">{{ tr('以此身份登录','Sign in as user') }}</el-button>
-        </template>
-      </el-table-column>
-    </el-table>
-    <el-dialog v-model="open" width="min(92vw,460px)" :title="draft?.id ? tr('编辑用户','Edit user') : tr('新建用户','Create user')" append-to-body>
-      <el-form v-if="draft" label-position="top" @submit.prevent="submit">
-        <el-form-item :label="tr('姓名','Name')"><el-input v-model.trim="draft.name" maxlength="40" /></el-form-item>
-        <el-form-item :label="tr('邮箱（不可重复）','Email (unique)')"><el-input v-model.trim="draft.email" maxlength="120" /></el-form-item>
-        <el-form-item :label="tr('角色','Role')">
-          <el-select v-model="draft.role" :disabled="draft.id === '0'">
-            <el-option v-for="[id,text] in roles" :key="id" :label="text" :value="id" />
-          </el-select>
-        </el-form-item>
-        <el-button native-type="submit" type="primary" v-permission="'users:manage'">{{ tr('保存','Save') }}</el-button>
-      </el-form>
-    </el-dialog>
-  </section>
+    </template>
+    <template #cell-name="{ row }"><b>{{ row.name }}</b><div class="ops-note">{{ row.email }}</div></template>
+    <template #cell-role="{ row }">{{ roleName(row.role) }}</template>
+    <template #cell-active="{ row }">
+      <el-switch :model-value="row.active" :aria-label="row.name" :disabled="!can('users:manage') || row.id === '0'"
+        @change="notify(admin.saveUser({ ...row,active:!row.active }))" />
+    </template>
+    <template #cell-actions="{ row }">
+      <YkRowActions :actions="userActions(row)" />
+    </template>
+  </YkDataTable>
+  <el-dialog v-model="open" width="min(92vw,460px)" :title="draft?.id ? tr('编辑用户','Edit user') : tr('新建用户','Create user')" append-to-body>
+    <el-form v-if="draft" label-position="top" @submit.prevent="submit">
+      <el-form-item :label="tr('姓名','Name')"><el-input v-model.trim="draft.name" maxlength="40" /></el-form-item>
+      <el-form-item :label="tr('邮箱（不可重复）','Email (unique)')"><el-input v-model.trim="draft.email" maxlength="120" /></el-form-item>
+      <el-form-item :label="tr('角色','Role')">
+        <el-select v-model="draft.role" :disabled="draft.id === '0'">
+          <el-option v-for="[id,text] in roles" :key="id" :label="text" :value="id" />
+        </el-select>
+      </el-form-item>
+      <el-button native-type="submit" type="primary" v-permission="'users:manage'">{{ tr('保存','Save') }}</el-button>
+    </el-form>
+  </el-dialog>
 </template>
 `,
   'src/views/RolesView.vue': String.raw`<script setup lang="ts">
@@ -935,8 +1751,13 @@ import { codes, type Role } from '../domain'
 import { useAdmin } from '../stores/admin'
 import { useLabels } from '../composables/useLabels'
 import { usePermission } from '../composables/usePermission'
+import YkDataTable from '../components/YkDataTable.vue'
+import YkRowActions from '../components/YkRowActions.vue'
+import type { Column, Filter, RowAction } from '../components/dataTable'
+
+defineProps<{ pageId:string }>()
 const admin = useAdmin()
-const { tr,title,label,notify } = useLabels()
+const { en,tr,title,label,notify } = useLabels()
 const { can } = usePermission()
 const open = ref(false), creating = ref(false)
 const draft = ref<Role>({ id:'',zh:'',en:'',permissions:[] })
@@ -963,54 +1784,66 @@ const actions = computed<Record<string,string>>(() => ({
   approve:tr('确认收款','Approve'), ship:tr('发货及完成','Ship and complete'),
   refund:tr('退款','Refund'), export:tr('导出','Export')
 }))
-const members = (id:string) => admin.db.users.filter(u => u.role === id).length
+const memberCounts = computed(() => {
+  const counts = new Map<string,number>()
+  for (const user of admin.db.users) counts.set(user.role,(counts.get(user.role) ?? 0) + 1)
+  return counts
+})
+const members = (id:string) => memberCounts.value.get(id) ?? 0
+function roleActions(row:Role):RowAction[] {
+  const inspect = row.id === 'super_admin' || !can('roles:manage')
+  return [
+    { key:'permissions',kind:inspect ? 'view' : 'workflow',label:inspect ? tr('查看','Inspect') : tr('编辑权限','Edit permissions'),
+      run:() => edit(row) },
+    { key:'delete',kind:'danger',permission:'roles:manage',label:tr('删除','Delete'),visible:row.id !== 'super_admin',
+      disabled:!!members(row.id),confirm:tr('删除角色？','Delete role?'),run:() => admin.deleteRole(row.id) }
+  ]
+}
+const filters = computed<Filter<Role>[]>(() => [
+  { key:'q', label:tr('角色','Role'), type:'text', placeholder:tr('角色名称或标识','Role name or ID'), value:r => [r.zh,r.en,r.id].join(' ') },
+  { key:'members', label:tr('成员','Members'), type:'select', placeholder:tr('成员分配情况','Assignment'),
+    options:[['assigned',tr('有成员','Assigned')],['empty',tr('无成员','Unassigned')]], value:r => members(r.id) ? 'assigned' : 'empty' },
+  { key:'code', label:tr('权限','Permissions'), type:'text', placeholder:tr('搜索权限标识','Permission ID'),
+    value:r => (r.id === 'super_admin' ? [...codes,...admin.db.menus.map(m => m.permission)] : r.permissions).join(' ') }
+])
+const columns = computed<Column<Role>[]>(() => [
+  { key:'role', kind:'text', label:tr('角色','Role'), width:215, sortable:true, filterable:true, value:r => title(r) },
+  { key:'members', kind:'number', label:tr('成员','Members'), width:130, sortable:true, value:r => members(r.id) },
+  { key:'permissions', kind:'number', label:tr('权限','Permissions'), width:140, value:r => r.id === 'super_admin' ? tr('全部','All') : r.permissions.length },
+  { key:'actions', kind:'actions', label:tr('操作','Actions'), width:230, compactWidth:en.value ? 168 : 120 }
+])
 </script>
 <template>
-  <section class="ops-card">
-    <div class="section-heading">
-      <h2 class="ops-heading">{{ tr('权限矩阵','Permission matrix') }}</h2>
+  <YkDataTable table-key="roles" :rows="admin.db.roles" :columns="columns" :filters="filters"
+    :page-size="admin.db.settings.pageSize" :empty-text="tr('没有匹配的角色','No matching roles')">
+    <template #toolbar>
       <el-button type="primary" :icon="Plus" v-permission="'roles:manage'" @click="edit()">{{ tr('创建角色','Create role') }}</el-button>
-    </div>
-    <el-table :data="admin.db.roles">
-      <el-table-column :label="tr('角色','Role')" min-width="175">
-        <template #default="{ row }"><strong>{{ title(row) }}</strong><div class="ops-note">{{ row.id }}</div></template>
-      </el-table-column>
-      <el-table-column :label="tr('成员','Members')" width="110"><template #default="{ row }">{{ members(row.id) }}</template></el-table-column>
-      <el-table-column :label="tr('权限','Permissions')" width="130">
-        <template #default="{ row }">{{ row.id === 'super_admin' ? tr('全部','All') : row.permissions.length }}</template>
-      </el-table-column>
-      <el-table-column :label="tr('操作','Actions')" min-width="180">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="edit(row)">{{ row.id === 'super_admin' || !can('roles:manage') ? tr('查看','Inspect') : tr('编辑权限','Edit permissions') }}</el-button>
-          <el-popconfirm :title="tr('删除角色？','Delete role?')" @confirm="admin.deleteRole(row.id)">
-            <template #reference>
-              <el-button link type="danger" v-permission="'roles:manage'" :disabled="!!members(row.id)">{{ tr('删除','Delete') }}</el-button>
-            </template>
-          </el-popconfirm>
-        </template>
-      </el-table-column>
-    </el-table>
-    <p class="ops-note">{{ tr('删除前请先转移成员。超级管理员保留全部权限。','Reassign members before deletion. Super Admin retains all permissions.') }}</p>
-    <el-drawer v-model="open" size="min(94vw,650px)" :title="tr('权限矩阵','Permission matrix')" append-to-body>
-      <el-form :disabled="locked" label-position="top" @submit.prevent="submit">
-        <el-form-item :label="tr('角色标识（小写字母开头）','Role ID (start with a lowercase letter)')">
-          <el-input v-model.trim="draft.id" :disabled="!creating" maxlength="48" />
-        </el-form-item>
-        <div class="pair">
-          <el-form-item label="简体中文"><el-input v-model.trim="draft.zh" maxlength="40" /></el-form-item>
-          <el-form-item label="English"><el-input v-model.trim="draft.en" maxlength="40" /></el-form-item>
+      <span class="ops-note">{{ tr('删除前请先转移成员。超级管理员保留全部权限。','Reassign members before deletion. Super Admin retains all permissions.') }}</span>
+    </template>
+    <template #cell-role="{ row }"><strong>{{ title(row) }}</strong><div class="ops-note">{{ row.id }}</div></template>
+    <template #cell-actions="{ row }">
+      <YkRowActions :actions="roleActions(row)" />
+    </template>
+  </YkDataTable>
+  <el-drawer v-model="open" size="min(94vw,650px)" :title="tr('权限矩阵','Permission matrix')" append-to-body>
+    <el-form :disabled="locked" label-position="top" @submit.prevent="submit">
+      <el-form-item :label="tr('角色标识（小写字母开头）','Role ID (start with a lowercase letter)')">
+        <el-input v-model.trim="draft.id" :disabled="!creating" maxlength="48" />
+      </el-form-item>
+      <div class="pair">
+        <el-form-item label="简体中文"><el-input v-model.trim="draft.zh" maxlength="40" /></el-form-item>
+        <el-form-item label="English"><el-input v-model.trim="draft.en" maxlength="40" /></el-form-item>
+      </div>
+      <el-checkbox-group v-model="draft.permissions">
+        <div class="matrix-row" v-for="[name,list] in groups" :key="name">
+          <strong>{{ label(name) }}</strong>
+          <div class="actions"><el-checkbox v-for="code in list" :key="code" :value="code">
+          {{ codes.includes(code) ? actions[code.split(':')[1]!] : '' }} <span class="ops-note">{{ code }}</span></el-checkbox></div>
         </div>
-        <el-checkbox-group v-model="draft.permissions">
-          <div class="matrix-row" v-for="[name,list] in groups" :key="name">
-            <strong>{{ label(name) }}</strong>
-            <div class="actions"><el-checkbox v-for="code in list" :key="code" :value="code">
-            {{ codes.includes(code) ? actions[code.split(':')[1]!] : '' }} <span class="ops-note">{{ code }}</span></el-checkbox></div>
-          </div>
-        </el-checkbox-group>
-      </el-form>
-      <template #footer><el-button v-if="!locked" type="primary" v-permission="'roles:manage'" @click="submit">{{ tr('保存','Save') }}</el-button></template>
-    </el-drawer>
-  </section>
+      </el-checkbox-group>
+    </el-form>
+    <template #footer><el-button v-if="!locked" type="primary" v-permission="'roles:manage'" @click="submit">{{ tr('保存','Save') }}</el-button></template>
+  </el-drawer>
 </template>
 `,
   'src/views/MenusView.vue': String.raw`<script setup lang="ts">
@@ -1021,12 +1854,21 @@ import { useLabels } from '../composables/useLabels'
 import { usePermission } from '../composables/usePermission'
 import { useAdmin } from '../stores/admin'
 import ResetDemo from '../components/ResetDemo.vue'
+import YkRowActions from '../components/YkRowActions.vue'
+import type { RowAction } from '../components/dataTable'
 const admin = useAdmin()
 const { tr,title,notify } = useLabels()
 const { can } = usePermission()
 const menus = computed(() => [...admin.db.menus].sort((a,b) => a.sort-b.sort))
 const open = ref(false)
 const draft = ref<MenuEntry>()
+function menuActions(row:MenuEntry):RowAction[] {
+  return [
+    { key:'edit',label:tr('编辑','Edit'),permission:'menus:manage',run:() => edit(row) },
+    { key:'delete',kind:'danger',label:tr('删除','Delete'),permission:'menus:manage',disabled:row.id === 'MenusView',
+      confirm:tr('删除菜单和页面记录？','Delete page and records?'),run:() => admin.deleteMenu(row) }
+  ]
+}
 function edit(entry?: MenuEntry) {
   draft.value = entry ? { ...entry } : {
     id:'', zh:'', en:'', path:'/custom/', component:'ConfigurableKpiPage', icon:'DataAnalysis',
@@ -1044,7 +1886,7 @@ function submit() {
       <el-button type="primary" :icon="Plus" v-permission="'menus:manage'" @click="edit()">{{ tr('新增页面','Add page') }}</el-button>
       <ResetDemo />
     </div>
-    <el-table :data="menus">
+    <el-table :data="menus" class="ops-menu-table">
       <el-table-column :label="tr('页面','Page')" min-width="175">
         <template #default="{ row }">
           <div class="actions"><el-icon><component :is="icons[row.icon as keyof typeof icons]" /></el-icon>
@@ -1056,25 +1898,20 @@ function submit() {
       <el-table-column :label="tr('组件与权限','View & permission')" min-width="191">
         <template #default="{ row }">{{ row.component }}<div class="ops-note">{{ row.permission }}</div></template>
       </el-table-column>
-      <el-table-column :label="tr('排序','Sort')" width="129">
+      <el-table-column :label="tr('排序','Sort')" width="129" align="right">
         <template #default="{ row,$index }">
           {{ row.sort }}
           <el-button :icon="ArrowUp" circle text size="small" v-permission="'menus:manage'" :disabled="$index === 0" :aria-label="tr('上移','Move up')" @click="admin.moveMenu(row.id,-1)" />
           <el-button :icon="ArrowDown" circle text size="small" v-permission="'menus:manage'" :disabled="$index === menus.length-1" :aria-label="tr('下移','Move down')" @click="admin.moveMenu(row.id,1)" />
         </template>
       </el-table-column>
-      <el-table-column v-for="field in (['visible','keepAlive'] as const)" :key="field" :label="field === 'visible' ? tr('显示','Visible') : tr('缓存','Cache')" width="82">
+      <el-table-column v-for="field in (['visible','keepAlive'] as const)" :key="field" :label="field === 'visible' ? tr('显示','Visible') : tr('缓存','Cache')" width="82" align="center">
         <template #default="{ row }">
           <el-switch :model-value="row[field]" :disabled="!can('menus:manage')" :aria-label="title(row) + field" @change="admin.saveMenu({ ...row,[field]:!row[field] })" />
         </template>
       </el-table-column>
-      <el-table-column :label="tr('操作','Actions')" min-width="130">
-        <template #default="{ row }">
-          <el-button link type="primary" v-permission="'menus:manage'" @click="edit(row)">{{ tr('编辑','Edit') }}</el-button>
-          <el-popconfirm width="240" :title="tr('删除菜单和页面记录？','Delete page and records?')" @confirm="admin.deleteMenu(row)">
-            <template #reference><el-button link type="danger" v-permission="'menus:manage'" :disabled="row.id === 'MenusView'">{{ tr('删除','Delete') }}</el-button></template>
-          </el-popconfirm>
-        </template>
+      <el-table-column :label="tr('操作','Actions')" width="140" fixed="right" align="right">
+        <template #default="{ row }"><YkRowActions :actions="menuActions(row)" /></template>
       </el-table-column>
     </el-table>
     <p class="ops-note">{{ tr('隐藏仅影响导航。新权限可在角色矩阵中分配；内置页面同时校验原有查看权限。','Hidden pages remain routable. Assign new codes in Roles. Built-in views also require their own view permission.') }}</p>
@@ -1116,43 +1953,62 @@ import { computed,ref } from 'vue'
 import { useAdmin } from '../stores/admin'
 import { useLabels } from '../composables/useLabels'
 import type { Audit } from '../domain'
-import YkSelect from '../components/YkSelect.vue'
+import YkDataTable from '../components/YkDataTable.vue'
+import YkRowActions from '../components/YkRowActions.vue'
+import type { Column, Filter, RowAction } from '../components/dataTable'
+
+defineProps<{ pageId:string }>()
 const admin = useAdmin()
 const { tr,title,label,date,options } = useLabels()
-const keyword = ref(''), category = ref('')
 const selected = ref<Audit>(), open = ref(false)
-const rows = computed(() => admin.db.logs.filter(l => (!category.value || category.value === l.category)
-  && [l.actor,l.target,l.role,title(l.action)].join(' ').toLowerCase().includes(keyword.value.trim().toLowerCase())))
+type AuditRow = Audit & { id:string }
+// 同一毫秒内的批量操作可能有多条日志。以逆序位置区分，不改动存储格式。
+const rows = computed<AuditRow[]>(() => admin.db.logs.map((log,index,logs) => ({
+  ...log, id:log.time + '-' + (logs.length - index)
+})))
+const categories = computed(() => options(admin.db.logs.map(l => l.category),'').slice(1))
+function auditActions(row:AuditRow):RowAction[] {
+  return [{ key:'inspect',kind:'view',label:tr('查看','Inspect'),permission:'audit:view',
+    run:() => { selected.value = row; open.value = true } }]
+}
+const filters = computed<Filter<AuditRow>[]>(() => [
+  { key:'q', label:tr('日志','Event'), type:'text', placeholder:tr('搜索操作者、动作或对象','Actor, action or target'),
+    value:l => [l.actor,l.target,l.role,title(l.action)].join(' ') },
+  { key:'category', label:tr('事件类型','Event type'), type:'select', placeholder:tr('所有模块','All modules'),
+    options:categories.value, value:l => l.category },
+  { key:'time', label:tr('时间范围','Date range'), type:'date-range', value:l => l.time }
+])
+const columns = computed<Column<AuditRow>[]>(() => [
+  { key:'time', kind:'time', label:tr('时间','Time'), width:210, sortable:true, value:l => l.time },
+  { key:'actor', kind:'text', label:tr('操作者','Actor'), width:155, sortable:true, filterable:true, value:l => l.actor },
+  { key:'category', kind:'text', label:tr('模块','Module'), width:135, filterable:true, options:categories.value, value:l => l.category },
+  { key:'action', kind:'text', label:tr('动作','Action'), width:180, filterable:true, value:l => title(l.action) },
+  { key:'details', kind:'actions', label:tr('详情','Details'), width:100, compactWidth:76 }
+])
 </script>
 <template>
-  <section class="ops-card">
-    <div class="filters">
-      <el-input v-model="keyword" clearable :placeholder="tr('搜索操作者、动作或对象','Actor, action or target')" />
-      <YkSelect v-model="category" :label="tr('事件类型','Event type')" :options="options(admin.db.logs.map(l => l.category),tr('所有模块','All modules'))" />
+  <YkDataTable table-key="audit" :rows="rows" :columns="columns" :filters="filters"
+    :page-size="admin.db.settings.pageSize" :empty-text="tr('暂无日志','No events')">
+    <template #cell-time="{ row }">{{ date(row.time) }}</template>
+    <template #cell-category="{ row }">{{ label(row.category) }}</template>
+    <template #cell-details="{ row }">
+      <YkRowActions :actions="auditActions(row)" />
+    </template>
+  </YkDataTable>
+  <el-drawer v-model="open" size="min(92vw,460px)" :title="tr('事件详情','Event details')" append-to-body>
+    <div v-if="selected" class="stack">
+      <strong>{{ title(selected.action) }}</strong>
+      {{ date(selected.time) }} · {{ label(selected.category) }}
+      <div>{{ selected.actor }} · {{ selected.role }}</div>
+      <div class="ops-note">{{ selected.target || '—' }}</div>
     </div>
-    <el-table :data="rows" :empty-text="tr('暂无日志','No events')">
-      <el-table-column :label="tr('时间','Time')" min-width="180"><template #default="{ row }">{{ date(row.time) }}</template></el-table-column>
-      <el-table-column prop="actor" :label="tr('操作者','Actor')" min-width="115" />
-      <el-table-column :label="tr('模块','Module')" min-width="100"><template #default="{ row }">{{ label(row.category) }}</template></el-table-column>
-      <el-table-column :label="tr('动作','Action')" min-width="155"><template #default="{ row }">{{ title(row.action) }}</template></el-table-column>
-      <el-table-column :label="tr('详情','Details')" width="100">
-        <template #default="{ row }"><el-button link type="primary" @click="selected=row; open=true">{{ tr('查看','Inspect') }}</el-button></template>
-      </el-table-column>
-    </el-table>
-    <el-drawer v-model="open" size="min(92vw,460px)" :title="tr('事件详情','Event details')" append-to-body>
-      <div v-if="selected" class="stack">
-        <strong>{{ title(selected.action) }}</strong>
-        {{ date(selected.time) }} · {{ label(selected.category) }}
-        <div>{{ selected.actor }} · {{ selected.role }}</div>
-        <div class="ops-note">{{ selected.target || '—' }}</div>
-      </div>
-    </el-drawer>
-  </section>
+  </el-drawer>
 </template>
 `,
   'src/components/OrderActions.vue': String.raw`<script setup lang="ts">
 import { computed } from 'vue'
 import { workflow, type Sale } from '../domain'
+import type { RowAction } from './dataTable'
 import { useAdmin, mock } from '../stores/admin'
 import { usePermission } from '../composables/usePermission'
 import { useLabels } from '../composables/useLabels'
@@ -1163,27 +2019,33 @@ const { can } = usePermission()
 const { tr,title,notify } = useLabels()
 const available = computed(() => mock && props.rows.length ? workflow.filter(step =>
   can(step.code) && props.rows.every(row => step.from.includes(row.status))) : [])
+const actions = computed<RowAction[]>(() => available.value.map(step => ({
+  key:step.to,label:title(step),kind:step.to === 'refunded' ? 'danger' : 'workflow',
+  run:() => apply(step.to)
+})))
 function apply(to: string) {
   if (notify(admin.transition(props.rows,to))) emit('done')
 }
 </script>
 <template>
-  <template v-for="step in available" :key="step.to">
-    <el-popconfirm v-if="step.to === 'refunded' || rows.length > 1" width="220"
-      :title="tr('确认操作','Confirm') + ' · ' + title(step) + ' × ' + rows.length + '?'" @confirm="apply(step.to)">
-      <template #reference>
-        <el-button v-permission="step.code" link :type="step.to === 'refunded' ? 'danger' : 'primary'">{{ title(step) }}</el-button>
-      </template>
-    </el-popconfirm>
-    <el-button v-else v-permission="step.code" link type="primary" @click="apply(step.to)">{{ title(step) }}</el-button>
-  </template>
-  <span v-if="rows.length > 1 && !available.length" class="ops-note">{{ tr('无共同操作','No shared action') }}</span>
+  <slot :actions="actions">
+    <template v-for="action in actions" :key="action.key">
+      <el-popconfirm v-if="action.kind === 'danger' || rows.length > 1" width="220"
+        :title="tr('确认操作','Confirm') + ' · ' + action.label + ' × ' + rows.length + '?'" @confirm="action.run">
+        <template #reference>
+          <el-button link :type="action.kind === 'danger' ? 'danger' : 'primary'">{{ action.label }}</el-button>
+        </template>
+      </el-popconfirm>
+      <el-button v-else link type="primary" @click="action.run">{{ action.label }}</el-button>
+    </template>
+    <span v-if="rows.length > 1 && !actions.length" class="ops-note">{{ tr('无共同操作','No shared action') }}</span>
+  </slot>
 </template>
 `,
   'src/views/OrdersView.vue': String.raw`<script setup lang="ts">
-import { computed, onBeforeUnmount, ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
-import { Download, Search, Plus } from '@element-plus/icons-vue'
+import { Download, Plus } from '@element-plus/icons-vue'
 import config from '../template-config.json'
 import { channels } from '../api/operations'
 import type { Sale } from '../domain'
@@ -1191,33 +2053,64 @@ import { mock,useAdmin } from '../stores/admin'
 import { useLabels } from '../composables/useLabels'
 import { usePermission } from '../composables/usePermission'
 import OrderActions from '../components/OrderActions.vue'
-import YkSelect from '../components/YkSelect.vue'
-
-const compact = matchMedia('(max-width: 760px)')
-const narrow = ref(compact.matches)
-function resize() { narrow.value = compact.matches }
-compact.addEventListener('change',resize)
-onBeforeUnmount(() => compact.removeEventListener('change',resize))
+import YkDataTable from '../components/YkDataTable.vue'
+import YkRowActions from '../components/YkRowActions.vue'
+import type { Column, Criteria, Filter, Option, RowAction } from '../components/dataTable'
 
 const props = defineProps<{ pageId:string }>()
 const admin = useAdmin()
-const { tr,options,label,date,money,notify } = useLabels()
+const { en,tr,options,label,date,money,notify } = useLabels()
 const { can,canAny } = usePermission()
 const route = useRoute(), router = useRouter()
-const keyword = ref(''), status = ref(''), channel = ref('')
-const page = ref(1), size = computed(() => admin.db.settings.pageSize)
-const selected = ref<Sale[]>([]), detail = ref<Sale>()
+const query = ref<Criteria>({})
+const detail = ref<Sale>()
 const drawer = ref(false), creating = ref(false)
+function inspect(row:Sale) {
+  detail.value = row
+  drawer.value = true
+}
+function detailsAction(row:Sale):RowAction {
+  return { key:'details',kind:'view',label:tr('详情','Details'),permission:'orders:view',run:() => inspect(row) }
+}
 const buyer = ref(''), amount = ref(100), source = ref('web')
-const table = ref<{ clearSelection:() => void }>()
-const statuses = computed(() => options(admin.db.orders.map(o => o.status),tr('全部状态','All statuses')))
-const sources = computed(() => options(admin.db.orders.map(o => o.channel),tr('全部渠道','All channels')))
-const filtered = computed(() => admin.db.orders.filter(o => (!status.value || o.status === status.value)
-  && (!channel.value || o.channel === channel.value)
-  && (o.id + ' ' + o.customer).toLowerCase().includes(keyword.value.trim().toLowerCase())))
-const rows = computed(() => filtered.value.slice((page.value-1)*size.value,page.value*size.value))
-watch([keyword,status,channel,size], () => { page.value = 1 })
-watch(rows, () => table.value?.clearSelection())
+const statuses = computed(() => options(admin.db.orders.map(o => o.status),'').slice(1))
+const sources = computed(() => options(admin.db.orders.map(o => o.channel),'').slice(1))
+
+// 补充维度仅用于演示。保留原始订单对象，状态流转依赖 store 中的对象身份。
+const payments = computed<Option[]>(() => [
+  ['wechat',tr('微信支付','WeChat Pay')],['alipay',tr('支付宝','Alipay')],['card',tr('银行卡','Bank card')]
+])
+const owners:Option[] = ['林晓','陈宇','沈晴','苏禾'].map(name => [name,name])
+const cities = computed<Option[]>(() => [
+  ['sh',tr('上海','Shanghai')],['sz',tr('深圳','Shenzhen')],['hz',tr('杭州','Hangzhou')],
+  ['bj',tr('北京','Beijing')],['cd',tr('成都','Chengdu')]
+])
+function dimension(row:Sale, list:Option[]) {
+  let hash = 0
+  for (const ch of row.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
+  return list[hash % list.length]!
+}
+const filters = computed<Filter<Sale>[]>(() => [
+  { key:'q',label:tr('订单','Order'),type:'text',placeholder:tr('搜索订单号或客户','Order ID or customer'),value:o => o.id + ' ' + o.customer },
+  { key:'status',label:tr('状态','Status'),type:'select',placeholder:tr('全部状态','All statuses'),options:statuses.value,value:o => o.status },
+  { key:'channel',label:tr('渠道','Channel'),type:'select',placeholder:tr('全部渠道','All channels'),options:sources.value,value:o => o.channel },
+  { key:'payment',label:tr('支付方式','Payment'),type:'select',options:payments.value,value:o => dimension(o,payments.value)[0] },
+  { key:'amount',label:tr('金额范围','Amount range'),type:'number-range',value:o => o.amount },
+  { key:'owner',label:tr('负责人','Owner'),type:'select',options:owners,value:o => dimension(o,owners)[0] },
+  { key:'city',label:tr('城市','City'),type:'select',options:cities.value,value:o => dimension(o,cities.value)[0] },
+  { key:'created',label:tr('下单日期','Order date'),type:'date-range',value:o => o.createdAt ?? '' }
+])
+const columns = computed<Column<Sale>[]>(() => [
+  { key:'id', kind:'text', label:tr('订单号 / 客户','Order / Customer'),width:176,sortable:true,value:o => o.id },
+  { key:'channel', kind:'text', label:tr('渠道','Channel'),width:112,filterable:true,options:sources.value,value:o => o.channel },
+  { key:'amount', kind:'number', label:tr('金额','Amount'),width:114,sortable:true,value:o => o.amount },
+  { key:'status', kind:'status', label:tr('状态','Status'),width:138,sortable:true,filterable:true,options:statuses.value,value:o => o.status },
+  { key:'time', kind:'time', label:tr('下单时间','Ordered at'),width:183,sortable:true,value:o => o.createdAt ? Date.parse(o.createdAt) : 0 },
+  { key:'payment', kind:'text', label:tr('支付方式','Payment'),width:132,hidden:true,value:o => dimension(o,payments.value)[1] },
+  { key:'owner', kind:'text', label:tr('负责人','Owner'),width:104,hidden:true,value:o => dimension(o,owners)[1] },
+  { key:'city', kind:'text', label:tr('城市','City'),width:104,hidden:true,value:o => dimension(o,cities.value)[1] },
+  { key:'actions', kind:'actions', label:tr('操作','Actions'),width:212,compactWidth:en.value ? 178 : 144 }
+])
 function create() {
   buyer.value = ''
   amount.value = 100
@@ -1227,15 +2120,12 @@ function create() {
 function submit() {
   if (!notify(admin.addOrder(buyer.value,amount.value,source.value))) return
   creating.value = false
-  status.value = keyword.value = channel.value = ''
-  page.value = 1
+  query.value = {}
 }
 watch(() => route.fullPath, () => {
   if (props.pageId !== route.meta.id || !Object.keys(route.query).length) return
-  keyword.value = String(route.query.q ?? '')
-  status.value = String(route.query.status ?? '')
-  channel.value = String(route.query.channel ?? '')
-  if (route.query.create && mock && can('orders:create')) create()
+  query.value = { q:String(route.query.q ?? ''),status:String(route.query.status ?? ''),channel:String(route.query.channel ?? '') }
+  if ('create' in route.query && mock && can('orders:create')) create()
   void router.replace({ path:route.path })
 }, { immediate:true })
 
@@ -1244,9 +2134,8 @@ function cell(value: string | number) {
   const safe = typeof value === 'string' && /^[\s]*[=+\-@]/.test(value) ? "'" + value : String(value)
   return '"' + safe.replaceAll('"','""') + '"'
 }
-function exportOrders() {
+function exportOrders(data:Sale[]) {
   if (!config.allowExport || !can('orders:export')) return
-  const data = selected.value.length ? selected.value : filtered.value
   const header = [tr('订单号','Order ID'),tr('客户','Customer'),tr('金额','Amount'),tr('状态','Status'),tr('渠道','Channel'),tr('时间','Time')]
   const lines = [header,...data.map(o => [o.id,o.customer,o.amount,label(o.status),label(o.channel),o.createdAt ?? ''])]
   const csv = lines.map(line => line.map(cell).join(',')).join('\r\n')
@@ -1260,70 +2149,65 @@ function exportOrders() {
 }
 </script>
 <template>
-  <section class="ops-card">
-    <div class="filters">
-      <el-input v-model="keyword" clearable :prefix-icon="Search" :placeholder="tr('搜索订单号或客户','Order ID or customer')" />
-      <YkSelect v-model="status" :label="tr('订单状态','Order status')" :options="statuses" />
-      <YkSelect v-model="channel" :label="tr('渠道','Channel')" :options="sources" />
+  <YkDataTable table-key="orders" :rows="admin.db.orders" :columns="columns" :filters="filters" :query="query"
+    :default-visible-count="3" :columns-per-row="3" expand-mode="popover" :page-size="admin.db.settings.pageSize"
+    :loading="admin.busy" :empty-text="tr('暂无匹配订单','No matching orders')" @refresh="admin.load"
+    :selectable="(mock && canAny(['orders:approve','orders:ship','orders:refund'])) || (config.allowExport && can('orders:export'))">
+    <template #toolbar="{ selected,filtered,clearSelection }">
       <el-button v-if="mock" type="primary" v-permission="'orders:create'" :icon="Plus" @click="create">{{ tr('创建订单','Create order') }}</el-button>
-      <el-button v-if="config.allowExport" v-permission="'orders:export'" :disabled="!filtered.length" :icon="Download" @click="exportOrders">
+      <el-button v-if="config.allowExport" v-permission="'orders:export'" :disabled="!filtered.length || admin.busy" :icon="Download"
+        @click="exportOrders(selected.length ? selected : filtered)">
         {{ selected.length ? tr('导出选中','Export selected') : tr('导出 CSV','Export CSV') }}
       </el-button>
-    </div>
-    <div v-if="selected.length" class="actions selection">
-      {{ tr('已选','Selected') }} {{ selected.length }}
-      <OrderActions :rows="selected" @done="table?.clearSelection()" />
-      <el-button link @click="table?.clearSelection()">{{ tr('清空','Clear') }}</el-button>
-    </div>
-    <el-table class="order-table" ref="table" :data="rows" :empty-text="tr('暂无匹配订单','No matching orders')" @selection-change="selected = $event">
-      <el-table-column v-if="(mock && canAny(['orders:approve','orders:ship','orders:refund'])) || (config.allowExport && can('orders:export'))" type="selection" width="44" />
-      <el-table-column :label="tr('订单号 / 客户','Order / Customer')" min-width="130">
-        <template #default="{ row }">
-          <button class="order-id" @click="detail=row; drawer=true">{{ row.id }}</button>
-          <div class="ops-note">{{ row.customer }}{{ narrow ? " · " + label(row.channel) : "" }}</div>
-        </template>
-      </el-table-column>
-      <el-table-column v-if="!narrow" :label="tr('渠道','Channel')" min-width="100"><template #default="{ row }">{{ label(row.channel) }}</template></el-table-column>
-      <el-table-column v-if="!narrow" :label="tr('金额','Amount')" min-width="115"><template #default="{ row }"><b>{{ money(row.amount) }}</b></template></el-table-column>
-      <el-table-column :label="narrow ? tr('金额与状态','Amount / Status') : tr('状态','Status')" min-width="108">
-        <template #default="{ row }"><b v-if="narrow" class="order-amount">{{ money(row.amount) }}</b>
-          <span class="order-tag" :data-status="row.status">{{ label(row.status) }}</span></template>
-      </el-table-column>
-      <el-table-column v-if="!narrow" :label="tr('操作','Actions')" min-width="225">
-        <template #default="{ row }">
-          <el-button link type="primary" @click="detail=row; drawer=true">{{ tr('详情','Details') }}</el-button>
-          <OrderActions :rows="[row]" />
-        </template>
-      </el-table-column>
-    </el-table>
-    <p v-if="narrow" class="ops-note">{{ tr('点订单号查看详情和可用操作','Tap an order ID for details and actions') }}</p>
-    <div class="pager">
-      <span class="ops-note">{{ tr('共计','Total') }} {{ filtered.length }}</span>
-      <el-pagination v-model:current-page="page" :page-size="size" :total="filtered.length" layout="prev, pager, next" :pager-count="5" />
-    </div>
-    <el-dialog v-model="creating" width="min(92vw,460px)" :title="tr('创建订单','Create order')" append-to-body>
-      <el-form label-position="top" @submit.prevent="submit">
-        <el-form-item :label="tr('客户','Customer')"><el-input v-model.trim="buyer" maxlength="80" /></el-form-item>
-        <el-form-item :label="tr('金额（元）','Amount (CNY)')"><el-input-number v-model="amount" :precision="2" :min="0.01" :step="0.01" :max="99999999" /></el-form-item>
-        <el-form-item :label="tr('渠道','Channel')">
-          <el-select v-model="source"><el-option v-for="key in channels" :key="key" :label="label(key)" :value="key" /></el-select>
-        </el-form-item>
-        <el-button native-type="submit" type="primary" v-permission="'orders:create'" :disabled="!buyer">{{ tr('创建','Create') }}</el-button>
-      </el-form>
-    </el-dialog>
-    <el-drawer v-model="drawer" size="min(92vw,460px)" :title="tr('订单详情','Order details')" append-to-body>
-      <div v-if="detail" class="stack">
-        <strong>{{ detail.id }} · {{ money(detail.amount) }}</strong>
-        <div>{{ detail.customer }} · {{ label(detail.channel) }}</div>
-        <div class="actions"><OrderActions :rows="[detail]" /></div>
-        <el-timeline>
-          <el-timeline-item v-for="event in detail.history" :key="event.status" :timestamp="date(event.time)" type="primary">
-            {{ label(event.status) }} {{ event.actor }}
-          </el-timeline-item>
-        </el-timeline>
+      <div v-if="selected.length" class="actions yk-batch">
+        {{ tr('已选','Selected') }} {{ selected.length }}
+        <OrderActions :rows="selected" @done="clearSelection" />
+        <el-button link @click="clearSelection">{{ tr('清空','Clear') }}</el-button>
       </div>
-    </el-drawer>
-  </section>
+    </template>
+    <template #cell-id="{ row }">
+      <button class="order-id" @click="inspect(row)">{{ row.id }}</button>
+      <div class="ops-note">{{ row.customer }}</div>
+      <div class="yk-mobile-summary">{{ money(row.amount) }} · {{ label(row.status) }}</div>
+    </template>
+    <template #cell-channel="{ row }">{{ label(row.channel) }}</template>
+    <template #cell-amount="{ row }"><b>{{ money(row.amount) }}</b></template>
+    <template #cell-status="{ row }"><span class="order-tag" :data-status="row.status">{{ label(row.status) }}</span></template>
+    <template #cell-time="{ row }">{{ date(row.createdAt) }}</template>
+    <template #cell-actions="{ row }">
+      <OrderActions :rows="[row]" v-slot="{ actions }">
+        <YkRowActions :actions="[detailsAction(row), ...actions]" />
+      </OrderActions>
+    </template>
+    <template #detail="{ row }">
+      <strong>{{ tr('演示信息','Demo data') }}</strong>
+      <span>{{ tr('支付方式','Payment') }} · {{ dimension(row,payments)[1] }}</span>
+      <span>{{ tr('负责人','Owner') }} · {{ dimension(row,owners)[1] }}</span>
+      <span>{{ tr('城市','City') }} · {{ dimension(row,cities)[1] }}</span>
+    </template>
+  </YkDataTable>
+  <el-dialog v-model="creating" width="min(92vw,460px)" :title="tr('创建订单','Create order')" append-to-body>
+    <el-form label-position="top" @submit.prevent="submit">
+      <el-form-item :label="tr('客户','Customer')"><el-input v-model.trim="buyer" maxlength="80" /></el-form-item>
+      <el-form-item :label="tr('金额（元）','Amount (CNY)')"><el-input-number v-model="amount" :precision="2" :min="0.01" :step="0.01" :max="99999999" /></el-form-item>
+      <el-form-item :label="tr('渠道','Channel')">
+        <el-select v-model="source"><el-option v-for="key in channels" :key="key" :label="label(key)" :value="key" /></el-select>
+      </el-form-item>
+      <el-button native-type="submit" type="primary" v-permission="'orders:create'" :disabled="!buyer">{{ tr('创建','Create') }}</el-button>
+    </el-form>
+  </el-dialog>
+  <el-drawer v-model="drawer" size="min(92vw,460px)" :title="tr('订单详情','Order details')" append-to-body>
+    <div v-if="detail" class="stack">
+      <strong>{{ detail.id }} · {{ money(detail.amount) }}</strong>
+      <div>{{ detail.customer }} · {{ label(detail.channel) }}</div>
+      <div class="actions"><OrderActions :rows="[detail]" /></div>
+      <el-timeline>
+        <el-timeline-item v-for="event in detail.history" :key="event.status" :timestamp="date(event.time)" type="primary">
+          {{ label(event.status) }} {{ event.actor }}
+        </el-timeline-item>
+      </el-timeline>
+    </div>
+  </el-drawer>
 </template>
 `,
   'src/components/KpiCard.vue': String.raw`<script setup lang="ts">
@@ -1549,8 +2433,8 @@ function go(query: Record<string,string>) {
               <div class="ops-note">{{ row.customer }}</div>
             </template>
           </el-table-column>
-          <el-table-column :label="tr('金额','Amount')" min-width="90"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
-          <el-table-column :label="tr('状态','Status')" min-width="108" align="right">
+          <el-table-column :label="tr('金额','Amount')" min-width="90" align="right"><template #default="{ row }">{{ money(row.amount) }}</template></el-table-column>
+          <el-table-column :label="tr('状态','Status')" min-width="108" align="center">
             <template #default="{ row }"><span class="order-tag" :data-status="row.status">{{ label(row.status) }}</span></template>
           </el-table-column>
         </el-table>
@@ -1620,9 +2504,9 @@ function add() {
       <el-button type="primary" :disabled="!task" @click="add">{{ tr('添加任务','Add task') }}</el-button>
     </div>
     <el-table :data="rows">
-      <el-table-column prop="title" sortable :label="tr('任务','Task')" />
-      <el-table-column prop="owner" :label="tr('负责人','Owner')" />
-      <el-table-column :label="tr('完成','Done')"><template #default="{ row }">
+      <el-table-column prop="title" align="left" sortable :label="tr('任务','Task')" />
+      <el-table-column prop="owner" align="left" :label="tr('负责人','Owner')" />
+      <el-table-column align="center" :label="tr('完成','Done')"><template #default="{ row }">
         <el-switch :model-value="row.done" :aria-label="row.title" @change="admin.saveTicket(pageId,{...row,done:!row.done})" />
       </template></el-table-column>
     </el-table>
@@ -1728,7 +2612,7 @@ html[data-layout='topnav'] { --side: 0px; }
 .ops-navigation,.ops-card {
   background:var(--panel); backdrop-filter:var(--frost); border:1px solid var(--line);
 }
-.ops-header,.ops-brand,.nav-entry,.ops-profile,.section-heading,.environment,.ops-link,.filters,.pager,.legend-item {
+.ops-header,.ops-brand,.nav-entry,.ops-profile,.section-heading,.environment,.ops-link,.filters,.legend-item {
   display:flex; align-items:center; gap:.75rem;
 }
 .ops-header {
@@ -1813,7 +2697,7 @@ html[data-layout='topnav'] { --side: 0px; }
   padding:1.15rem var(--ops-gutter) 3rem; max-width:var(--yk-content); margin:auto;
   display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap);
 }
-.section-heading,.pager { justify-content:space-between; }
+.section-heading { justify-content:space-between; }
 .ops-title,.ops-heading { margin:0; line-height:1.4; font-weight:700; }
 .ops-title { font-size:1.65rem; }
 
@@ -1821,7 +2705,6 @@ html[data-layout='topnav'] { --side: 0px; }
 .ops-card { min-width:0; padding:var(--gap); border-radius:calc(var(--radius) * 1.2); box-shadow:var(--shadow); }
 .ops-note { font-size:.8rem; color:var(--muted); }
 .ops-link { color:var(--brand); font-size:.85rem; font-weight:600; gap:.2rem; }
-.pager { margin-top:var(--gap); }
 .filters { flex-wrap:wrap; }
 .filters .el-input { max-width:21rem; flex:1 1 12rem; }
 
@@ -1855,9 +2738,12 @@ html[data-layout='topnav'] { --side: 0px; }
   transform: translateY(-65%) rotate(45deg);
 }
 .ops-card .el-table { margin-top:1rem; --el-table-bg-color:transparent; --el-table-tr-bg-color:transparent; --el-table-header-bg-color:color-mix(in srgb,var(--ink) 4%,transparent); --el-table-header-text-color:var(--muted); }
+.ops-card .ops-menu-table {
+  --el-table-bg-color:var(--surface); --el-table-tr-bg-color:var(--surface);
+  --el-table-header-bg-color:color-mix(in srgb,var(--ink) 4%,var(--surface)); --el-table-row-hover-bg-color:var(--tint);
+}
 .order-id { color:var(--brand); font-weight:600; overflow-wrap:anywhere; white-space:normal; text-align:left; min-height:26px; }
 .order-id:hover { text-decoration:underline; }
-.order-amount { display:block; }
 .order-tag { color:var(--brand); padding:.3rem .6rem; border-radius:calc(var(--radius)*.65); background:var(--tint); font-size:.78rem; }
 .order-tag[data-status='completed'] { background:#0db7881c; color:#057458; }
 .order-tag[data-status='pending'] { background:#ffb12924; color:#985407; }
@@ -1903,8 +2789,6 @@ html[data-layout='topnav'] { --side: 0px; }
   .kpi .kpi-icon { width:32px; height:32px; }
   .kpi { gap:.25rem; }
 
-  .pager { flex-wrap:wrap; }
-  .ops-card .order-table { font-size:.84rem; }
   .order-tag { padding:.2rem .45rem; font-size:.76rem; }
 }
 @media (max-width:380px) {
@@ -1951,7 +2835,7 @@ html:root {
 .stack,.pair { display:grid; gap:var(--gap); min-width:0; grid-template-columns:minmax(0,1fr); align-content:start; }
 .pair { grid-template-columns:repeat(2,minmax(0,1fr)); gap:.8rem; }
 .full { width:100%; }
-.section-heading,.pager { flex-wrap:wrap; }
+.section-heading { flex-wrap:wrap; }
 .actions,.workspace-bar,.tabs,.tab,.kpi-head,.segment { display:flex; align-items:center; gap:.55rem; }
 .actions { flex-wrap:wrap; }
 :is(.actions,.filters,.pair,.stack) > .el-button + .el-button { margin-left:0; }
@@ -1967,7 +2851,6 @@ html:root {
 .filters .el-input,.filters .el-button { min-height:36px; }
 .matrix-row { display:grid; gap:.55rem; padding:1rem 0; border-top:1px solid var(--line); font-size:.9rem; }
 .matrix-row .el-checkbox { margin-right:.5rem; white-space:normal; height:auto; min-height:30px; }
-.selection { padding:.7rem; background:var(--tint); border-radius:var(--radius); margin-top:1rem; }
 .order-tag[data-status='refunded'] { background:#ea53601c; color:color-mix(in srgb,#e95360 70%,var(--ink)); }
 .order-tag[data-status='shipped'] { background:#009ac91c; color:color-mix(in srgb,#009ac9 55%,var(--ink)); }
 .kpi { text-align:left; display:grid; gap:.25rem; white-space:normal; }
@@ -2027,7 +2910,6 @@ html:root {
   .filters .yk-select { flex:1 1 8rem; min-width:0; }
   .kpi .ops-note { font-size:.73rem; }
   .plot { height:10rem; font-size:.65rem; margin-right:.8rem; gap:1rem; }
-  .pager { justify-content:center; }
   .workspace-bar { gap:.15rem; }
 }
 @media (max-width:420px) {
@@ -2036,6 +2918,201 @@ html:root {
   .kpi .kpi-icon { display:none; }
   .kpi-value { font-size:1.22rem; }
   .tick:nth-of-type(even):not(:last-of-type) { display:none; }
+}
+
+.operations:has(.workspace-bar.content-fullscreen) { --side:0px; --header:0px; }
+.operations:has(.workspace-bar.content-fullscreen) > :is(.ops-header,.ops-navigation) { display:none; }
+.operations:has(.workspace-bar.content-fullscreen) .ops-main { max-width:none; }
+.workspace-bar { flex:none; }
+.workspace-bar > .el-button + .el-button { margin-left:0; }
+.tabs { overscroll-behavior-x:contain; }
+.tab.pinned { padding-right:.75rem; }
+.tab .tab-label { display:flex; align-items:center; gap:.35rem; min-height:24px; }
+.tab-title { overflow:hidden; text-overflow:ellipsis; }
+.tab-pin { width:16px; height:16px; flex:none; fill:none; stroke:currentColor; stroke-width:1.8; stroke-linecap:round; stroke-linejoin:round; }
+.tab-label .tab-pin { color:var(--brand); }
+.tab-menu { display:grid; min-width:11.5rem; margin:-6px; }
+.tab-menu .tab-command {
+  margin:0; height:2.15rem; justify-content:flex-start; padding-inline:.75rem;
+  color:var(--ink); border-radius:max(3px,calc(var(--radius) - 3px)); font-size:.875rem;
+  transition:color var(--duration) var(--ease),background-color var(--duration) var(--ease);
+}
+.tab-menu .tab-command:not(:disabled):is(:hover,:focus-visible) { background:var(--tint); color:var(--brand); }
+.tab-command-text { margin-left:.55rem; }
+.tab-divider { margin:.32rem .55rem; border-top:1px solid var(--line); }
+
+/* 只有填充型列表接管剩余高度，普通路由和 auto 模式延续文档滚动。 */
+.ops-main:has(> .yk-fill) {
+  display:flex; flex-direction:column; min-height:0; height:calc(100dvh - var(--header));
+  padding-block:1rem; gap:1rem;
+}
+.yk-table {
+  display:flex; flex-direction:column; min-height:0; gap:1rem; padding-bottom:.8rem;
+  --select-padding:.36rem .72rem; --row-space:.64rem; --el-checkbox-height:24px;
+}
+.yk-table[data-table-density='compact'] { --row-space:.3rem; }
+.yk-table[data-table-density='spacious'] { --row-space:1rem; }
+.yk-fill,.yk-fill .yk-body,.yk-table-fullscreen .yk-body { flex:1; min-height:0; }
+html:has(.yk-table-fullscreen) { overflow:hidden; }
+.ops-main .yk-table.yk-table-fullscreen {
+  position:fixed; inset:0; z-index:90; max-width:none; border-radius:0; background:var(--surface);
+}
+.yk-popover {
+  position:fixed; z-index:1900; max-width:calc(100vw - 20px); max-height:calc(100dvh - 20px);
+  overflow:auto; overscroll-behavior:contain; padding:12px;
+  color:var(--ink); background:var(--panel); backdrop-filter:var(--frost);
+  border:1px solid var(--line); border-radius:var(--radius);
+  box-shadow:0 14px 48px -12px #0b133642,0 2px 8px #0b133611;
+  font-size:.9rem; font-variant-numeric:tabular-nums; transform-origin:top;
+  animation:yk-arrive var(--duration) var(--ease);
+}
+.yk-popover:focus { outline:none; }
+@keyframes yk-arrive { from { opacity:0; transform:translateY(-5px) scale(.98); } }
+.yk-query,.yk-filter-panel { container-type:inline-size; --select-padding:.36rem .72rem; }
+.yk-query { border-bottom:1px solid var(--line); padding-bottom:1rem; }
+.yk-query-form,.yk-toolbar,.yk-tools,.yk-pager,.yk-setting,.yk-heading-inner,.yk-sort,.yk-funnel,.yk-detail-inner {
+  display:flex; align-items:center; gap:.6rem;
+}
+.yk-query-form { flex-wrap:wrap; align-items:flex-end; gap:.75rem 1.15rem; }
+.yk-fields { flex:1; display:grid; grid-template-columns:repeat(var(--columns),minmax(0,1fr)); gap:.85rem; min-width:0; }
+.yk-field { display:grid; min-width:0; grid-template-columns:minmax(0,1fr); gap:.32rem; }
+.yk-field-label { color:var(--muted); font-size:.8rem; font-weight:550; }
+.yk-field .el-input,.yk-query-actions .el-button { min-height:2.25rem; }
+.yk-field .yk-trigger { overflow:hidden; text-align:left; white-space:normal; line-height:1.3; }
+.yk-field .yk-list { max-width:100%; }
+.yk-range { display:grid; align-items:center; grid-template-columns:minmax(0,1fr) auto minmax(0,1fr); gap:.3rem; color:var(--muted); }
+.yk-query-actions { margin-left:auto; gap:.5rem; }
+.yk-query-actions .el-button.is-text { padding-inline:.45rem; }
+.yk-badge { background:var(--tint); padding:3px 5px; margin-inline:.25rem; border-radius:var(--radius); }
+.yk-filter-panel { width:58rem; padding:1.2rem; }
+@media (min-height:640px) { .yk-filter-panel { overflow:visible; } }
+.yk-filter-panel .yk-fields { margin-top:.9rem; }
+.yk-panel-actions { margin-top:1.1rem; justify-content:flex-end; }
+.yk-chips:not(:empty) { margin-top:.75rem; }
+.yk-chips .el-tag { flex:none; height:26px; }
+.yk-chips { flex-wrap:nowrap; overflow-x:auto; scrollbar-width:thin; overscroll-behavior-x:contain; }
+.yk-reveal { display:grid; grid-template-rows:0fr; transition:grid-template-rows var(--duration) var(--ease); }
+.yk-reveal.shown { grid-template-rows:1fr; }
+.yk-extra { order:1; flex-basis:100%; margin-top:-.75rem; }
+.yk-extra-clip { min-height:0; overflow:hidden; }
+.yk-extra.shown .yk-extra-clip { overflow:visible; }
+.yk-extra .yk-fields { padding-top:.75rem; }
+.yk-toolbar { flex-wrap:wrap; justify-content:space-between; }
+.yk-business { flex:1 1 auto; }
+.yk-business:empty,.yk-chips:empty { display:none; }
+.yk-batch { padding:.28rem .65rem; background:var(--tint); border-radius:var(--radius); font-size:.85rem; }
+.yk-tools { margin-left:auto; flex:none; gap:.16rem; }
+.yk-tools .el-button,.yk-density .el-button { margin:0; }
+.yk-tools .el-button { font-size:17px; color:var(--muted); width:32px; height:32px; }
+.yk-tools .el-button:is(:hover,[aria-pressed=true],[aria-expanded=true]) { background:var(--tint); color:var(--brand); }
+.yk-density { display:grid; gap:2px; padding:6px; min-width:8rem; }
+.yk-columns { width:23rem; }
+.yk-settings-head { padding-bottom:.4rem; margin-bottom:.4rem; border-bottom:1px solid var(--line); }
+.yk-setting { gap:.4rem; padding-block:.18rem; }
+.yk-setting[draggable=true] { cursor:grab; }
+.yk-setting.dropping { background:var(--tint); }
+.yk-setting .el-checkbox { margin:0; white-space:normal; height:auto; }
+.yk-grip { color:var(--muted); flex:none; }
+.yk-setting .el-button { width:27px; height:27px; font-size:14px; }
+.yk-column-panel { width:15rem; }
+.yk-enum { display:grid; margin-top:.4rem; }
+.yk-body { overflow:auto; overscroll-behavior:contain; scrollbar-width:thin; }
+.yk-body:focus-visible { outline-offset:1px; }
+/* 普通列聚焦时避开固定操作列，操作按钮自身获得焦点时不应推动背后的表格。 */
+.yk-body:not(:has(.yk-actions-column:focus-within)) { scroll-padding-right:var(--action-width); }
+.yk-grid { table-layout:fixed; width:100%; border-spacing:0; font-size:.88rem; text-align:left; line-height:1.5; }
+.yk-head { position:sticky; top:0; z-index:3; color:var(--muted); --head-bg:color-mix(in srgb,var(--ink) 4%,var(--surface)); }
+.yk-heading,.yk-head .yk-mini { background:var(--head-bg); height:44px; font-size:.83rem; font-weight:600; }
+.yk-head .yk-mini:first-child,.yk-heading:first-child { border-top-left-radius:var(--radius); }
+.yk-heading:last-child { border-top-right-radius:var(--radius); }
+.yk-heading,.yk-cell { padding:var(--row-space) .7rem; }
+.yk-heading { padding-block:.5rem; }
+.yk-mini { padding:0; }
+.yk-align-left { text-align:left; --heading-align:flex-start; }
+.yk-align-center { text-align:center; --heading-align:center; }
+.yk-align-right { text-align:right; --heading-align:flex-end; }
+.yk-tabular { font-variant-numeric:tabular-nums; }
+.yk-heading-inner { justify-content:var(--heading-align); }
+.yk-heading,.yk-mini,.yk-cell { border-bottom:1px solid var(--line); }
+.yk-heading-inner,.yk-sort { gap:.4rem; }
+.yk-sort,.yk-funnel { height:26px; transition:color var(--duration) var(--ease); }
+.yk-funnel { justify-content:center; width:24px; border-radius:var(--radius); }
+.yk-sort:is(.highlighted,:hover),.yk-funnel:is(.highlighted,:hover,[aria-expanded=true]) { color:var(--brand); }
+.yk-funnel:is(.highlighted,:hover,[aria-expanded=true]) { background:var(--tint); }
+.yk-row:hover { --row-bg:color-mix(in srgb,var(--brand) 4%,var(--surface)); }
+.yk-row.chosen { --row-bg:var(--tint); }
+.yk-row .yk-mini,.yk-cell { background:var(--row-bg,transparent); transition:background-color var(--duration) var(--ease); }
+.yk-fixed { position:sticky; z-index:1; box-shadow:0 0 0 1px var(--line); }
+.yk-cell.yk-fixed { background:var(--row-bg,var(--surface)); }
+.yk-actions-column { right:0; z-index:2; white-space:nowrap; box-shadow:-1px 0 var(--line),-6px 0 10px -8px #10142733; }
+.yk-row-actions { display:flex; flex-wrap:nowrap; justify-content:flex-end; align-items:center; gap:10px; white-space:nowrap; }
+.yk-row-actions .yk-action,.yk-action-menu .yk-action { margin:0; flex:none; }
+.yk-row-actions .yk-action { padding:0; min-height:28px; font-size:14px; }
+.yk-row-actions .yk-more { width:28px; height:28px; font-weight:700; letter-spacing:2px; border-radius:var(--radius); }
+.yk-more:is(:hover,:focus-visible,[aria-expanded=true]) { background:var(--tint); }
+.yk-action-menu { display:grid; min-width:8rem; margin:-6px; }
+.yk-action-menu .yk-action { justify-content:flex-start; }
+.yk-confirm { width:15rem; }
+/* 保留操作列固定时，压缩横向留白，让窄屏首列仍能显示订单号。 */
+.yk-compact-grid .yk-heading,.yk-compact-grid .yk-cell { padding-inline:6px; }
+.yk-compact-grid .yk-row-actions { gap:5px; }
+.yk-compact-grid .yk-action,.yk-compact-grid .order-id { font-size:12px; }
+.yk-compact-grid .yk-more { width:24px; }
+.yk-expand { transition:transform var(--duration) var(--ease); }
+.yk-expand[aria-expanded=true] { transform:rotate(90deg); color:var(--brand); }
+.yk-detail { padding:0; background:color-mix(in srgb,var(--brand) 5%,transparent); }
+.yk-clip { overflow:hidden; min-height:0; }
+.yk-detail-inner { padding:1rem; gap:1.6rem; flex-wrap:wrap; }
+.yk-loading { padding:1.2rem; }
+.yk-pager { flex:none; flex-wrap:wrap; border-top:1px solid var(--line); padding-top:.8rem; gap:.5rem 1rem; }
+.yk-pager .yk-select { min-width:7rem; }
+.yk-pager .el-pagination { margin-left:auto; }
+@container (max-width: 750px) {
+  .yk-query-form .yk-fields { flex-basis:100%; }
+  .yk-query-actions { justify-content:flex-end; }
+}
+@container (max-width: 610px) {
+  .yk-fields { grid-template-columns:repeat(2,minmax(0,1fr)); }
+  .yk-field:first-child:nth-last-child(3),.yk-field:has(.yk-range) { grid-column:1 / -1; }
+}
+@container (max-width: 430px) {
+  .yk-query-form,.yk-fields { gap:.5rem; }
+  .yk-query-actions { gap:.3rem; }
+  .yk-query-actions .el-button { padding-inline:.55rem; }
+  .yk-query .yk-field-label { position:absolute; clip-path:inset(50%); }
+}
+@media (max-height:620px),(max-width:760px) {
+  .yk-filter-panel { padding:.85rem; }
+  .ops-main:has(> .yk-fill) { padding-block:.65rem; gap:.55rem; }
+  .yk-table { padding:.72rem; gap:.6rem; }
+  .yk-toolbar { gap:.4rem; }
+  .yk-tools { gap:0; }
+  .yk-tools .el-button { width:28px; height:30px; }
+  .yk-query { padding-bottom:.6rem; }
+  .yk-pager { padding-top:.5rem; justify-content:center; gap:.4rem .8rem; }
+  .yk-pager .el-pagination { margin-inline:auto; }
+}
+.yk-mobile-summary { display:none; }
+@media (max-width:600px) {
+  .yk-mobile-summary { display:block; color:var(--muted); font-size:.79rem; }
+  .yk-detail-inner { width:calc(100vw - 4rem); gap:.45rem 1rem; }
+}
+@media (max-height:650px) {
+  .ops-main:has(> .yk-fill) .ops-title { display:none; }
+  .yk-table { gap:.45rem; }
+  .yk-query { padding-bottom:.45rem; }
+  .yk-pager { padding-top:.35rem; }
+}
+@media (max-height:520px) {
+  .operations:has(.yk-fill):not(:has(.content-fullscreen)) { --header:46px; }
+  .ops-main:has(> .yk-fill) { padding-block:.3rem; gap:.3rem; }
+  .ops-main:has(> .yk-fill) .workspace-bar { padding-bottom:.3rem; }
+  .yk-toolbar .ops-note { display:none; }
+  .yk-table .yk-heading,.yk-table .yk-head .yk-mini { height:34px; padding-block:.16rem; }
+  .yk-table .yk-cell { padding-block:.25rem; }
+  .yk-query-form { gap:.35rem; }
+  .yk-query .yk-field-label { position:absolute; clip-path:inset(50%); }
+  .yk-table { padding-block:.35rem; }
 }
 `,
   'README.md': String.raw`# 运营工作台
@@ -2050,6 +3127,15 @@ html:root {
 - mock 使用本地订单。订单可收款、发货、完成或退款。模板允许导出并具有 orders:export 时，CSV 导出当前选择或全部筛选结果。
 - live 通过 src/api/operations.ts 匿名读取 GET /operations。返回 orders 数组（唯一 id、customer、数值 amount、status，可选 channel 和 ISO 时间 createdAt）和 users 客户数组（id、name、email）。客户与管理账户分开。接口订单只读，趋势只统计有时间的订单。净收入排除待处理和已退款订单。
 - 侧栏右边缘可切换 72px 图标栏。右上角外观面板可切换主题、布局、语言与动效，偏好独立保存。
+
+## 标签与列表
+
+- 右键标签或按 Shift+F10 打开菜单。中键关闭未固定的标签，至少保留一个。固定项按身份保存，刷新只重建目标页面。Esc 先关闭浮层，再退出表格或内容区全屏。
+- 订单、用户、角色和审计使用 src/components/YkDataTable.vue。字段与列定义见 dataTable.ts，行必须有唯一字符串 id。heightMode 默认 fill，嵌入普通页面可设为 auto。expandMode 默认 popover，也支持 inline。区间上限使用字段名加 .end，日期按本地自然日筛选。
+- 查询条件与列筛选取交集，行选择限当前页。列设置按 tableKey 本地保存，支持拖动或按钮调整顺序，至少保留一列。窄屏空间不足时仅操作列保持固定，可用 compactWidth 指定表格可视宽度小于 600px 时的列宽。
+- Column.kind 同时决定表头、排序与筛选控件和单元格的对齐。text（默认）及 time 靠左，金额、计数和百分比用 number 靠右，time 和 number 使用等宽数字。status、switch、selection、index、expand、icon、avatar 居中。actions 固定最右且内容右对齐，key 为 actions 时可省略 kind。
+- 操作列使用 YkRowActions，传入含唯一 key、label、run 的 RowAction 数组。先按 visible 和 permission 过滤，再按 view、workflow（默认）、danger 排列。前三项直接显示，其余从“更多操作”打开，方向键选择，Esc 关闭。danger 必须确认，可通过 confirm 指定提示语。
+- 订单的支付方式、负责人、城市均为根据订单号生成的演示数据，不属于接口字段。接入真实业务时请替换 OrdersView.vue 中的 dimension 及对应选项。
 
 ## 上线前
 
