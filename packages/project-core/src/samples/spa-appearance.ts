@@ -1,3 +1,5 @@
+import { selectMenu } from './select-menu.js';
+
 /** 三个 Vue 单页样板共用同一套外观控件。仅桌面版读取 Tauri 环境和主题配置。 */
 export function spaAppearance(preset: 'topnav' | 'sidebar' | 'desktop'): Record<string, string> {
   const platform = preset === 'desktop'
@@ -220,10 +222,12 @@ watchEffect(async (cleanup) => {
   </Teleport>
 </template>
 `,
+    'src/components/YkSelect.vue': selectMenu,
     'src/components/AppearanceControls.vue': String.raw`<script setup lang="ts">
 import { computed, ref } from 'vue'
 import { palettes, useAppearance } from '../composables/useAppearance'
 import ChoiceGroup from './ChoiceGroup.vue'
+import YkSelect from './YkSelect.vue'
 import WallpaperSettings from './WallpaperSettings.vue'
 
 const { state, tr, storageFailed } = useAppearance()
@@ -394,13 +398,11 @@ function choosePalette(id: typeof state.value.palette) {
           ['reduced', tr('减弱', 'Reduced')],
         ]"
       />
-      <label class="setting">
+      <div class="setting">
         <span class="setting-name">{{ tr('语言', 'Language') }}</span>
-        <select v-model="state.lang" class="field" :aria-label="tr('语言', 'Language')">
-          <option value="zh-CN">ZH · 简体中文</option>
-          <option value="en">EN · English</option>
-        </select>
-      </label>
+        <YkSelect v-model="state.lang" :label="tr('语言', 'Language')"
+          :options="[['zh-CN', 'ZH · 简体中文'], ['en', 'EN · English']]" />
+      </div>
     </div>
   </dialog>
 </template>

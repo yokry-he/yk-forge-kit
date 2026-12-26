@@ -143,7 +143,8 @@ top.value = uni.getMenuButtonBoundingClientRect().bottom + 4
 // #endif
 </script>
 <template>
-  <view class="store" :class="['style-'+prefs.style,'layout-'+prefs.layout,'surface-'+prefs.surface,{dark}]" :style="tokens">
+  <view class="store" :class="['style-'+prefs.style,'layout-'+prefs.layout,'surface-'+prefs.surface,{dark}]" :style="tokens"
+    :data-motion="prefs.motion===2?'reduced':prefs.motion===1?'subtle':'spring'">
     <view v-if="prefs.style===2" class="wall" :class="{heroWall:prefs.crop}" :style="{background:wallpaper,filter:'blur('+prefs.blur+'px)',opacity:1-prefs.scrim/100}"></view>
     <view class="wrap" :style="{paddingTop:top+'px'}">
       <view class="shop-header">
@@ -318,9 +319,77 @@ import config from '../../template-config.json'
   </StoreShell>
 </template>
 `,
+  'src/components/YkSelect.vue': `<script setup lang="ts">
+import { getCurrentInstance, ref } from 'vue'
+defineOptions({ options:{styleIsolation:'shared'} })
+const props = defineProps<{ listId:string; label:string; options:string[]; modelValue:number }>()
+const emit = defineEmits<{ 'update:modelValue':[index:number] }>()
+const vm = getCurrentInstance()!.proxy
+const open = ref(false)
+const above = ref(true)
+const active = ref(0)
+
+function focusTrigger() {
+  // #ifdef H5
+  document.getElementById(props.listId+'-trigger')?.focus({preventScroll:true})
+  // #endif
+}
+function toggle() {
+  focusTrigger()
+  active.value = props.modelValue
+  open.value = !open.value
+  if (!open.value) return
+  // 抽屉滚动区占满视口，默认朝上避免底部溢出。按行高、内边距和间隔判断下方空间。
+  uni.createSelectorQuery().in(vm).select('.menu-trigger').boundingClientRect(rect => {
+    if (!rect || Array.isArray(rect) || rect.bottom == null) return
+    above.value = uni.getWindowInfo().windowHeight - rect.bottom < props.options.length * 44 + 12 + 6
+  }).exec()
+}
+function close() {
+  open.value = false
+  focusTrigger()
+}
+function choose(index:number) {
+  emit('update:modelValue',index)
+  close()
+}
+function onKey(event:KeyboardEvent) {
+  if (event.key==='Tab') { open.value=false; return }
+  if (event.key==='Escape' && !open.value) return
+  if (!['Escape','Enter',' ','ArrowUp','ArrowDown','Home','End'].includes(event.key)) return
+  event.preventDefault()
+  event.stopPropagation()
+  if (event.key==='Escape') return close()
+  if (event.key==='Enter' || event.key===' ') return open.value ? choose(active.value) : toggle()
+  if (!open.value) toggle()
+  const count = props.options.length
+  if (event.key==='Home') active.value=0
+  else if (event.key==='End') active.value=count-1
+  else active.value=(active.value+(event.key==='ArrowDown'?1:-1)+count)%count
+}
+</script>
+<template>
+  <view class="select-menu" :class="{expanded:open,above}">
+    <view v-if="open" class="menu-dismiss" @click.stop="close" @touchmove.stop.prevent @wheel.stop.prevent></view>
+    <view :id="listId+'-trigger'" class="menu-trigger" role="combobox" tabindex="0"
+      :aria-label="label" aria-haspopup="listbox" :aria-controls="listId" :aria-expanded="open"
+      :aria-activedescendant="open?listId+'-'+active:undefined" @click="toggle" @keydown="onKey">
+      <text>{{ options[modelValue] }}</text><view class="menu-chevron" aria-hidden="true"></view>
+    </view>
+    <view :id="listId" class="menu-list" role="listbox" :aria-label="label" :aria-hidden="!open">
+      <view v-for="(option,i) in options" :key="option" :id="listId+'-'+i" class="menu-item"
+        :class="{selected:i===modelValue,highlighted:i===active}" role="option" :aria-selected="i===modelValue"
+        @click="choose(i)">
+        <text>{{ option }}</text><view v-if="i===modelValue" class="menu-check" aria-hidden="true"></view>
+      </view>
+    </view>
+  </view>
+</template>
+`,
   'src/components/Preferences.vue': `<script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue'
 import { prefs as p, tr, failed, palettes, palette, walls, validImage, type Option } from '../appearance'
+import YkSelect from './YkSelect.vue'
 defineOptions({ options:{styleIsolation:'shared'} })
 defineProps<{top:number}>()
 const emit = defineEmits<{close:[]}>()
@@ -465,10 +534,8 @@ onBeforeUnmount(() => {
             <text class="heading">A</text><text>{{ 92+8*p.scale }}%</text>
           </view>
         </view>
-        <view class="control"><text class="label">{{ tr('语言','Language') }}</text>
-          <picker class="language" :value="p.lang" :range="languages" @change="choose('lang',Number($event.detail.value))">
-            <view class="pref-row"><text>{{ languages[p.lang] }}</text><text>⌄</text></view>
-          </picker>
+        <view class="control language"><text class="label">{{ tr('语言','Language') }}</text>
+          <YkSelect v-model="p.lang" list-id="shop-language" :label="tr('语言','Language')" :options="languages"/>
         </view>
       </view>
     </scroll-view>
@@ -492,7 +559,7 @@ onBeforeUnmount(() => {
 .btn { display:flex; align-items:center; justify-content:center; margin:0; border:none; padding:0; min-height:42px; line-height:1.4; font:inherit; color:inherit; background:transparent; border-radius:var(--radius); cursor:pointer; transition:transform var(--motion),background-color var(--motion) }
 .btn::after { border:0 }
 .btn:active { transform:scale(.96) }
-.btn:focus-visible,.language:focus-visible,.search:focus-within { outline:2px solid var(--brand); outline-offset:2px }
+.btn:focus-visible,.menu-trigger:focus-visible,.search:focus-within { outline:2px solid var(--brand); outline-offset:2px }
 .shop-header,.section,.buy-row,.pref-row,.basket-item,.stepper { display:flex; align-items:center; gap:10px }
 .shop-header { min-height:74px; gap:8px }
 .shop-title,.item-name { font-weight:700; font-size:1.02em }
@@ -630,11 +697,33 @@ onBeforeUnmount(() => {
 .swatches { display:grid; grid-template-columns:repeat(5,minmax(0,1fr)); gap:10px }
 .swatch { min-height:36px; color:white; font-weight:750; text-shadow:0 1px 4px #12132b; border-radius:9px }
 .range { flex:1; min-width:0 }
-.language { margin-top:8px; padding:12px; border:1px solid var(--line); border-radius:var(--radius) }
+.select-menu { position:relative; margin-top:8px; --duration:220ms; user-select:none; -webkit-tap-highlight-color:transparent }
+[data-motion="reduced"] .select-menu { --duration:0ms }
+.menu-dismiss { position:fixed; inset:0; z-index:1 }
+.menu-trigger,.menu-item { display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding:0 14px }
+.menu-trigger,.menu-list { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); z-index:2 }
+.menu-trigger { position:relative; min-height:44px; transition:border-color var(--duration) var(--ease) }
+.menu-trigger:hover,.expanded .menu-trigger { border-color:var(--brand) }
+.menu-chevron,.menu-check { flex:none; width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg) }
+.menu-chevron { color:var(--muted); transition:transform var(--duration) var(--ease) }
+.expanded .menu-chevron { color:var(--brand); transform:translateY(2px) rotate(225deg) }
+.menu-check { width:5px; height:11px; margin-right:2px }
+.menu-list {
+  position:absolute; left:0; right:0; top:calc(100% + 6px); padding:5px; box-shadow:0 10px 32px -8px rgba(15,15,45,.26);
+  visibility:hidden; opacity:0; pointer-events:none; transform-origin:top; transform:translateY(-5px) scale(.98);
+  transition:opacity var(--duration) var(--ease),transform var(--duration) var(--ease),visibility 0s var(--duration)
+}
+.above .menu-list { top:auto; bottom:calc(100% + 6px); transform-origin:bottom; transform:translateY(5px) scale(.98) }
+.expanded .menu-list { visibility:visible; opacity:1; pointer-events:auto; transform:none; transition-delay:0s }
+.surface-2 .menu-list,.style-2 .menu-list { backdrop-filter:blur(20px) }
+.menu-item { height:44px; border-radius:calc(var(--radius) * .7) }
+.menu-item.selected { color:var(--brand); font-weight:650; background:var(--tint) }
+.menu-item.highlighted:not(.selected),.menu-item:hover { background:var(--glow) }
 .pref-row .search { margin:0 }
 .upload { margin:8px 0 }
 @media(prefers-reduced-motion:reduce) {
   .store { --motion:0ms linear }
+  .select-menu { --duration:0ms }
   .btn:active { transform:none }
 }
 `,

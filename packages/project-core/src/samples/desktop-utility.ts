@@ -59,6 +59,7 @@ import config from './template-config.json'
 import { useAppearance, useAppearanceRuntime } from './composables/useAppearance'
 import AppearanceButton from './components/AppearanceButton.vue'
 import ToolIcon from './components/ToolIcon.vue'
+import YkSelect from './components/YkSelect.vue'
 import { statistics } from './statistics'
 
 useAppearanceRuntime()
@@ -181,10 +182,8 @@ async function copyText() {
           </button>
         </div>
         <div class="tools">
-          <select class="typeface" v-model="serif" :aria-label="tr('字体', 'Typeface')">
-            <option :value="false">{{ tr('系统默认', 'System') }}</option>
-            <option :value="true">{{ tr('宋体', 'Serif') }}</option>
-          </select>
+          <YkSelect class="typeface" v-model="serif" :label="tr('字体', 'Typeface')"
+            :options="[[false, tr('系统默认', 'System')], [true, tr('宋体', 'Serif')]]" />
           <div class="size-group">
             <button class="step" :disabled="size <= 10" :aria-label="tr('减小字号', 'Smaller type')" @click="size--">−</button>
             <output>{{ size }} px</output>
@@ -275,9 +274,9 @@ async function copyText() {
 .document[aria-pressed=true]::after { transform: scaleX(1); }
 .focus { margin-left: auto; }
 .tools { gap: .55rem; padding: .65rem var(--pad); border-bottom: 1px solid var(--line); color: var(--muted); font-size: .845rem; }
-.typeface, .size-group, .step, .action, .clear { border-radius: var(--radius); min-height: 2.25rem; }
-.typeface, .size-group { border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
-.typeface { padding-inline: .5rem; }
+.size-group, .step, .action, .clear { border-radius: var(--radius); min-height: 2.25rem; }
+.size-group { border: 1px solid var(--line); background: var(--panel); color: var(--ink); }
+.typeface { --select-padding: .2rem .5rem; --select-size: 1em; flex: none; min-width: 7.25em; }
 .size-group { gap: .2rem; margin-right: auto; font-variant-numeric: tabular-nums; }
 .step { width: 2rem; min-height: 2.125rem; font-size: 1rem; }
 .action, .clear { gap: .45rem; padding: 0 .5rem; justify-content: center; transition: background var(--duration) var(--ease); }
@@ -318,7 +317,8 @@ async function copyText() {
   [data-layout=rail] .size-group { flex-direction: column-reverse; white-space: nowrap; font-size: .72rem; }
   [data-layout=rail] .action-label { display: none; }
   [data-layout=rail] .action::after { display: block; left: 110%; right: auto; top: 0; }
-  [data-layout=rail] .typeface { padding: 0; text-align: center; appearance: none; font-size: .75rem; }
+  [data-layout=rail] .typeface { --select-padding: .25rem 0; --select-size: .75rem; min-width: 0; }
+  [data-layout=rail] .typeface .yk-trigger { flex-direction: column; gap: 0; }
   [data-layout=rail] .tools { padding-inline: .45rem; }
 }
 @media (max-width: 960px) {
@@ -341,7 +341,7 @@ async function copyText() {
   .docbar { gap: 1rem; padding-inline: .8rem; }
   .document { gap: .3rem; font-size: .85rem; min-height: 3rem; }
   .tools { padding: .55rem; gap: .25rem; font-size: .76rem; }
-  .typeface { padding: .2rem; }
+  .typeface { --select-padding: .2rem; }
   .size-group { gap: 0; }
   .manuscript { padding: 1.15rem; }
   .report { gap: .75rem; }

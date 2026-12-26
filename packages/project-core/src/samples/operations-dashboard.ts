@@ -398,6 +398,35 @@ html[data-layout='topnav'] { --side: 0px; }
 .filters { flex-wrap:wrap; }
 .filters .el-input { max-width:21rem; flex:1 1 12rem; }
 .filters .orders-select { width:10rem; }
+/* Element Plus 将订单、角色菜单挂到 body，限定为本样板的选择弹层，升级时复查状态类。 */
+.el-select__popper.el-popper {
+  --el-bg-color-overlay: var(--panel);
+  --el-popper-border-radius: var(--radius);
+  backdrop-filter: var(--frost);
+}
+.el-select__popper .el-select-dropdown__list { padding: 5px; }
+.el-select__popper .el-select-dropdown__item {
+  border-radius: max(3px, calc(var(--radius) - 4px));
+  padding-inline: .7rem 2rem;
+}
+.el-select__popper .el-select-dropdown__item.is-hovering {
+  background: color-mix(in srgb, var(--yk-primary) 7%, transparent);
+}
+.el-select__popper .el-select-dropdown__item.is-selected {
+  background: var(--tint);
+  color: var(--brand);
+}
+.el-select__popper .el-select-dropdown__item.is-selected::after {
+  content: '';
+  position: absolute;
+  right: .85rem;
+  top: 50%;
+  width: 6px;
+  height: 11px;
+  border: solid currentColor;
+  border-width: 0 2px 2px 0;
+  transform: translateY(-65%) rotate(45deg);
+}
 .ops-card .el-table { margin-top:1rem; --el-table-bg-color:transparent; --el-table-tr-bg-color:transparent; --el-table-header-bg-color:color-mix(in srgb,var(--ink) 4%,transparent); --el-table-header-text-color:var(--muted); }
 .order-amount { display:block; }
 .order-tag { color:var(--brand); padding:.3rem .6rem; border-radius:calc(var(--radius)*.65); background:var(--tint); font-size:.78rem; }

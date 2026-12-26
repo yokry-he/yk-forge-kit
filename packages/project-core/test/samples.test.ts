@@ -48,6 +48,14 @@ describe('six official compositions', () => {
         }
         const output = await renderPinnedProjectFiles(input);
         expect(output).toEqual(renderProjectFiles(input));
+        const views = Object.entries(output).filter(([path]) => /\.(vue|html)$/.test(path));
+        for (const [path, source] of views) {
+          expect(source, path).not.toMatch(/<(?:select|picker)(?=[\s/>])/i);
+        }
+        const menu = views.find(([, source]) => source.includes('role="listbox"'))?.[1];
+        expect(menu).toContain('aria-haspopup="listbox"');
+        expect(menu).toContain('role="option"');
+        expect(menu).toContain('aria-selected');
         expect(createProjectPlan(input).files).toEqual(Object.keys(output).sort());
         expect(output['forgekit.template.json']).toBeUndefined();
         expect(Object.values(output).join('')).not.toContain('$M{');
