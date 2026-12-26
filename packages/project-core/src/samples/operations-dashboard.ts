@@ -584,7 +584,10 @@ watchEffect(cleanup => {
           </svg>
           <span class="brand-title">{{ workspace }}</span>
         </router-link>
-        <div v-if="admin.authenticated" class="crumbs">
+        <nav v-if="admin.authenticated && state.layout === 'topnav'" class="ops-navigation" :aria-label="tr('主导航','Main navigation')">
+          <router-link v-for="item in nav" :key="item.path" class="nav-entry" :to="item.path">{{ item.title }}</router-link>
+        </nav>
+        <div v-else-if="admin.authenticated" class="crumbs">
           {{ route.path.startsWith('/system/') ? tr('系统管理','System') : tr('工作空间','Workspace') }}
           <span class="separator">/</span> {{ heading }}
         </div>
@@ -594,8 +597,8 @@ watchEffect(cleanup => {
         <el-button v-if="admin.authenticated" class="mobile-nav" :icon="Menu" :aria-expanded="mobile" aria-controls="nav-dialog"
           :aria-label="tr('打开导航','Open navigation')" @click="mobile = true" />
       </header>
-      <nav class="ops-navigation" v-if="admin.authenticated" :aria-label="tr('主导航','Main navigation')">
-        <el-button v-if="state.layout !== 'topnav'" class="nav-edge-toggle" circle
+      <nav class="ops-navigation" v-if="admin.authenticated && state.layout !== 'topnav'" :aria-label="tr('主导航','Main navigation')">
+        <el-button class="nav-edge-toggle" circle
           :aria-label="rail ? tr('展开导航','Expand navigation') : tr('折叠导航','Collapse navigation')"
           :aria-expanded="!rail" @click="state.layout = rail ? 'sidebar' : 'rail'">
           <svg class="nav-chevron" width="16" height="16" viewBox="0 0 16 16" aria-hidden="true">
@@ -1709,7 +1712,9 @@ html:root {
   --series3: #e774a4;
   --side: 228px;
   --nav-motion: var(--duration) var(--ease);
-  --header: 68px;
+  --header: 62px;
+  --ops-gutter: clamp(1rem,2.4vw,2.25rem);
+  scroll-padding-top:calc(var(--header) + 1rem);
   --gap: 1.25rem;
 }
 html[data-density='compact'] { --gap: .85rem; }
@@ -1717,19 +1722,23 @@ html[data-density='spacious'] { --gap: 1.6rem; }
 html[data-layout='rail'] { --side: 72px; }
 html[data-layout='topnav'] { --side: 0px; }
 .operations {
-  padding: var(--header) 0 0 var(--side); font-variant-numeric: tabular-nums; font-size: .93rem;
+  padding-left:var(--side); font-variant-numeric:tabular-nums; font-size:.93rem;
   transition:padding-left var(--nav-motion);
 }
-.ops-header,.ops-navigation,.ops-card {
+.ops-navigation,.ops-card {
   background:var(--panel); backdrop-filter:var(--frost); border:1px solid var(--line);
 }
 .ops-header,.ops-brand,.nav-entry,.ops-profile,.section-heading,.environment,.ops-link,.filters,.pager,.legend-item {
   display:flex; align-items:center; gap:.75rem;
 }
 .ops-header {
-  position:fixed; inset:0 0 auto; height:var(--header); z-index:16; border-width:0 0 1px;
-  padding-right:clamp(1rem,2.4vw,2.25rem);
+  position:sticky; top:0; z-index:40; height:var(--header);
+  background:color-mix(in srgb, var(--panel) 82%, transparent);
+  -webkit-backdrop-filter:blur(16px) saturate(1.3);
+  backdrop-filter:blur(16px) saturate(1.3);
+  border-bottom:1px solid var(--line); padding-right:var(--ops-gutter);
 }
+.ops-header :is(.appearance-btn,.ops-avatar,.mobile-nav) { flex:none; width:34px; height:34px; }
 .ops-brand {
   width:var(--side); padding:0 19px; gap:.45rem; font-weight:750; font-size:1.18rem; min-width:0;
   transition:width var(--nav-motion),gap var(--nav-motion);
@@ -1793,14 +1802,15 @@ html[data-layout='topnav'] { --side: 0px; }
   transform:translateY(-50%);
   transition:opacity var(--nav-motion),transform var(--nav-motion);
 }
-[data-layout='topnav'] .ops-brand { width:210px; }
-[data-layout='topnav'] .ops-navigation {
-  flex-direction:row; align-items:center; inset:var(--header) 0 auto; height:54px;
-  width:auto; border-width:0 0 1px; padding:0 1rem;
+.ops-header .ops-navigation {
+  position:static; flex-direction:row; align-items:center; gap:4px; min-width:0;
+  overflow-x:auto; scrollbar-width:thin; width:auto; padding:6px; border:0;
+  background:none; backdrop-filter:none;
 }
-[data-layout='topnav'] :is(.nav-caption,.ops-profile) { display:none; }
+.ops-header .nav-entry { min-height:0; height:32px; padding:0 12px; font-size:.875rem; font-weight:500; white-space:nowrap; }
+.ops-header .nav-entry:hover:not([aria-current]) { background:color-mix(in srgb,var(--ink) 5%,transparent); }
 .ops-main {
-  padding:1.15rem clamp(1rem,2.4vw,2.25rem) 3rem; max-width:var(--yk-content); margin:auto;
+  padding:1.15rem var(--ops-gutter) 3rem; max-width:var(--yk-content); margin:auto;
   display:grid; grid-template-columns:minmax(0,1fr); gap:var(--gap);
 }
 .section-heading,.pager { justify-content:space-between; }
@@ -1878,8 +1888,8 @@ html[data-layout='topnav'] { --side: 0px; }
 }
 @media (max-width:1000px),(max-height:500px) {
   .operations { padding-left:0; }
-  .ops-header .mobile-nav { display:flex; width:42px; height:42px; }
-  .ops-navigation,[data-layout='topnav'] .ops-navigation { display:none; }
+  .ops-header .mobile-nav { display:flex; padding:0; }
+  .ops-navigation,.ops-header .ops-navigation { display:none; }
   .ops-header .ops-brand { width:auto; padding:0 0 0 1rem; }
 }
 @media (max-width:600px) {
@@ -1934,7 +1944,7 @@ html:root {
 .identity-role { display:block; margin-top:.24rem; color:var(--muted); font-weight:400; }
 .identity .nav-title { max-width:128px; }
 .top-identity { flex:none; }
-.signed-out { padding-top:var(--header); --side:228px; }
+.signed-out { --side:228px; }
 .auth-panel { width:min(100%,440px); margin:6vh auto; padding:clamp(1.3rem,3vw,2.2rem); }
 .error-code { color:var(--brand); font-size:4rem; letter-spacing:-.05em; line-height:1; }
 .error { color:var(--el-color-danger); }
@@ -1998,8 +2008,10 @@ html:root {
 @media (width > 1000px) and (height > 500px) {
   [data-layout='rail'] .ops-profile .identity { gap:0; }
   [data-layout='rail'] .top-identity .nav-title { max-width:128px; opacity:1; }
-  [data-layout='topnav'] .operations { padding-top:calc(var(--header) + 54px); }
-  [data-layout='topnav'] .nav-list { flex-direction:row; overflow-x:auto; }
+  /* 顶栏跨过左侧导航占位，折叠动画与正文保持同步。 */
+  .operations .ops-header { margin-left:calc(-1 * var(--side)); transition:margin-left var(--nav-motion); }
+  [data-layout='topnav'] .ops-header { padding-inline:calc(max(0px,(100% - var(--yk-content)) / 2) + var(--ops-gutter)); }
+  [data-layout='topnav'] .ops-brand { width:auto; max-width:16%; padding:0; }
   .signed-out .brand-title { max-width:160px; opacity:1; }
 }
 @media (max-width:1000px),(max-height:500px) {

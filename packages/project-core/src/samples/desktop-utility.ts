@@ -1376,6 +1376,8 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
   'src/styles.css': String.raw`@import './appearance.css';
 
 :root {
+  --titlebar-height: 62px;
+  scroll-padding-top: calc(var(--titlebar-height) + 1rem);
   --gap: clamp(1rem, 1.6vw, 1.4rem);
   --pad: clamp(1rem, 1.65vw, 1.5rem);
   --wash: color-mix(in srgb, var(--yk-primary) 9%, transparent);
@@ -1388,10 +1390,17 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
 [data-density=compact] { --gap: .8rem; --pad: .85rem; }
 [data-density=spacious] { --gap: 1.55rem; --pad: 1.6rem; }
 .desk-width { width: min(calc(100% - clamp(2rem, 4.5vw, 5rem)), var(--yk-content)); margin-inline: auto; }
-.titlebar { position: relative; z-index: 3; background: color-mix(in srgb, var(--panel) 82%, transparent); backdrop-filter: blur(18px); border-bottom: 1px solid var(--line); }
+.titlebar {
+  position: sticky; top: 0; z-index: 40; height: var(--titlebar-height);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  backdrop-filter: blur(16px) saturate(1.3);
+  border-bottom: 1px solid var(--line);
+}
 .bar, .logo, .offline, .launcher, .nav-item, .section-title, .row, .check, .filename, .file-mark,
 .segments, .command, .palette-search, .status, .link { display: flex; align-items: center; gap: .65rem; }
-.bar { min-height: 4.15rem; }
+.bar { height: 100%; }
+.bar .appearance-btn { width: 34px; height: 34px; }
 .tool-icon { flex: none; width: 1.1rem; height: 1.1rem; }
 .logo {
   flex: none; width: 2.15rem; height: 2.15rem; justify-content: center;
@@ -1399,19 +1408,19 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
   box-shadow: 0 3px 9px -3px var(--yk-primary), inset 0 1px 2px #ffffff60;
 }
 .logo .tool-icon { width: 1.5rem; height: 1.5rem; stroke-width: 2; }
-.brand-name { font-size: 1.1rem; letter-spacing: -.03em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
+.brand-name { flex: none; max-width: 36%; font-size: 1.1rem; letter-spacing: -.03em; white-space: nowrap; text-overflow: ellipsis; overflow: hidden; }
 .offline, .tag, .count {
   font-size: .73rem; color: var(--brand); font-weight: 550; line-height: 1.65; white-space: nowrap;
   padding: .05rem .45rem; border-radius: 6px; background: var(--wash); flex: none;
 }
 .offline { color: var(--success); background: color-mix(in srgb, var(--success) 9%, transparent); padding: .19rem .6rem; margin-left: .45rem; border-radius: 2rem; gap: .3rem; }
 .offline .tool-icon { width: .85rem; height: .85rem; }
-.launcher { margin-left: auto; color: var(--muted); font-size: .82rem; border: 1px solid var(--line); border-radius: var(--radius); padding: .38rem .55rem; background: var(--quiet); }
+.launcher { height: 34px; margin-left: auto; color: var(--muted); font-size: .82rem; border: 1px solid var(--line); border-radius: var(--radius); padding: 0 .55rem; background: var(--quiet); }
 .launcher:hover { color: var(--brand); border-color: currentColor; }
 .launch-label { margin-right: 2rem; }
 .launcher kbd, .run-hint, .command kbd { font: 500 .77rem/1.45 -apple-system, sans-serif; border: 1px solid var(--line); background: var(--surface); padding: 0 .3rem; border-radius: 5px; }
 .workspace { display: grid; grid-template-columns: 10.6rem minmax(0, 1fr); align-items: start; gap: clamp(1.1rem, 2vw, 2rem); padding-block: 1.65rem 3rem; font-size: .86rem; }
-.nav { display: grid; gap: 1.65rem; position: sticky; top: 1rem; padding-top: .45rem; }
+.nav { display: grid; gap: 1.65rem; position: sticky; top: calc(var(--titlebar-height) + 1rem); padding-top: .45rem; }
 .nav-group { display: grid; gap: .28rem; }
 .eyebrow { padding: 0 .8rem .35rem; margin: 0; font-size: .72rem; letter-spacing: .07em; color: var(--muted); font-weight: 600; }
 .nav-item { min-height: 2.65rem; padding: .5rem .72rem; font-weight: 500; border-radius: var(--radius); color: var(--muted); transition: color var(--duration) var(--ease), background-color var(--duration) var(--ease); }
@@ -1542,7 +1551,8 @@ html:has(.palette[open]) { overflow: hidden; }
   .workspace { grid-template-columns: minmax(0, 1fr); padding-top: .75rem; gap: .95rem; }
   .nav, .nav-group { display: flex; gap: .35rem; position: static; }
   .nav { overflow-x: auto; padding: .35rem; margin: 0 -.35rem; scrollbar-width: thin; }
-  .nav-item { min-height: 2.35rem; font-size: .82rem; }
+  .nav-item { height: 32px; min-height: 0; padding: 0 12px; font-size: .875rem; }
+  .nav-item[aria-current] { font-weight: 500; }
   .nav .eyebrow { display: none; }
 }
 @media (max-width: 800px) {
@@ -1553,11 +1563,11 @@ html:has(.palette[open]) { overflow: hidden; }
 }
 @media (max-width: 620px) {
   .workspace { --gap: .9rem; --pad: .95rem; }
-  .bar { min-height: 3.7rem; gap: .4rem; }
+  .bar { gap: .4rem; }
   .offline { margin-left: 0; padding: .15rem .32rem; font-size: .68rem; }
-  .brand-name { font-size: .96rem; }
+  .brand-name { flex-shrink: 1; font-size: .96rem; }
   .logo { width: 1.8rem; height: 1.8rem; }
-  .launcher { padding: .3rem; min-height: 2.2rem; }
+  .launcher { padding: 0 .3rem; }
   .launcher .tool-icon, .run-hint { display: none; }
   .page-title { font-size: 1.18rem; }
   .workspace .btn { font-size: .78rem; padding: .42rem .63rem; gap: .32rem; }

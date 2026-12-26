@@ -816,6 +816,10 @@ function refund() {
 `,
   'src/event.css': String.raw`@import './appearance.css';
 
+html:has(.fest) {
+  --fest-header: 62px;
+  scroll-padding-block: var(--fest-header) calc(6rem + env(safe-area-inset-bottom));
+}
 .fest {
   --gap: clamp(1.75rem, calc(var(--space) * .65), 4rem);
   --pad: clamp(1rem, calc(var(--space) * .34), 1.75rem);
@@ -829,8 +833,10 @@ function refund() {
   margin-inline: auto;
 }
 .fest-head {
-  background: var(--panel);
-  backdrop-filter: var(--frost);
+  position: sticky; top: 0; z-index: 40; height: var(--fest-header);
+  background: color-mix(in srgb, var(--panel) 82%, transparent);
+  -webkit-backdrop-filter: blur(16px) saturate(1.3);
+  backdrop-filter: blur(16px) saturate(1.3);
   border-bottom: 1px solid var(--line);
 }
 .fest-bar, .fest-brand, .fest-actions, .fest-info, .fest-meta, .fest-kicker, .fest-row, .fest-check, .fest-clock, .fest-buttons {
@@ -839,12 +845,14 @@ function refund() {
   gap: .65rem;
 }
 .fest-row { justify-content: space-between; min-width: 0; }
-.fest-bar { min-height: 4.25rem; }
-.fest-brand { font-size: 1.15rem; font-weight: 750; margin-right: auto; gap: .4rem; }
+.fest-bar { height: 100%; }
+.fest-brand { flex: none; font-size: 1.15rem; font-weight: 750; margin-right: auto; gap: .4rem; }
 .fest-logo { color: var(--yk-primary); width: 2.2rem; height: 2.2rem; flex: none; }
-.fest-lang { width: 44px; height: 44px; font-size: .92rem; font-weight: 700; }
+.fest-bar :is(.fest-lang,.appearance-btn) { width: 34px; height: 34px; }
+.fest-lang { border: 1px solid var(--line); border-radius: var(--radius); font-size: .875rem; font-weight: 500; transition: background-color var(--duration) var(--ease), color var(--duration) var(--ease); }
+.fest-lang:hover { background: var(--tint); color: var(--brand); }
 .fest-link { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; color: var(--brand); font-weight: 650; font-size: .9rem; }
-.fest-lang:hover, .fest-link:hover { color: var(--brand); text-decoration: underline; }
+.fest-link:hover { color: var(--brand); text-decoration: underline; }
 .fest-hero { display: grid; position: relative; align-items: center; padding-block: var(--gap) 1.5rem; }
 .fest-copy { container-type: inline-size; min-width: 0; }
 .fest-kicker { color: var(--brand); font-size: .8rem; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; }
@@ -868,7 +876,7 @@ function refund() {
 .fest-info .fest-glyph { color: var(--brand); }
 .fest-actions, .fest-buttons { flex-wrap: wrap; gap: .45rem; }
 .fest .btn { min-height: 44px; white-space: normal; padding: .65rem 1rem; }
-.fest .icon-btn { min-height: 40px; min-width: 40px; }
+.fest .icon-btn:not(.appearance-btn) { min-height: 40px; min-width: 40px; }
 .fest-buttons .btn-primary { flex: 1 1 auto; }
 .fest-card {
   min-width: 0;
@@ -974,7 +982,6 @@ function refund() {
 .fest-from { color: var(--brand); font-size: 1.3rem; white-space: nowrap; }
 .fest-dock .fest-buy { flex: 1 1 auto; max-width: 12rem; min-width: 5rem; padding-inline: .55rem; }
 html:has(.fest-sheet[open]) { overflow: hidden; }
-html:has(.fest) { scroll-padding-block-end: calc(6rem + env(safe-area-inset-bottom)); }
 .fest-sheet {
   position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0;
   width: min(100%, 33rem); max-width: 100%; max-height: 92dvh;
@@ -1047,15 +1054,19 @@ html:has(.fest) { scroll-padding-block-end: calc(6rem + env(safe-area-inset-bott
   .fest-separator { display: none; }
 }
 @media (min-width: 68rem) {
+  html:is([data-layout='rail'], [data-layout='sidebar']):has(.fest) { scroll-padding-top: 0; }
   [data-layout='sidebar'] .fest { --bar: 13rem; }
   [data-layout='rail'] .fest { --bar: 72px; }
   :is([data-layout='rail'], [data-layout='sidebar']) .fest { padding-left: var(--bar); }
   :is([data-layout='rail'], [data-layout='sidebar']) .fest-head {
-    position: fixed; inset: 0 auto 0 0; width: var(--bar); border-right: 1px solid var(--line);
+    position: fixed; inset: 0 auto 0 0; width: var(--bar); height: auto; border-right: 1px solid var(--line);
+    background: var(--panel); -webkit-backdrop-filter: var(--frost, none); backdrop-filter: var(--frost, none);
   }
   :is([data-layout='rail'], [data-layout='sidebar']) .fest-bar {
-    width: 100%; height: 100%; flex-direction: column; padding-block: 1.5rem;
+    width: 100%; flex-direction: column; padding-block: 1.5rem;
   }
+  :is([data-layout='rail'], [data-layout='sidebar']) .fest-bar .fest-lang { width: 44px; height: 44px; border: 0; }
+  :is([data-layout='rail'], [data-layout='sidebar']) .fest-bar .appearance-btn { width: 2.625rem; height: 2.625rem; }
   :is([data-layout='rail'], [data-layout='sidebar']) .fest-brand { margin: 0 0 auto; }
   :is([data-layout='rail'], [data-layout='sidebar']) .fest-bar .appearance-btn::after {
     left: calc(100% + 10px); right: auto; top: 0;
