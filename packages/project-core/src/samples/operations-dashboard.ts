@@ -2658,13 +2658,10 @@ function go(query: Record<string,string>) {
 </script>
 <template>
   <div class="stack">
-    <div v-if="destination || (can('users:manage') && admin.page('UsersView'))" class="actions quick dashboard-actions">
-        <el-button v-if="mock && destination" type="primary" :icon="Plus" v-permission="'orders:create'" @click="go({create:'1'})">{{ tr('创建订单','Create order') }}</el-button>
-        <el-button v-if="destination" v-permission="'orders:view'" @click="go({status:'pending'})">{{ tr('查看待处理','Review pending') }}</el-button>
-        <el-button v-if="admin.page('UsersView')" v-permission="'users:manage'" @click="router.push(admin.page('UsersView')!.path)">{{ tr('管理用户','Manage users') }}</el-button>
-    </div>
     <div class="stats">
-      <KpiCard v-for="m in metrics" :key="m.name" :name="m.name" :value="m.value" :icon="m.icon" :currency="m.currency" :hint="m.hint" :interactive="!!destination" @click="go({status:m.status})" />
+      <KpiCard v-for="m in metrics" :key="m.name" :name="m.name" :value="m.value" :icon="m.icon" :currency="m.currency" :hint="m.hint"
+        :interactive="!!destination && can('orders:view')" :aria-label="m.status === 'pending' && destination && can('orders:view') ? tr('查看待处理订单','View pending orders') : undefined"
+        @click="go({status:m.status})" />
     </div>
     <div class="insights">
       <TrendChart :orders="orders" />
@@ -2674,7 +2671,10 @@ function go(query: Record<string,string>) {
       <section v-if="can('orders:view')" class="ops-card">
         <div class="section-heading">
           <h2 class="ops-heading">{{ tr('最近订单','Recent orders') }}</h2>
-          <router-link v-if="destination" class="ops-link" :to="{path:destination,query:{status:''}}">{{ tr('全部订单','All orders') }} →</router-link>
+          <div class="actions recent-order-actions">
+            <el-button v-if="mock && destination" type="primary" size="small" :icon="Plus" v-permission="'orders:create'" @click="go({create:'1'})">{{ tr('创建订单','Create order') }}</el-button>
+            <router-link v-if="destination" class="ops-link" :to="{path:destination,query:{status:''}}">{{ tr('全部订单','All orders') }} →</router-link>
+          </div>
         </div>
         <el-table :data="orders.slice(0,5)">
           <el-table-column :label="tr('订单号','Order ID')" min-width="126">
@@ -3030,6 +3030,9 @@ html[data-layout='topnav'] { --side: 0px; }
 [data-mode='dark'] .order-tag[data-status='pending'] { color:#ffcf83; }
 .stats,.insights { display:grid; gap:var(--gap); grid-template-columns:repeat(4,minmax(0,1fr)); }
 .insights { grid-template-columns:minmax(0,1.55fr) minmax(340px,1fr); }
+button.kpi { cursor:pointer; }
+button.kpi:focus-visible { outline:2px solid var(--brand); outline-offset:2px; }
+.recent-order-actions { gap:.6rem; }
 .kpi { --tone:var(--series0); transition:transform var(--duration) var(--ease); position:relative; }
 .kpi:nth-child(2) { --tone:var(--series1); }
 .kpi:nth-child(3) { --tone:var(--series2); }
