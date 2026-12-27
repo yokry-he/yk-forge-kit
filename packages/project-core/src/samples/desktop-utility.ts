@@ -10,6 +10,8 @@ export const files: Record<string, string> = {
 
 src/App.vue 负责视图切换和命令面板（⌘K / Ctrl+K），⌘Enter 或 Ctrl+Enter 运行批次。src/workbench/ 下的规则模块生成预览，队列按快照处理内存中的文件，输出模块负责下载。首次添加文件会替换示例批次。查找与替换作用于扩展名前的部分，文本转换按 UTF-8 读取。重名检查忽略大小写，覆盖保留最后一份。点击完成后的文件名可单独下载，ZIP 包内使用指定目录，原文件不变。建议分批处理大文件，打包限 ZIP32。重试仅处理失败项，历史记录使用当前队列重跑。
 
+点击“处理规则”可收起或展开面板，已设置的规则继续生效。队列总进度按各文件进度的算术平均值显示，包含失败及跳过项，完成后请查看结果统计。下载反馈表示已发起下载，实际保存位置和状态由系统决定。系统或外观设置开启减弱动效时，切换与操作反馈立即生效。
+
 src/components/ 中各工具独立维护输入，正则测试使用本地 Worker。文本统计按 Unicode 码点计数，分词按空白切分，阅读时间按每分钟 300 个非空白字符估算。文件及正文关闭窗口后清除，预设、最近 100 次执行的规则与统计、外观偏好使用 localStorage。请勿在规则中保存敏感内容。src/template-config.json 为公开配置。保留原生权限和 CSP。
 `,
   'src/statistics.ts': String.raw`// 以码点为单位，与 Array.from(text).length 一致，避免将代理对统计两次。
@@ -229,6 +231,7 @@ import { useAppearance } from '../composables/useAppearance'
 import type { Batch } from '../workbench/batch'
 import { defaults, splitName } from '../workbench/rules'
 import { download, size } from '../workbench/output'
+import FeedbackAction from './FeedbackAction.vue'
 import ToolIcon from './ToolIcon.vue'
 import YkSelect from './YkSelect.vue'
 
@@ -237,6 +240,22 @@ const { tr } = useAppearance()
 const r = computed(() => b.rules)
 const picker = ref<HTMLInputElement>()
 const drag = ref(false)
+const rulesOpen = ref(true)
+const progress = computed(() => {
+  const rows = b.rows
+  return rows.length ? rows.reduce((sum, task) => sum + task.progress, 0) / rows.length : 0
+})
+const complete = computed(() => !!b.last && !b.dirty && !b.busy)
+// 仅在当前视图处理完成时短暂强调，返回队列不重播。
+const pulsing = ref(false)
+watch(complete, (done, _, cleanup) => {
+  pulsing.value = done
+  if (!done) return
+  const timer = window.setTimeout(() => { pulsing.value = false }, 550)
+  cleanup(() => clearTimeout(timer))
+})
+const downloading = computed(() => tr('已开始下载', 'Download started'))
+watch(() => b.busy, busy => { if (busy) drag.value = false })
 const custom = ref(!['Output', 'Archive', 'Export'].includes(r.value.folder))
 watch(r, value => { custom.value = !['Output', 'Archive', 'Export'].includes(value.folder) })
 const folder = computed({
@@ -256,6 +275,15 @@ function pick() {
   b.add([...picker.value.files])
   picker.value.value = ''
 }
+function dragOver(event: DragEvent) {
+  const types = event.dataTransfer?.types
+  drag.value = !b.busy && (!types?.length || types.includes('Files'))
+}
+function dragLeave(event: DragEvent) {
+  // 在图标、文字和按钮之间移动时仍位于同一个投放区域。
+  if (event.relatedTarget instanceof Node && (event.currentTarget as HTMLElement).contains(event.relatedTarget)) return
+  drag.value = false
+}
 function drop(event: DragEvent) {
   drag.value = false
   if (event.dataTransfer) b.add([...event.dataTransfer.files])
@@ -266,7 +294,8 @@ function extension(file: File) { return splitName(file.name).ext.slice(1).toUppe
 <template>
   <div class="batch-grid">
     <div class="stack queue">
-      <section class="file-drop row" :class="{ dragging: drag }" @dragover.prevent="drag = !b.busy" @dragleave="drag = false" @drop.prevent="drop">
+      <section class="file-drop row" :class="{ dragging: drag }" :aria-disabled="b.busy"
+        @dragenter.prevent="dragOver" @dragover.prevent="dragOver" @dragleave="dragLeave" @drop.prevent="drop">
         <svg class="folder-art" viewBox="0 0 116 96" aria-hidden="true">
           <path fill="var(--brand)" d="M8 23Q8 15 16 15H43L54 25H98Q106 25 106 33V78Q106 84 98 84H16Q8 84 8 76Z"/>
           <g transform="rotate(-12 58 44)"><rect x="26" y="9" width="48" height="58" rx="5" fill="var(--yk-accent)"/></g>
@@ -294,6 +323,12 @@ function extension(file: File) { return splitName(file.name).ext.slice(1).toUppe
           <button v-if="b.failed" class="link" :disabled="!b.canRun" @click="b.run(true)">{{ tr('重试失败项', 'Retry failed') }} ({{ b.failed }})</button>
           <button class="link subdued push" :disabled="b.busy || !b.files.length" @click="b.clear">{{ tr('清空队列', 'Clear queue') }}</button>
         </div>
+        <div v-if="b.files.length" class="batch-progress row" :class="{ 'is-complete': complete, pulsing }">
+          <div class="track" role="progressbar" :aria-label="tr('批次进度', 'Batch progress')" :aria-valuenow="Math.floor(progress)">
+            <div class="fill" :style="{ transform: 'scaleX(' + progress / 100 + ')' }"/>
+          </div>
+          <span class="progress-value"><span v-if="complete" aria-hidden="true">✓ </span>{{ Math.floor(progress) }}%</span>
+        </div>
         <div v-if="!b.files.length" class="empty">{{ b.loading ? tr('加载中…', 'Loading…') : tr('添加文件后可预览新名称', 'Add files to preview their new names') }}</div>
         <div v-else class="scroll-table" tabindex="0" :aria-label="tr('文件预览', 'File preview')">
           <table class="files">
@@ -312,9 +347,11 @@ function extension(file: File) { return splitName(file.name).ext.slice(1).toUppe
                 <td class="cell target"><span class="sr">{{ tr('新文件名', 'New name') }}</span>
                   <span v-if="b.matching">…</span>
                   <span v-else-if="b.error">—</span>
-                  <button v-else-if="t.output && t.status === 'success'" class="link filename" :title="tr('下载处理结果', 'Download output')" @click="download(t.name, t.output)">
+                  <FeedbackAction v-else-if="t.output && t.status === 'success'" class="link filename"
+                    :title="tr('下载处理结果', 'Download output')" :action="() => download(t.name, t.output!)"
+                    :done="downloading" :failure="tr('下载失败', 'Download failed')">
                     {{ t.name }}<ToolIcon name="download"/>
-                  </button>
+                  </FeedbackAction>
                   <span v-else>{{ t.name || '—' }}</span>
                   <div v-if="t.status === 'failed' && !t.invalid" class="error">{{ tr('读取失败，请重新添加文件', 'Read failed. Add the file again.') }}</div>
                   <div v-else-if="t.invalid" class="error">{{ tr('文件名无效', 'Invalid name') }}</div>
@@ -334,10 +371,15 @@ function extension(file: File) { return splitName(file.name).ext.slice(1).toUppe
         <div v-if="b.last && !b.busy" class="stack section-bar">
           <strong role="status">{{ b.dirty ? tr('上次结果', 'Previous result') : tr('处理完成', 'Completed') }} · {{ tr('成功', 'Success') }} {{ b.last.success }} · {{ types.failed }} {{ b.last.failed }} · {{ tr('跳过', 'Skipped') }} {{ b.last.skipped }} · {{ (b.last.duration / 1000).toFixed(2) }} s</strong>
           <div class="row">
-            <button class="btn btn-primary" :disabled="!b.outputs.length || b.packing" @click="b.zip"><ToolIcon name="download"/>{{ b.packing ? tr('打包中…', 'Packing…') : tr('下载结果 ZIP', 'Download ZIP') }}</button>
-            <span class="hint">{{ tr('导出清单', 'Manifest') }}</span>
-            <button class="link" @click="b.manifest(false)">JSON</button>
-            <button class="link" @click="b.manifest(true)">CSV</button>
+            <FeedbackAction class="btn btn-primary" :disabled="!b.outputs.length || b.packing" :action="b.zip"
+              :done="downloading" :failure="tr('打包失败', 'Archive failed')">
+              <ToolIcon name="download"/>{{ b.packing ? tr('打包中…', 'Packing…') : tr('下载结果 ZIP', 'Download ZIP') }}
+            </FeedbackAction>
+            <div class="row manifest-actions">
+              <span class="hint">{{ tr('导出清单', 'Manifest') }}</span>
+              <FeedbackAction class="link" :action="() => b.manifest(false)" :done="tr('已导出 JSON', 'JSON exported')">JSON</FeedbackAction>
+              <FeedbackAction class="link" :action="() => b.manifest(true)" :done="tr('已导出 CSV', 'CSV exported')">CSV</FeedbackAction>
+            </div>
           </div>
           <span v-if="b.packError" class="error">{{ tr('打包失败，请检查文件可读性或逐个下载。', 'Archive failed. Check file access or download individually.') }}</span>
         </div>
@@ -346,76 +388,79 @@ function extension(file: File) { return splitName(file.name).ext.slice(1).toUppe
 
     <section class="sheet inspector">
       <div class="row section-bar">
-        <h2 class="section-title"><ToolIcon name="rules"/>{{ tr('处理规则', 'Processing rules') }}</h2>
+        <h2 class="section-title">
+          <button class="rules-toggle" :aria-expanded="rulesOpen" aria-controls="processing-rules" @click="rulesOpen = !rulesOpen">
+            <ToolIcon name="rules"/>{{ tr('处理规则', 'Processing rules') }}
+            <svg class="rules-chevron" viewBox="0 0 16 16" aria-hidden="true"><path d="m4 6 4 4 4-4"/></svg>
+          </button>
+        </h2>
         <button class="link push" :disabled="b.busy" @click="b.rules = { ...defaults }; custom = false">{{ tr('重置', 'Reset') }}</button>
       </div>
-      <fieldset class="rules" :disabled="b.busy">
-        <div class="pair">
-          <label class="tool-field">{{ tr('前缀', 'Prefix') }}<input v-model="r.prefix" class="control" maxlength="256" placeholder="Project_"/></label>
-          <label class="tool-field">{{ tr('后缀', 'Suffix') }}<input v-model="r.suffix" class="control" maxlength="256" placeholder="_v2"/></label>
+      <div id="processing-rules" class="rules-panel" :inert="!rulesOpen">
+        <div class="rules-body">
+          <fieldset class="rules" :disabled="b.busy">
+            <div class="pair">
+              <label class="tool-field">{{ tr('前缀', 'Prefix') }}<input v-model="r.prefix" class="control" maxlength="256" placeholder="Project_"/></label>
+              <label class="tool-field">{{ tr('后缀', 'Suffix') }}<input v-model="r.suffix" class="control" maxlength="256" placeholder="_v2"/></label>
+            </div>
+            <div class="pair">
+              <label class="tool-field">{{ tr('查找', 'Find') }}<input v-model="r.find" class="control" maxlength="256" :placeholder="tr('文件名', 'File stem')"/></label>
+              <label class="tool-field">{{ tr('替换为', 'Replace with') }}<input v-model="r.replace" class="control" maxlength="256" :placeholder="tr('留空删除', 'Blank removes')"/></label>
+            </div>
+            <div class="row">
+              <label class="check"><input v-model="r.regex" type="checkbox"/>{{ tr('正则表达式', 'Regex') }}</label>
+              <label class="check"><input v-model="r.sensitive" type="checkbox"/>{{ tr('区分大小写', 'Case sensitive') }}</label>
+            </div>
+            <label class="check divider"><input v-model="r.numbering" type="checkbox"/>{{ tr('添加序号', 'Sequence numbering') }}</label>
+            <div v-if="r.numbering" class="pair">
+              <label class="tool-field">{{ tr('起始值', 'Start') }}<input v-model.number="r.start" class="control" type="number" min="0" max="999999999"/></label>
+              <label class="tool-field">{{ tr('位数', 'Padding') }}<input v-model.number="r.padding" class="control" type="number" min="1" max="12"/></label>
+            </div>
+            <div class="tool-field">{{ tr('文件名大小写', 'Filename case') }}
+              <YkSelect v-model="r.casing" :label="tr('文件名大小写', 'Filename case')" :options="[['keep',tr('保持原样','Keep original')],['upper',tr('全部大写','Uppercase')],['lower',tr('全部小写','Lowercase')]]"/>
+            </div>
+            <div class="tool-field">{{ tr('格式转换', 'Format conversion') }}
+              <YkSelect v-model="r.format" :label="tr('格式转换', 'Format conversion')" :options="[['keep',tr('保持原样','Keep original')],['lower',tr('扩展名小写','Lowercase extension')],['jpeg','JPEG → JPG'],['txt','TXT → MD'],['csv','CSV → TSV']]"/>
+            </div>
+            <div class="row">
+              <label class="check"><input v-model="r.trim" type="checkbox"/>{{ tr('移除行尾空白', 'Trim line ends') }}</label>
+              <label class="check"><input v-model="r.lf" type="checkbox"/>CRLF → LF</label>
+            </div>
+            <div class="tool-field divider">{{ tr('输出目录', 'Output folder') }}
+              <YkSelect v-model="folder" :label="tr('输出目录', 'Output folder')" :options="[['Output','Output'],['Export','Export'],['Archive','Archive'],['custom',tr('自定义…','Custom…')]]"/>
+              <input v-if="custom" v-model="r.folder" class="control" :aria-label="tr('目录名','Folder name')" maxlength="255"/>
+            </div>
+            <div class="tool-field">{{ tr('重名处理', 'Conflicts') }}
+              <YkSelect v-model="r.conflict" :label="tr('重名处理', 'Conflicts')" :options="[['suffix',tr('自动追加 (2)','Add suffix (2)')],['skip',tr('跳过','Skip')],['overwrite',tr('覆盖','Overwrite')]]"/>
+            </div>
+          </fieldset>
         </div>
-        <div class="pair">
-          <label class="tool-field">{{ tr('查找', 'Find') }}<input v-model="r.find" class="control" maxlength="256" :placeholder="tr('文件名', 'File stem')"/></label>
-          <label class="tool-field">{{ tr('替换为', 'Replace with') }}<input v-model="r.replace" class="control" maxlength="256" :placeholder="tr('留空删除', 'Blank removes')"/></label>
-        </div>
-        <div class="row">
-          <label class="check"><input v-model="r.regex" type="checkbox"/>{{ tr('正则表达式', 'Regex') }}</label>
-          <label class="check"><input v-model="r.sensitive" type="checkbox"/>{{ tr('区分大小写', 'Case sensitive') }}</label>
-        </div>
-        <label class="check divider"><input v-model="r.numbering" type="checkbox"/>{{ tr('添加序号', 'Sequence numbering') }}</label>
-        <div v-if="r.numbering" class="pair">
-          <label class="tool-field">{{ tr('起始值', 'Start') }}<input v-model.number="r.start" class="control" type="number" min="0" max="999999999"/></label>
-          <label class="tool-field">{{ tr('位数', 'Padding') }}<input v-model.number="r.padding" class="control" type="number" min="1" max="12"/></label>
-        </div>
-        <div class="tool-field">{{ tr('文件名大小写', 'Filename case') }}
-          <YkSelect v-model="r.casing" :label="tr('文件名大小写', 'Filename case')" :options="[['keep',tr('保持原样','Keep original')],['upper',tr('全部大写','Uppercase')],['lower',tr('全部小写','Lowercase')]]"/>
-        </div>
-        <div class="tool-field">{{ tr('格式转换', 'Format conversion') }}
-          <YkSelect v-model="r.format" :label="tr('格式转换', 'Format conversion')" :options="[['keep',tr('保持原样','Keep original')],['lower',tr('扩展名小写','Lowercase extension')],['jpeg','JPEG → JPG'],['txt','TXT → MD'],['csv','CSV → TSV']]"/>
-        </div>
-        <div class="row">
-          <label class="check"><input v-model="r.trim" type="checkbox"/>{{ tr('移除行尾空白', 'Trim line ends') }}</label>
-          <label class="check"><input v-model="r.lf" type="checkbox"/>CRLF → LF</label>
-        </div>
-        <div class="tool-field divider">{{ tr('输出目录', 'Output folder') }}
-          <YkSelect v-model="folder" :label="tr('输出目录', 'Output folder')" :options="[['Output','Output'],['Export','Export'],['Archive','Archive'],['custom',tr('自定义…','Custom…')]]"/>
-          <input v-if="custom" v-model="r.folder" class="control" :aria-label="tr('目录名','Folder name')" maxlength="255"/>
-        </div>
-        <div class="tool-field">{{ tr('重名处理', 'Conflicts') }}
-          <YkSelect v-model="r.conflict" :label="tr('重名处理', 'Conflicts')" :options="[['suffix',tr('自动追加 (2)','Add suffix (2)')],['skip',tr('跳过','Skip')],['overwrite',tr('覆盖','Overwrite')]]"/>
-        </div>
-        <div v-if="b.error" class="error" role="alert">{{ b.error }}</div>
-      </fieldset>
+      </div>
+      <div v-if="b.error" class="section-bar error" role="alert">{{ b.error }}</div>
     </section>
   </div>
 </template>
 `,
   'src/components/CopyButton.vue': String.raw`<script setup lang="ts">
-import { onBeforeUnmount, ref, watch } from 'vue'
 import { useAppearance } from '../composables/useAppearance'
+import FeedbackAction from './FeedbackAction.vue'
 import ToolIcon from './ToolIcon.vue'
 const { text } = defineProps<{ text: string }>()
 const { tr } = useAppearance()
-const result = ref<boolean>()
-let timer: number
-watch(() => text, () => { result.value = undefined })
-onBeforeUnmount(() => clearTimeout(timer))
-async function copy() {
-  clearTimeout(timer)
-  try { await navigator.clipboard.writeText(text); result.value = true }
-  catch { result.value = false }
-  timer = window.setTimeout(() => { result.value = undefined }, 2500)
-}
+function copy() { return navigator.clipboard.writeText(text) }
 </script>
+
 <template>
-  <button class="btn btn-secondary" :disabled="!text" @click="copy">
-    <ToolIcon name="copy"/><span aria-live="polite">{{ result === undefined ? tr('复制', 'Copy') : result ? tr('已复制', 'Copied') : tr('请手动复制', 'Copy manually') }}</span>
-  </button>
+  <FeedbackAction class="btn btn-secondary" :disabled="!text" :action="copy" :source="text"
+    :done="tr('已复制', 'Copied')" :failure="tr('请手动复制', 'Copy manually')">
+    <ToolIcon name="copy"/>{{ tr('复制', 'Copy') }}
+  </FeedbackAction>
 </template>
 `,
   'src/components/DiffTool.vue': String.raw`<script setup lang="ts">
 import { computed, ref } from 'vue'
 import { useAppearance } from '../composables/useAppearance'
+import SegmentedControl from './SegmentedControl.vue'
 const { tr } = useAppearance()
 const before = ref('const version = 1\nconst theme = "light"\nexport { version, theme }')
 const after = ref('const version = 2\nconst theme = "system"\nexport { version, theme }')
@@ -462,10 +507,8 @@ const diff = computed(() => {
       <label class="tool-field">{{ tr('修改后','Modified') }}<textarea v-model="after" class="control editor" rows="7" spellcheck="false"/></label>
     </div>
     <div class="row">
-      <div class="segments">
-        <button class="segment" :aria-pressed="!inline" @click="inline = false">{{ tr('并排', 'Side by side') }}</button>
-        <button class="segment" :aria-pressed="inline" @click="inline = true">{{ tr('行内', 'Inline') }}</button>
-      </div>
+      <SegmentedControl v-model="inline" :label="tr('对比视图', 'Diff view')"
+        :options="[tr('并排', 'Side by side'), tr('行内', 'Inline')]"/>
       <template v-if="diff">
         <strong class="good">+{{ diff.add }} {{ tr('新增', 'added') }}</strong>
         <strong class="error">−{{ diff.remove }} {{ tr('删除', 'removed') }}</strong>
@@ -594,6 +637,7 @@ import { ref } from 'vue'
 import { useAppearance } from '../composables/useAppearance'
 import type { Batch } from '../workbench/batch'
 import type { Preset, Rules } from '../workbench/rules'
+import FeedbackAction from './FeedbackAction.vue'
 import { json } from '../workbench/output'
 
 const { batch: b, history } = defineProps<{ batch: Batch; history: boolean }>()
@@ -658,7 +702,8 @@ async function read() {
         <h2 class="section-title grow">{{ edit ? tr('重命名预设', 'Rename preset') : tr('保存当前规则', 'Save current rules') }}</h2>
         <button class="link" @click="input?.click()">{{ tr('导入 JSON', 'Import JSON') }}</button>
         <input ref="input" type="file" accept=".json,application/json" hidden @change="read"/>
-        <button class="link" :disabled="!b.presets.length" @click="json('presets.json', b.presets)">{{ tr('导出 JSON', 'Export JSON') }}</button>
+        <FeedbackAction class="link" :disabled="!b.presets.length" :action="() => json('presets.json', b.presets)"
+          :done="tr('已导出', 'Exported')">{{ tr('导出 JSON', 'Export JSON') }}</FeedbackAction>
       </div>
       <span class="hint">{{ summary(edit?.rules ?? b.rules) }}</span>
       <div class="row">
@@ -774,6 +819,7 @@ import { computed, ref } from 'vue'
 import { useAppearance } from '../composables/useAppearance'
 import YkSelect from './YkSelect.vue'
 import CopyButton from './CopyButton.vue'
+import SegmentedControl from './SegmentedControl.vue'
 const { tr, en } = useAppearance()
 const stamp = ref(String(Date.now()))
 const date = ref('')
@@ -829,10 +875,8 @@ const output = computed(() => {
   <section class="sheet panel stack">
     <div class="row">
       <YkSelect v-model="mode" :label="tr('编码方式','Encoding')" :options="[['base64','Base64'],['url','URL']]"/>
-      <div class="segments">
-        <button class="segment" :aria-pressed="!decode" @click="decode = false">{{ tr('编码','Encode') }}</button>
-        <button class="segment" :aria-pressed="decode" @click="decode = true">{{ tr('解码','Decode') }}</button>
-      </div>
+      <SegmentedControl v-model="decode" :label="tr('转换方向', 'Conversion direction')"
+        :options="[tr('编码', 'Encode'), tr('解码', 'Decode')]"/>
       <CopyButton class="push" :text="output ?? ''"/>
     </div>
     <div class="pair wide">
@@ -1085,13 +1129,14 @@ export function useBatch() {
     download('manifest.csv', new Blob(['\ufeff', lines.map(line => line.map(quote).join(',')).join('\r\n')], { type: 'text/csv' }))
   }
   async function zip() {
-    if (!last.value || packing.value) return
+    if (!last.value || packing.value) return false
     const folder = last.value.rules.folder
     packing.value = true
     packError.value = false
     try { download(folder + '.zip', await archive(outputs.value.map(t => [folder + '/' + t.name, t.output!]))) }
     catch { packError.value = true }
     finally { packing.value = false }
+    return !packError.value
   }
   return reactive({
     files, rules, presets, preset, history, rows, busy, active, paused, canRun, demo, loading, loadError,
@@ -1416,7 +1461,9 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
 .offline { color: var(--success); background: color-mix(in srgb, var(--success) 9%, transparent); padding: .19rem .6rem; margin-left: .45rem; border-radius: 2rem; gap: .3rem; }
 .offline .tool-icon { width: .85rem; height: .85rem; }
 .launcher { height: 34px; margin-left: auto; color: var(--muted); font-size: .82rem; border: 1px solid var(--line); border-radius: var(--radius); padding: 0 .55rem; background: var(--quiet); }
-.launcher:hover { color: var(--brand); border-color: currentColor; }
+@media (hover: hover) and (pointer: fine) {
+  .launcher:hover { color: var(--brand); border-color: currentColor; }
+}
 .launch-label { margin-right: 2rem; }
 .launcher kbd, .run-hint, .command kbd { font: 500 .77rem/1.45 -apple-system, sans-serif; border: 1px solid var(--line); background: var(--surface); padding: 0 .3rem; border-radius: 5px; }
 .workspace { display: grid; grid-template-columns: 10.6rem minmax(0, 1fr); align-items: start; gap: clamp(1.1rem, 2vw, 2rem); padding-block: 1.65rem 3rem; font-size: .86rem; }
@@ -1424,7 +1471,9 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
 .nav-group { display: grid; gap: .28rem; }
 .eyebrow { padding: 0 .8rem .35rem; margin: 0; font-size: .72rem; letter-spacing: .07em; color: var(--muted); font-weight: 600; }
 .nav-item { min-height: 2.65rem; padding: .5rem .72rem; font-weight: 500; border-radius: var(--radius); color: var(--muted); transition: color var(--duration) var(--ease), background-color var(--duration) var(--ease); }
-.nav-item:hover, .command:hover { background-color: var(--quiet); }
+@media (hover: hover) and (pointer: fine) {
+  .nav-item:hover, .command:hover { background-color: var(--quiet); }
+}
 .nav-item[aria-current], .command[aria-selected=true] { color: var(--brand); background-color: color-mix(in srgb, var(--yk-primary) 12%, var(--panel)); font-weight: 620; }
 .count, .push, .command kbd { margin-left: auto; }
 .count { border-radius: 1rem; background: var(--panel); }
@@ -1442,7 +1491,9 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
 .section-title { margin: 0; font-size: 1rem; letter-spacing: -.015em; gap: .5rem; line-height: 1.5; }
 .section-title .tool-icon { color: var(--brand); }
 .link { font-size: .81rem; color: var(--brand); gap: .3rem; font-weight: 550; min-height: 1.85rem; }
-.link:hover:not(:disabled) { text-decoration: underline; }
+@media (hover: hover) and (pointer: fine) {
+  .link:hover:not(:disabled) { text-decoration: underline; }
+}
 .hint, .subdued { color: var(--muted); font-size: .79rem; font-weight: 400; }
 .error, [data-status=failed] { color: var(--error); }
 .good, [data-status=success] { color: var(--success); }
@@ -1450,19 +1501,55 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
 .empty { padding: 3rem 1rem; text-align: center; color: var(--muted); }
 .divider, .library-row + .library-row { padding-top: .8rem; border-top: 1px solid var(--line); }
 .to-top { position: fixed; bottom: calc(1rem + env(safe-area-inset-bottom)); right: 1rem; background: var(--surface); box-shadow: var(--shadow); border: 1px solid var(--line); z-index: 2; }
-.to-top:hover { background: var(--surface); }
+@media (hover: hover) and (pointer: fine) {
+  .to-top:hover { background: var(--surface); }
+}
+
+/* 两层文字共占同一格，反馈期间不挤动相邻操作。 */
+.workspace .feedback-action {
+  display: inline-grid; grid-template-columns: minmax(0, 1fr); max-width: 100%;
+  transition: transform min(140ms, var(--duration)) var(--ease), box-shadow min(140ms, var(--duration)) var(--ease);
+}
+.feedback-label {
+  display: flex; grid-area: 1 / 1; align-items: center; justify-content: center; gap: .32rem;
+  transition: opacity min(140ms, var(--duration)) ease;
+}
+.feedback-label[aria-hidden=true] { opacity: 0; pointer-events: none; }
+.filename .feedback-label { justify-content: start; }
+.manifest-actions .feedback-action { padding-inline: .45rem; background: var(--wash); border-radius: var(--radius); }
+.manifest-actions .is-done { color: var(--success); background: color-mix(in srgb, var(--success) 9%, transparent); }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='reduced']) .workspace .feedback-action:enabled:active { transform: scale(.97); }
+}
+@media (hover: none), (pointer: coarse) {
+  .workspace { --lift: 0px; }
+}
 
 /* 处理队列和规则检查器 */
 .batch-grid { display: grid; grid-template-columns: minmax(0, 1fr) clamp(17.5rem, 25vw, 20rem); align-items: start; gap: var(--gap); }
 .file-drop {
+  position: relative; isolation: isolate;
   justify-content: center; padding: 1.35rem 1rem; gap: clamp(1rem, 2vw, 1.75rem);
   border: 1.5px dashed color-mix(in srgb, var(--yk-primary) 48%, var(--line)); border-radius: calc(var(--radius) * 1.45);
   background: linear-gradient(105deg, color-mix(in srgb, var(--yk-primary) 7%, var(--panel)), color-mix(in srgb, var(--yk-secondary) 4%, var(--panel)));
   transition: border-color var(--duration) var(--ease), box-shadow var(--duration) var(--ease);
 }
 .folder-art { width: 6.75rem; filter: drop-shadow(0 8px 8px color-mix(in srgb, var(--yk-primary) 16%, transparent)); transition: transform var(--duration) var(--ease); }
-.file-drop.dragging { border-color: var(--brand); box-shadow: inset 0 0 0 5px var(--wash); }
-.dragging .folder-art { transform: translateY(-3px) rotate(-5deg); }
+.file-drop::before {
+  content: ''; position: absolute; inset: -1px; border-radius: inherit; pointer-events: none; z-index: -1;
+  background: var(--wash); border: 1px solid var(--brand);
+  box-shadow: 0 0 0 3px var(--wash), 0 0 18px var(--wash), inset 0 0 24px var(--wash);
+  opacity: var(--drop-opacity, 0); transition: opacity min(160ms, var(--duration)) ease;
+}
+.file-drop[aria-disabled=false]:is(.dragging, :focus-within) { --drop-opacity: 1; --drop-animation: breathe; }
+@media (hover: hover) and (pointer: fine) {
+  .file-drop[aria-disabled=false]:hover { --drop-opacity: 1; --drop-animation: breathe; }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='reduced']) .file-drop::before { animation: var(--drop-animation, none) 2.8s ease-in-out infinite; }
+  html:not([data-motion='reduced']) .dragging .folder-art { transform: translateY(-3px) rotate(-5deg); }
+}
+@keyframes breathe { 50% { opacity: .64; } }
 .drop-copy .section-title { font-size: 1.08rem; }
 .drop-copy .hint { margin: .18rem 0 .72rem; }
 .drop-copy .btn { min-height: 2rem; padding: .35rem .75rem; color: var(--brand); }
@@ -1487,7 +1574,32 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
 [data-status=success] { --state: var(--success); }
 [data-status=failed] { --state: var(--error); }
 .track { height: 3px; border-radius: 3px; background: var(--line); overflow: hidden; margin-top: .25rem; }
-.fill { height: 100%; background: var(--state, var(--muted)); transform-origin: left; transition: transform var(--duration) var(--ease); }
+.fill { height: 100%; background: var(--state, var(--muted)); transform-origin: left; transition: transform min(100ms, var(--duration)) linear; }
+.batch-progress {
+  --state: var(--brand); padding: 0 var(--pad) .75rem; color: var(--state); font-size: .78rem; font-variant-numeric: tabular-nums;
+}
+.batch-progress .track { flex: 1; height: 5px; margin: 0; position: relative; }
+.batch-progress .fill { background: var(--yk-primary); border-radius: inherit; }
+.progress-value { min-width: 4.2rem; text-align: right; font-weight: 600; }
+.batch-progress.is-complete { --state: var(--success); }
+@media (prefers-reduced-motion: no-preference) {
+  html:not([data-motion='reduced']) .batch-progress.pulsing .track::after {
+    content: ''; position: absolute; inset: 0; background: var(--yk-accent); opacity: 0;
+    animation: batch-complete calc(2 * var(--duration)) ease-out;
+  }
+}
+@keyframes batch-complete { 35% { opacity: .6; } }
+.rules-toggle { display: flex; align-items: center; gap: .5rem; min-height: 1.85rem; border-radius: var(--radius); }
+.rules-chevron {
+  width: 1rem; height: 1rem; flex: none; fill: none; stroke: var(--muted); stroke-width: 1.8;
+  stroke-linecap: round; stroke-linejoin: round; transition: transform var(--duration) var(--ease);
+}
+.rules-toggle[aria-expanded=false] .rules-chevron { transform: rotate(-90deg); }
+.rules-panel { display: grid; grid-template-rows: 1fr; transition: grid-template-rows var(--duration) var(--ease); }
+.rules-panel[inert] { grid-template-rows: 0fr; }
+.rules-body { min-height: 0; min-width: 0; overflow: clip; }
+/* 展开时允许聚焦控件的下拉列表越过面板边缘。 */
+.rules-panel:not([inert]) .rules-body:focus-within { overflow: visible; }
 .rules { padding: .8rem var(--pad) .95rem; margin: 0; border: none; border-top: 1px solid var(--line); gap: .66rem; }
 .pair { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: .8rem; }
 .tool-field { font-size: .8rem; gap: .28rem; font-weight: 520; color: var(--muted); --select-size: .83rem; --select-padding: .42rem .62rem; }
@@ -1511,9 +1623,17 @@ export async function transform(file: File, rules: Rules): Promise<Blob> {
 .metric { padding: .75rem; background: var(--quiet); border-radius: var(--radius); color: var(--muted); font-size: .79rem; }
 .number { display: block; font-size: 1.35rem; color: var(--brand); }
 .compact { gap: .4rem; }
-.segments { background: var(--quiet); border-radius: var(--radius); padding: .23rem; gap: 0; border: 1px solid var(--line); }
-.segment { padding: .3rem .8rem; border-radius: calc(var(--radius) * .8); font-size: .8rem; }
-.segment[aria-pressed=true] { color: var(--brand); background: var(--surface); box-shadow: var(--shadow); }
+.segments {
+  position: relative; background: var(--quiet); border-radius: var(--radius); padding: .23rem; gap: 0; border: 1px solid var(--line);
+}
+.segment-pill {
+  position: absolute; inset: .23rem auto .23rem 0; pointer-events: none;
+  border-radius: calc(var(--radius) * .8); background: var(--surface); box-shadow: var(--shadow);
+  transition: transform var(--duration) var(--ease), width var(--duration) var(--ease);
+}
+[data-mode=dark] .segment-pill { background: color-mix(in srgb, var(--yk-primary) 19%, var(--surface)); }
+.segment { position: relative; padding: .3rem .8rem; border-radius: calc(var(--radius) * .8); font-size: .8rem; }
+.segment[aria-pressed=true] { color: var(--brand); }
 .comparison { overflow: auto; max-height: 50vh; border: 1px solid var(--line); border-radius: var(--radius); }
 .diff-row { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0,1fr); }
 .diff-line { display: flex; white-space: pre-wrap; padding: .18rem .62rem; overflow-wrap: anywhere; }
@@ -1596,5 +1716,92 @@ html:has(.palette[open]) { overflow: hidden; }
   .diff-line { font-size: .74rem; padding-inline: .2rem; }
   .line-no { min-width: 1.4rem; margin-right: .2rem; }
 }
+`,
+  'src/components/SegmentedControl.vue': String.raw`<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+
+const selected = defineModel<boolean>({ required: true })
+defineProps<{ label: string; options: [string, string] }>()
+const first = ref<HTMLButtonElement>()
+const second = ref<HTMLButtonElement>()
+const pill = ref<{ width: string; transform: string }>()
+let observer: ResizeObserver
+
+function measure() {
+  const button = selected.value ? second.value : first.value
+  if (!button?.offsetWidth) return
+  pill.value = {
+    width: button.offsetWidth + 'px',
+    transform: 'translate3d(' + button.offsetLeft + 'px, 0, 0)',
+  }
+}
+watch(selected, measure, { flush: 'post' })
+onMounted(() => {
+  // 切换语言或字号时，前一个选项的宽度也会影响后一个的位置。
+  observer = new ResizeObserver(measure)
+  observer.observe(first.value!)
+  observer.observe(second.value!)
+  measure()
+})
+onBeforeUnmount(() => observer.disconnect())
+</script>
+
+<template>
+  <div class="segments" role="group" :aria-label="label">
+    <span v-if="pill" class="segment-pill" aria-hidden="true" :style="pill"/>
+    <button ref="first" type="button" class="segment" :aria-pressed="!selected" @click="selected = false">{{ options[0] }}</button>
+    <button ref="second" type="button" class="segment" :aria-pressed="selected" @click="selected = true">{{ options[1] }}</button>
+  </div>
+</template>
+`,
+  'src/components/FeedbackAction.vue': String.raw`<script setup lang="ts">
+import { onBeforeUnmount, ref, watch } from 'vue'
+import { useAppearance } from '../composables/useAppearance'
+
+const props = defineProps<{
+  action: () => void | boolean | Promise<void | boolean>
+  done: string
+  failure?: string
+  source?: string
+}>()
+const { tr } = useAppearance()
+const feedback = ref(false)
+const failed = ref(false)
+let timer: number
+let revision = 0
+
+function reset() {
+  revision++
+  clearTimeout(timer)
+  feedback.value = false
+}
+watch(() => props.source, reset)
+onBeforeUnmount(reset)
+
+async function perform() {
+  const current = ++revision
+  clearTimeout(timer)
+  feedback.value = false
+  let ok: boolean
+  try { ok = (await props.action()) !== false }
+  catch { ok = false }
+  // 旧的剪贴板请求不能覆盖新内容或后一次点击的反馈。
+  if (current !== revision) return
+  // 淡出时保留上次文案，避免失败提示短暂闪回成功状态。
+  failed.value = !ok
+  feedback.value = true
+  timer = window.setTimeout(reset, ok ? 1600 : 2500)
+}
+</script>
+
+<template>
+  <button type="button" class="feedback-action" aria-live="polite" aria-atomic="true" :class="{ 'is-done': feedback && !failed }" @click="perform">
+    <span class="feedback-label" :aria-hidden="feedback"><slot/></span>
+    <span class="feedback-label" :aria-hidden="!feedback">
+      <template v-if="failed">{{ failure ?? tr('导出失败', 'Export failed') }}</template>
+      <template v-else>{{ done }} <span aria-hidden="true">✓</span></template>
+    </span>
+  </button>
+</template>
 `,
 };
