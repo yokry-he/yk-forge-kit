@@ -168,7 +168,7 @@ describe('six official compositions', () => {
     const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
     const css = files['src/style.css']!;
     expect(css).toMatch(/--ops-gutter:\s*13px/);
-    expect(css).toMatch(/\.ops-main\s*\{[^}]*var\(--ops-gutter\)[^}]*max-width:\s*none[^}]*gap:\s*8px/);
+    expect(css).toMatch(/\.ops-main\s*\{[^}]*var\(--ops-gutter\)[^}]*max-width:\s*100%[^}]*width:\s*var\(--yk-content-pct,100%\)[^}]*gap:\s*8px/);
     expect(css).toMatch(/\.ops-navigation ~ \.ops-main[^{]*\{[^}]*padding-left:\s*24px/);
     expect(css).toMatch(/\.workspace-bar\s*\{[^}]*border-bottom:\s*0;[^}]*padding-bottom:\s*0/);
     expect(css).not.toMatch(/\.ops-main:has\(> \.yk-fill\)\s*\{[^}]*\bgap:/);

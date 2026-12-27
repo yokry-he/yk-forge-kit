@@ -1,6 +1,7 @@
 import { spaAppearance } from './spa-appearance.js';
 
 export const files: Record<string, string> = {
+  "index.html": "<!DOCTYPE html>\n<html lang=\"zh-CN\">\n  <head>\n    <meta charset=\"UTF-8\" />\n    <meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0\" />\n    <title>运营工作台</title>\n    <script>\n      (function () {\n        try {\n          var s = JSON.parse(localStorage.getItem('yk-theme-i18n') || '{}') || {};\n          var n = s.contentWidthPct;\n          var pct = typeof n === 'number' && isFinite(n) ? Math.min(100, Math.max(60, Math.round(n)))\n            : s.width === 'centered' ? 85 : 100;\n          document.documentElement.style.setProperty('--yk-content-pct', pct + '%');\n        } catch (e) {}\n      })();\n    </script>\n  </head>\n  <body>\n    <div id=\"app\"></div>\n    <script type=\"module\" src=\"/src/main.ts\"></script>\n  </body>\n</html>\n",
   ...spaAppearance('sidebar'),
   "src/template-config.json": "{\n  \"name\": $M{app.name},\n  \"baseUrl\": $M{api.baseUrl},\n  \"mode\": $M{api.mode},\n  \"pageSize\": $M{table.pageSize},\n  \"allowExport\": $M{features.export}\n}\n",
   "forgekit.template.json": "{\n  \"schemaVersion\": 1,\n  \"variables\": {\n    \"app.name\": {\n      \"label\": \"应用名称\",\n      \"default\": \"运营工作台\"\n    },\n    \"api.baseUrl\": {\n      \"label\": \"接口地址\",\n      \"default\": \"https://api.example.com\",\n      \"validation\": {\n        \"format\": \"http-url\"\n      }\n    },\n    \"api.mode\": {\n      \"label\": \"接口模式\",\n      \"default\": \"mock\",\n      \"type\": \"enum\",\n      \"options\": [\n        \"mock\",\n        \"live\"\n      ]\n    },\n    \"table.pageSize\": {\n      \"label\": \"每页条数\",\n      \"default\": 20,\n      \"type\": \"number\",\n      \"validation\": {\n        \"min\": 1,\n        \"max\": 100,\n        \"integer\": true\n      }\n    },\n    \"features.export\": {\n      \"label\": \"允许导出\",\n      \"default\": false,\n      \"type\": \"boolean\"\n    }\n  }\n}",
@@ -2956,7 +2957,8 @@ html[data-layout='topnav'] { --side: 0px; }
 .ops-header .nav-entry { min-height:0; height:32px; padding:0 12px; font-size:.875rem; font-weight:500; white-space:nowrap; }
 .ops-header .nav-entry:hover:not([aria-current]) { background:color-mix(in srgb,var(--ink) 5%,transparent); }
 .ops-main {
-  padding:1.15rem var(--ops-gutter) 3rem; max-width:none;
+  padding:1.15rem var(--ops-gutter) 3rem; max-width:100%;
+  width:var(--yk-content-pct,100%); margin-inline:auto;
   display:grid; grid-template-columns:minmax(0,1fr); gap:8px;
 }
 .section-heading { justify-content:space-between; }
@@ -3169,7 +3171,7 @@ html:root {
   .operations .ops-header { margin-left:calc(-1 * var(--nav-space)); transition:margin-left var(--nav-motion); }
   /* 侧栏按钮向外伸出约 14px，首个标签和卡片再留 10px 净距。 */
   .ops-navigation ~ .ops-main:not(:has(> .content-fullscreen)) { padding-left:24px; }
-  [data-layout='topnav'] .ops-header { padding-inline:calc(max(0px,(100% - var(--yk-content)) / 2) + var(--ops-gutter)); }
+  [data-layout='topnav'] .ops-header { padding-inline:calc(max(0px,(100% - var(--yk-content-pct,100%)) / 2) + var(--ops-gutter)); }
   [data-layout='topnav'] .ops-brand { width:auto; max-width:16%; padding:0; }
   .signed-out .brand-title { max-width:160px; opacity:1; }
 }
@@ -3198,6 +3200,7 @@ html:root {
 
 .operations:has(.workspace-bar.content-fullscreen) { --nav-space:0px; --header:0px; }
 .operations:has(.workspace-bar.content-fullscreen) > :is(.ops-header,.ops-navigation) { display:none; }
+.operations:has(.workspace-bar.content-fullscreen) .ops-main { width:100%; max-width:none; }
 .workspace-bar { flex:none; }
 .workspace-bar > .el-button + .el-button { margin-left:0; }
 .tabs { overscroll-behavior-x:contain; }

@@ -51,7 +51,18 @@ const limits = {
 type Settings = { [K in Choice]: (typeof choices)[K][number] } & Record<keyof typeof limits, number> & {
     wallpaperCustom: string
     wallpaperExtracted: string[]
+    contentWidthPct: number
   }
+
+// 内容宽度改为 60%–100% 的手动百分比；旧的 centered/fluid 偏好在没有百分比时映射过来。
+export const contentWidthSlider = defaults.layout === 'sidebar'
+function contentWidthPct(saved: Record<string, unknown>): number {
+  const n = saved.contentWidthPct
+  if (typeof n === 'number' && Number.isFinite(n)) return Math.min(100, Math.max(60, Math.round(n)))
+  if (!contentWidthSlider) return 100
+  if (saved.width === 'centered') return 85
+  return 100
+}
 
 const storageKey = 'yk-theme-i18n'
 
@@ -85,6 +96,7 @@ function settings(saved: Record<string, unknown> = {}): Settings {
     values[key] =
       typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback
   }
+  values.contentWidthPct = contentWidthPct(saved)
   values.wallpaperCustom = wallpaperUrl(saved.wallpaperCustom)
   const pair = saved.wallpaperExtracted
   values.wallpaperExtracted =
@@ -142,6 +154,7 @@ export function useAppearanceRuntime() {
     if (s.mode === 'system') root.dataset.mode = media.matches ? 'dark' : 'light'
     root.lang = s.lang
     root.style.setProperty('--yk-wall-blur', s.wallpaperBlur + 'px')
+    if (contentWidthSlider) root.style.setProperty('--yk-content-pct', s.contentWidthPct + '%')
     root.style.setProperty('--yk-scrim', String(s.wallpaperScrim / 100))
     root.style.setProperty('--yk-glass', String(s.wallpaperGlass / 100))
     const active = s.visualStyle === 'wallpaper'
@@ -225,7 +238,7 @@ watchEffect(async (cleanup) => {
     'src/components/YkSelect.vue': selectMenu,
     'src/components/AppearanceControls.vue': String.raw`<script setup lang="ts">
 import { computed, ref } from 'vue'
-import { palettes, useAppearance } from '../composables/useAppearance'
+import { contentWidthSlider, palettes, useAppearance } from '../composables/useAppearance'
 import ChoiceGroup from './ChoiceGroup.vue'
 import YkSelect from './YkSelect.vue'
 import WallpaperSettings from './WallpaperSettings.vue'
@@ -372,7 +385,27 @@ function choosePalette(id: typeof state.value.palette) {
         />
         <strong>A</strong><output class="readout">{{ 92 + scale * 8 }}%</output>
       </label>
+      <div v-if="contentWidthSlider" class="content-width-setting">
+        <label class="setting-row">
+          <span class="setting-name">{{ tr('内容宽度', 'Width') }}</span>
+          <input
+            v-model.number="state.contentWidthPct"
+            type="range"
+            min="60"
+            max="100"
+            step="1"
+            :aria-label="tr('内容宽度百分比', 'Content width percentage')"
+            :aria-valuetext="state.contentWidthPct + '%'"
+          />
+          <output class="readout">{{ state.contentWidthPct }}%</output>
+        </label>
+        <div class="content-width-snaps" role="group" :aria-label="tr('常用宽度', 'Width presets')">
+          <button v-for="n in [60, 75, 85, 100]" :key="n" type="button" class="content-width-snap"
+            :aria-pressed="state.contentWidthPct === n" @click="state.contentWidthPct = n">{{ n }}%</button>
+        </div>
+      </div>
       <ChoiceGroup
+        v-else
         v-model="state.width"
         :label="tr('内容宽度', 'Width')"
         :options="[
@@ -733,6 +766,12 @@ html[data-font-scale='sm'] {
 html[data-font-scale='lg'] {
   font-size: 108%;
 }
+.content-width-snaps { display:flex; justify-content:flex-end; gap:6px; margin:-2px 0 8px; }
+.content-width-snap {
+  min-width:44px; height:26px; padding:0 8px; border:1px solid var(--line); border-radius:999px;
+  background:var(--panel); color:var(--muted); font:inherit; font-size:.78rem; cursor:pointer;
+}
+.content-width-snap[aria-pressed='true'] { color:var(--brand); border-color:color-mix(in srgb, var(--yk-primary) 45%, var(--line)); background:var(--tint); }
 html[data-width='fluid'] {
   --yk-content: 100%;
 }
