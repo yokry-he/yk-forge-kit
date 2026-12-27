@@ -70,6 +70,51 @@ describe('six official compositions', () => {
       }
     });
   }
+  it('企业首页在末节无法贴齐页头时仍更新导航，减弱动效及卸载时清理视差和吸附', () => {
+    const files = renderProjectFiles({ name: 'company-demo', template: 'nuxt-site', sampleId: 'company-site', features: [] });
+    const { outputText } = transpileModule(files['app/composables/useHomeScroll.ts']!, {
+      compilerOptions: { module: ModuleKind.CommonJS, target: ScriptTarget.ES2022 }
+    });
+    const motion = { value: 'spring' };
+    const layer = { dataset: { depth: '0.1' }, style: { transform: '', removeProperty: vi.fn() } };
+    const sections = [62, 840, 1510].map((top, i) => ({
+      getBoundingClientRect: vi.fn(() => ({ top })),
+      querySelectorAll: () => i === 0 ? [layer] : [],
+      scrollIntoView: vi.fn()
+    }));
+    const classes = new Set<string>();
+    const listeners = new Map<string, () => void>();
+    const window = { innerHeight: 900, scrollY: 0, addEventListener: listeners.set.bind(listeners), removeEventListener: listeners.delete.bind(listeners) };
+    let paint: () => void, unmount: () => void, changeMotion: (mode: string) => void;
+    const api = {} as { useHomeScroll(page: unknown): { active: { value: number }; jump(i: number): void } };
+    runInNewContext(outputText, {
+      exports: api, window, ref: (value: number) => ({ value }), useAppearance: () => ({ motion }),
+      document: { documentElement: { scrollHeight: 2100, classList: { add: classes.add.bind(classes), remove: classes.delete.bind(classes) } } },
+      requestAnimationFrame: (fn: () => void) => { paint = fn; return 1; }, cancelAnimationFrame: vi.fn(),
+      onMounted: (fn: () => void) => fn(), onBeforeUnmount: (fn: () => void) => { unmount = fn; },
+      watch: (_: unknown, fn: typeof changeMotion) => { changeMotion = fn; }
+    });
+    const home = api.useHomeScroll({ value: { querySelectorAll: () => sections } });
+    expect(classes.has('home-snap')).toBe(true);
+    paint!();
+    const initial = layer.style.transform;
+    for (const [y, expected] of [[768, 1], [1200, 2]] as const) {
+      window.scrollY = y;
+      listeners.get('scroll')!();
+      paint!();
+      expect(home.active.value).toBe(expected);
+    }
+    expect(layer.style.transform).not.toBe(initial);
+    expect(sections[0]!.getBoundingClientRect).toHaveBeenCalledTimes(1);
+    motion.value = 'reduced';
+    changeMotion!(motion.value);
+    expect(layer.style.removeProperty).toHaveBeenCalledWith('transform');
+    home.jump(1);
+    expect(sections[1]!.scrollIntoView).toHaveBeenCalledWith({ block: 'start', behavior: 'instant' });
+    unmount!();
+    expect(classes.size).toBe(0);
+    expect(listeners.size).toBe(0);
+  });
   it('运营侧栏保留可拖动的折叠按钮和图标提示，账户菜单仅在顶栏显示', () => {
     const files = renderProjectFiles({ name: 'ops-demo', template: 'vue-admin', sampleId: 'operations-dashboard', features: [] });
     const app = files['src/App.vue']!;
