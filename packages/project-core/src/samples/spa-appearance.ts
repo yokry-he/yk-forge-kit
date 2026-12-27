@@ -39,7 +39,7 @@ const choices = {
   radius: ['balanced', 'sharp', 'soft'],
   surface: ['elevated', 'flat', 'glass'],
   motion: ['spring', 'subtle', 'reduced'],
-  fontScale: ['md', 'sm', 'lg'],
+  fontScale: ['md', 'sm', 'lg', 'xl'],
   lang: ['zh-CN', 'en'],
 } as const
 type Choice = keyof typeof choices
@@ -52,6 +52,7 @@ type Settings = { [K in Choice]: (typeof choices)[K][number] } & Record<keyof ty
     wallpaperCustom: string
     wallpaperExtracted: string[]
     contentWidthPct: number
+    headerWidthPct: number
   }
 
 // 内容宽度改为 60%–100% 的手动百分比；旧的 centered/fluid 偏好在没有百分比时映射过来。
@@ -61,6 +62,12 @@ function contentWidthPct(saved: Record<string, unknown>): number {
   if (typeof n === 'number' && Number.isFinite(n)) return Math.min(100, Math.max(60, Math.round(n)))
   if (!contentWidthSlider) return 100
   if (saved.width === 'centered') return 85
+  return 100
+}
+// 顶栏宽度独立于内容宽度；没有保存过时默认 100%，不跟随旧的 centered 映射。
+function headerWidthPct(saved: Record<string, unknown>): number {
+  const n = saved.headerWidthPct
+  if (typeof n === 'number' && Number.isFinite(n)) return Math.min(100, Math.max(60, Math.round(n)))
   return 100
 }
 
@@ -97,6 +104,7 @@ function settings(saved: Record<string, unknown> = {}): Settings {
       typeof n === 'number' && Number.isFinite(n) ? Math.min(max, Math.max(min, Math.round(n))) : fallback
   }
   values.contentWidthPct = contentWidthPct(saved)
+  values.headerWidthPct = headerWidthPct(saved)
   values.wallpaperCustom = wallpaperUrl(saved.wallpaperCustom)
   const pair = saved.wallpaperExtracted
   values.wallpaperExtracted =
@@ -154,7 +162,10 @@ export function useAppearanceRuntime() {
     if (s.mode === 'system') root.dataset.mode = media.matches ? 'dark' : 'light'
     root.lang = s.lang
     root.style.setProperty('--yk-wall-blur', s.wallpaperBlur + 'px')
-    if (contentWidthSlider) root.style.setProperty('--yk-content-pct', s.contentWidthPct + '%')
+    if (contentWidthSlider) {
+      root.style.setProperty('--yk-content-pct', s.contentWidthPct + '%')
+      root.style.setProperty('--yk-header-pct', s.headerWidthPct + '%')
+    }
     root.style.setProperty('--yk-scrim', String(s.wallpaperScrim / 100))
     root.style.setProperty('--yk-glass', String(s.wallpaperGlass / 100))
     const active = s.visualStyle === 'wallpaper'
@@ -244,13 +255,12 @@ import YkSelect from './YkSelect.vue'
 import WallpaperSettings from './WallpaperSettings.vue'
 
 const { state, tr, storageFailed } = useAppearance()
-const scales = ['sm', 'md', 'lg'] as const
-const scale = computed({
-  get: () => scales.indexOf(state.value.fontScale),
-  set: (n: number) => {
-    state.value.fontScale = scales[n] ?? 'md'
-  },
-})
+const fontOptions = computed(() => [
+  ['sm', tr('小 (13px)', 'Small (13px)')],
+  ['md', tr('标准 (14px)', 'Default (14px)')],
+  ['lg', tr('偏大 (15px)', 'Large (15px)')],
+  ['xl', tr('大 (16px)', 'Extra large (16px)')],
+] as const)
 const palette = computed(() => palettes.find(([id]) => id === state.value.palette)!)
 const panel = ref<HTMLDialogElement>()
 function open() {
@@ -371,23 +381,26 @@ function choosePalette(id: typeof state.value.palette) {
           ['soft', tr('柔和', 'Soft')],
         ]"
       />
-      <label class="setting-row">
-        <span class="setting-name">{{ tr('字号', 'Font size') }}</span>
-        <small>A</small>
-        <input
-          v-model.number="scale"
-          type="range"
-          min="0"
-          max="2"
-          step="1"
-          :aria-label="tr('字号', 'Font size')"
-          :aria-valuetext="92 + scale * 8 + '%'"
-        />
-        <strong>A</strong><output class="readout">{{ 92 + scale * 8 }}%</output>
-      </label>
       <div v-if="contentWidthSlider" class="content-width-setting">
         <label class="setting-row">
-          <span class="setting-name">{{ tr('内容宽度', 'Width') }}</span>
+          <span class="setting-name">{{ tr('顶栏宽度', 'Header width') }}</span>
+          <input
+            v-model.number="state.headerWidthPct"
+            type="range"
+            min="60"
+            max="100"
+            step="1"
+            :aria-label="tr('顶栏宽度百分比', 'Header width percentage')"
+            :aria-valuetext="state.headerWidthPct + '%'"
+          />
+          <output class="readout">{{ state.headerWidthPct }}%</output>
+        </label>
+        <div class="content-width-snaps" role="group" :aria-label="tr('顶栏常用宽度', 'Header width presets')">
+          <button v-for="n in [60, 75, 85, 100]" :key="'h' + n" type="button" class="content-width-snap"
+            :aria-pressed="state.headerWidthPct === n" @click="state.headerWidthPct = n">{{ n }}%</button>
+        </div>
+        <label class="setting-row">
+          <span class="setting-name">{{ tr('内容宽度', 'Content width') }}</span>
           <input
             v-model.number="state.contentWidthPct"
             type="range"
@@ -413,6 +426,10 @@ function choosePalette(id: typeof state.value.palette) {
           ['fluid', tr('流式', 'Fluid')],
         ]"
       />
+      <div class="setting">
+        <span class="setting-name">{{ tr('字号', 'Font size') }}</span>
+        <YkSelect v-model="state.fontScale" :label="tr('字号', 'Font size')" :options="fontOptions" />
+      </div>
       <ChoiceGroup
         v-model="state.density"
         :label="tr('密度', 'Density')"
@@ -765,6 +782,9 @@ html[data-font-scale='sm'] {
 }
 html[data-font-scale='lg'] {
   font-size: 108%;
+}
+html[data-font-scale='xl'] {
+  font-size: 115%;
 }
 .content-width-snaps { display:flex; justify-content:flex-end; gap:6px; margin:-2px 0 8px; }
 .content-width-snap {
