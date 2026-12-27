@@ -199,8 +199,8 @@ describe('six official compositions', () => {
     const css = files['src/style.css']!;
     const sidebar = css.match(/\.operations > \.ops-navigation\s*\{([^}]*)\}/)?.[1];
     expect(sidebar).toMatch(/left:\s*var\(--ops-gutter\)/);
-    expect(sidebar).toMatch(/top:\s*calc\(var\(--header\) \+ var\(--ops-gutter\)\)/);
-    expect(sidebar).toMatch(/max-height:\s*calc\(100dvh - var\(--header\) - 2 \* var\(--ops-gutter\)\)/);
+    expect(sidebar).toMatch(/top:\s*calc\(var\(--header\) \+ var\(--ops-top\)\)/);
+    expect(sidebar).toMatch(/max-height:\s*calc\(100dvh - var\(--header\) - var\(--ops-top\) - var\(--ops-gutter\)\)/);
     expect(sidebar).not.toMatch(/\bbottom:\s*0/);
     expect(sidebar).toMatch(/border-radius:\s*16px/);
     expect(sidebar).toMatch(/overflow:\s*visible/);
