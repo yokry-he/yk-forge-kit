@@ -58,104 +58,12 @@ export async function loadOperations(): Promise<OperationsData> {
   return data
 }
 `,
-  'src/domain.ts': String.raw`import type { Order } from './api/operations'
-import config from './template-config.json'
-import { Grid, List, User, Key, Menu, Document, Setting, Bell, DataAnalysis, Edit, Shop, Tickets } from '@element-plus/icons-vue'
-
-export const icons = { Grid, List, User, Key, Menu, Document, Setting, Bell, DataAnalysis, Edit, Shop, Tickets }
-export const builtin = {
-  DashboardView: 'dashboard:view', OrdersView: 'orders:view', UsersView: 'users:view',
-  RolesView: 'roles:view', MenusView: 'menus:view', AuditView: 'audit:view', SettingsView: 'settings:view'
-}
-export const templates = ['ConfigurableKpiPage','ConfigurableTablePage','ConfigurableFormPage','ConfigurableNoticePage'] as const
-export type View = keyof typeof builtin | typeof templates[number]
-export interface Label { zh: string; en: string }
-export interface MenuEntry extends Label {
-  id: string
-  path: string
-  component: View
-  icon: keyof typeof icons
-  sort: number
-  visible: boolean
-  keepAlive: boolean
-  permission: string
-}
-export interface Role extends Label { id: string; permissions: string[] }
-export interface Account { id: string; name: string; email: string; role: string; active: boolean }
-export interface Audit {
-  actor: string; role: string; time: string; category: string; action: Label; target: string
-}
-export interface Ticket { id: string; title: string; owner: string; done: boolean; readers?: string[] }
-export interface Sale extends Order {
-  channel: string
-  history: { time?: string; status: string; actor?: string }[]
-}
-export function normalize(order: Order): Sale {
-  const statuses = new Map([['待处理','pending'],['已支付','paid'],['已发货','shipped'],['已完成','completed'],['已退款','refunded']])
-  const status = statuses.get(order.status) ?? order.status
-  return { ...order, status, channel: order.channel || 'unknown', history: [{ time: order.createdAt, status }] }
-}
-export const workflow = [
-  { from: ['pending'], to: 'paid', code: 'orders:approve', zh: '确认收款', en: 'Approve' },
-  { from: ['paid'], to: 'shipped', code: 'orders:ship', zh: '发货', en: 'Ship' },
-  { from: ['shipped'], to: 'completed', code: 'orders:ship', zh: '完成', en: 'Complete' },
-  { from: ['paid','shipped'], to: 'refunded', code: 'orders:refund', zh: '退款', en: 'Refund' }
-]
-export const codes = [...Object.values(builtin), 'orders:create','orders:approve','orders:ship','orders:refund',
-  'orders:export','users:manage','roles:manage','menus:manage','settings:manage']
-export function basePermission(key: View) {
-  return Object.hasOwn(builtin, key) ? builtin[key as keyof typeof builtin] : ''
-}
-export function validMenu(item: MenuEntry, menus: MenuEntry[]) {
-  return !!item.zh.trim() && !!item.en.trim() && Object.hasOwn(icons, item.icon)
-    && (basePermission(item.component) || templates.some(key => key === item.component))
-    && /^\/[a-z0-9_-]+(?:\/[a-z0-9_-]+)*$/.test(item.path)
-    && !['/login','/403','/404'].includes(item.path)
-    && !menus.some(m => m.id !== item.id && m.path === item.path)
-    && /^[a-z][a-z0-9_.-]*(?::[a-z][a-z0-9_.-]*)+$/.test(item.permission)
-    && Number.isSafeInteger(item.sort) && item.sort >= 0
-}
-export const validEmail = (email: string) => /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(email)
-export const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,9)
-export const now = () => new Date().toISOString()
-export const demoRoles = ['super_admin','ops_manager','finance_auditor','support_agent']
-
-export function defaults() {
-  const roles: Role[] = [
-    { id:'super_admin', zh:'超级管理员', en:'Super Admin', permissions:[...codes] },
-    { id:'ops_manager', zh:'运营经理', en:'Ops Manager', permissions:codes.filter(c => !c.endsWith(':manage')) },
-    { id:'finance_auditor', zh:'财务审计', en:'Finance Auditor', permissions:['dashboard:view','orders:view','orders:refund','orders:export','audit:view'] },
-    { id:'support_agent', zh:'客服专员', en:'Support Agent', permissions:['dashboard:view','orders:view','orders:create','users:view'] }
-  ]
-  const users: Account[] = roles.map(({ id }, i) => ({
-    id: String(i), role: id, name: ['Alex Chen','Mia Lin','Leo Wu','June Xu'][i]!,
-    email: ['admin','ops','finance','support'][i] + '@example.com', active: true
-  }))
-  const entries: [keyof typeof builtin, string, string, string, keyof typeof icons][] = [
-    ['DashboardView','运营概览','Overview','/dashboard','Grid'],
-    ['OrdersView','订单管理','Orders','/orders','List'],
-    ['UsersView','用户管理','Users','/system/users','User'],
-    ['RolesView','角色权限','Roles','/system/roles','Key'],
-    ['MenusView','菜单与页面','Menus & pages','/system/menus','Menu'],
-    ['AuditView','审计日志','Audit logs','/system/audit','Document'],
-    ['SettingsView','系统设置','Settings','/system/settings','Setting']
-  ]
-  const menus: MenuEntry[] = entries.map(([component,zh,en,path,icon], i) => ({
-    id: component, component, path, zh, en, icon, permission: builtin[component],
-    sort: (i+1)*10, visible: true, keepAlive: component === 'OrdersView'
-  }))
-  return {
-    roles, users, menus, accountId: '0', logs: [] as Audit[], orders: [] as Sale[],
-    pages: {} as Record<string, Ticket[]>,
-    settings: { name: config.name, pageSize: config.pageSize, idle: 0, notifications: true }
-  }
-}
-export type Workspace = ReturnType<typeof defaults>
-`,
+  'src/domain.ts': "import type { Order } from './api/operations'\nimport config from './template-config.json'\nimport { Grid, List, User, Key, Menu, Document, Setting, Bell, DataAnalysis, Edit, Shop, Tickets } from '@element-plus/icons-vue'\n\nexport const icons = { Grid, List, User, Key, Menu, Document, Setting, Bell, DataAnalysis, Edit, Shop, Tickets }\nexport const builtin = {\n  DashboardView: 'dashboard:view', OrdersView: 'orders:view', UsersView: 'users:view',\n  RolesView: 'roles:view', MenusView: 'menus:view', AuditView: 'audit:view', SettingsView: 'settings:view'\n}\nexport const templates = ['ConfigurableKpiPage','ConfigurableTablePage','ConfigurableFormPage','ConfigurableNoticePage'] as const\nexport type View = keyof typeof builtin | typeof templates[number]\nexport interface Label { zh: string; en: string }\nexport interface MenuEntry extends Label {\n  id: string\n  path: string\n  component: View\n  icon: keyof typeof icons\n  sort: number\n  visible: boolean\n  keepAlive: boolean\n  permission: string\n}\nexport interface Role extends Label { id: string; permissions: string[] }\nexport interface Account {\n  id: string; name: string; email: string; role: string; active: boolean\n  title?: string; bio?: string; sessions?: { time:string; device:string }[]\n}\nexport type WorkspaceTab = Pick<MenuEntry,'id'|'path'|'zh'|'en'> & { component:View|'ProfileView' }\nexport const profileTab:WorkspaceTab = {\n  id:'/profile', path:'/profile', component:'ProfileView', zh:'个人中心', en:'Profile'\n}\nexport interface Audit {\n  actor: string; role: string; time: string; category: string; action: Label; target: string\n}\nexport interface Ticket { id: string; title: string; owner: string; done: boolean; readers?: string[] }\nexport interface Sale extends Order {\n  channel: string\n  history: { time?: string; status: string; actor?: string }[]\n}\nexport function normalize(order: Order): Sale {\n  const statuses = new Map([['待处理','pending'],['已支付','paid'],['已发货','shipped'],['已完成','completed'],['已退款','refunded']])\n  const status = statuses.get(order.status) ?? order.status\n  return { ...order, status, channel: order.channel || 'unknown', history: [{ time: order.createdAt, status }] }\n}\nexport const workflow = [\n  { from: ['pending'], to: 'paid', code: 'orders:approve', zh: '确认收款', en: 'Approve' },\n  { from: ['paid'], to: 'shipped', code: 'orders:ship', zh: '发货', en: 'Ship' },\n  { from: ['shipped'], to: 'completed', code: 'orders:ship', zh: '完成', en: 'Complete' },\n  { from: ['paid','shipped'], to: 'refunded', code: 'orders:refund', zh: '退款', en: 'Refund' }\n]\nexport const codes = [...Object.values(builtin), 'orders:create','orders:approve','orders:ship','orders:refund',\n  'orders:export','users:manage','roles:manage','menus:manage','settings:manage']\nexport function basePermission(key: View) {\n  return Object.hasOwn(builtin, key) ? builtin[key as keyof typeof builtin] : ''\n}\nexport function validMenu(item: MenuEntry, menus: MenuEntry[]) {\n  return !!item.zh.trim() && !!item.en.trim() && Object.hasOwn(icons, item.icon)\n    && (basePermission(item.component) || templates.some(key => key === item.component))\n    && /^\\/[a-z0-9_-]+(?:\\/[a-z0-9_-]+)*$/.test(item.path)\n    && !['/login','/403','/404','/500',profileTab.path].includes(item.path)\n    && !menus.some(m => m.id !== item.id && m.path === item.path)\n    && /^[a-z][a-z0-9_.-]*(?::[a-z][a-z0-9_.-]*)+$/.test(item.permission)\n    && Number.isSafeInteger(item.sort) && item.sort >= 0\n}\nexport const validEmail = (email: string) => /^[^\\s@]+@[^\\s@]+\\.[^\\s@]+$/.test(email)\nexport const uid = () => Date.now().toString(36) + Math.random().toString(36).slice(2,9)\nexport const now = () => new Date().toISOString()\nexport const demoRoles = ['super_admin','ops_manager','finance_auditor','support_agent']\n\nexport function defaults() {\n  const roles: Role[] = [\n    { id:'super_admin', zh:'超级管理员', en:'Super Admin', permissions:[...codes] },\n    { id:'ops_manager', zh:'运营经理', en:'Ops Manager', permissions:codes.filter(c => !c.endsWith(':manage')) },\n    { id:'finance_auditor', zh:'财务审计', en:'Finance Auditor', permissions:['dashboard:view','orders:view','orders:refund','orders:export','audit:view'] },\n    { id:'support_agent', zh:'客服专员', en:'Support Agent', permissions:['dashboard:view','orders:view','orders:create','users:view'] }\n  ]\n  const users: Account[] = roles.map(({ id }, i) => ({\n    id: String(i), role: id, name: ['Alex Chen','Mia Lin','Leo Wu','June Xu'][i]!,\n    email: ['admin','ops','finance','support'][i] + '@example.com', active: true\n  }))\n  const entries: [keyof typeof builtin, string, string, string, keyof typeof icons][] = [\n    ['DashboardView','运营概览','Overview','/dashboard','Grid'],\n    ['OrdersView','订单管理','Orders','/orders','List'],\n    ['UsersView','用户管理','Users','/system/users','User'],\n    ['RolesView','角色权限','Roles','/system/roles','Key'],\n    ['MenusView','菜单与页面','Menus & pages','/system/menus','Menu'],\n    ['AuditView','审计日志','Audit logs','/system/audit','Document'],\n    ['SettingsView','系统设置','Settings','/system/settings','Setting']\n  ]\n  const menus: MenuEntry[] = entries.map(([component,zh,en,path,icon], i) => ({\n    id: component, component, path, zh, en, icon, permission: builtin[component],\n    sort: (i+1)*10, visible: true, keepAlive: component === 'OrdersView'\n  }))\n  return {\n    roles, users, menus, accountId: '0', locked:false, logs: [] as Audit[], orders: [] as Sale[],\n    pages: {} as Record<string, Ticket[]>,\n    settings: { name: config.name, pageSize: config.pageSize, idle: 0, notifications: true }\n  }\n}\nexport type Workspace = ReturnType<typeof defaults>\n",
   'src/stores/admin.ts': String.raw`import { computed, ref, watch } from 'vue'
 import { defineStore } from 'pinia'
 import { loadOperations, type Customer } from '../api/operations'
 import config from '../template-config.json'
+import { useNotifications } from './notifications'
 import {
   basePermission, defaults, normalize, now, uid, validEmail, validMenu, workflow,
   type Account, type MenuEntry, type Role, type Sale, type Ticket, type View, type Workspace
@@ -171,6 +79,15 @@ export const useAdmin = defineStore('admin', () => {
       const raw = localStorage.getItem(storageKey)
       if (!raw) return defaults()
       const saved: Workspace = JSON.parse(raw)
+      // 旧快照可能占用新增的系统路径。保留原菜单 ID、授权及页面记录，只迁移冲突路径。
+      for (const item of saved.menus) {
+        if (item.path !== '/profile' && item.path !== '/500') continue
+        const base = '/custom' + item.path
+        let suffix = 1
+        item.path = base
+        while (saved.menus.some(m => m !== item && m.path === item.path)) item.path = base + '-' + suffix++
+      }
+      saved.locked = saved.locked === true && !!saved.accountId
       if (!saved.menus.every(m => validMenu(m, saved.menus))
         || !saved.roles.every(r => Array.isArray(r.permissions)) || !saved.roles.some(r => r.id === 'super_admin')
         || !saved.users.some(u => u.id === '0' && u.active && u.role === 'super_admin')
@@ -193,6 +110,8 @@ export const useAdmin = defineStore('admin', () => {
   const can = (code: string) => !!role.value && (role.value.id === 'super_admin' || role.value.permissions.includes(code))
   const permitted = computed(() => [...db.value.menus].sort((a,b) => a.sort - b.sort)
     .filter(m => can(m.permission) && (!basePermission(m.component) || can(basePermission(m.component)))))
+  const notifications = useNotifications(db,storageError,storageKey,permitted)
+  const { pushNotification } = notifications
   const page = (key: View) => permitted.value.find(m => m.component === key)
   const home = computed(() => page('DashboardView')?.path ?? permitted.value[0]?.path ?? '/403')
   watch(db, value => {
@@ -224,7 +143,27 @@ export const useAdmin = defineStore('admin', () => {
       if (current === request) busy.value = false
     }
   }
+  const locked = computed(() => authenticated.value && db.value.locked)
+  function lock() {
+    if (authenticated.value) db.value.locked = true
+  }
+  function unlock(password:string) {
+    if (!locked.value || password !== '123456') return false
+    db.value.locked = false
+    return true
+  }
+  function recordSession(account:Account) {
+    const ua = navigator.userAgent
+    const browser = /Edg/.test(ua) ? 'Edge' : /Firefox/.test(ua) ? 'Firefox'
+      : /Chrome|CriOS/.test(ua) ? 'Chrome' : /Safari/.test(ua) ? 'Safari' : 'Web'
+    const system = /iPhone|iPad/.test(ua) ? 'iOS' : /Android/.test(ua) ? 'Android'
+      : /Macintosh/.test(ua) ? 'macOS' : /Windows/.test(ua) ? 'Windows' : /Linux/.test(ua) ? 'Linux' : ''
+    const sessions = account.sessions ??= []
+    sessions.unshift({ time:now(), device:[browser,system].filter(Boolean).join(' · ') })
+    sessions.splice(8)
+  }
   function signIn(id: string) {
+    if (locked.value) return false
     const next = db.value.users.find(u => u.id === id && u.active)
     if (!next) return false
     if (user.value) log('auth','切换身份','Switch identity',next.name + ' · ' + next.role)
@@ -233,11 +172,13 @@ export const useAdmin = defineStore('admin', () => {
       log('auth','登录','Sign in',next.email)
     }
     db.value.accountId = id
+    recordSession(next)
     session.value++
     return true
   }
   function signOut(expired = false) {
     log('auth',expired ? '会话超时' : '退出登录',expired ? 'Session expired' : 'Sign out')
+    db.value.locked = false
     db.value.accountId = ''
     session.value++
     request++
@@ -252,6 +193,16 @@ export const useAdmin = defineStore('admin', () => {
     log('auth','登录失败','Sign-in failed')
     return false
   }
+  function saveProfile(input:{ name:string; email:string; title:string; bio:string }) {
+    const account = user.value
+    const email = input.email.trim(), name = input.name.trim()
+    if (!account || locked.value || !name || !validEmail(email)
+      || db.value.users.some(u => u.id !== account.id && u.email.toLowerCase() === email.toLowerCase())) return false
+    // 自助编辑只接受个人资料字段，不能借此调整账号权限、状态或登录记录。
+    Object.assign(account,{ name,email,title:input.title.trim(),bio:input.bio.trim() })
+    log('users','更新个人资料','Update profile',account.id)
+    return true
+  }
   function saveUser(input: Account) {
     const target = db.value.users.find(u => u.id === input.id)
     if (!can('users:manage') || !input.name.trim() || !validEmail(input.email)
@@ -262,8 +213,11 @@ export const useAdmin = defineStore('admin', () => {
     const verb = !target ? ['创建用户','Create user'] : target.active !== input.active
       ? input.active ? ['启用账户','Enable account'] : ['停用账户','Disable account'] : ['编辑用户','Edit user']
     log('users',verb[0]!,verb[1]!,input.email + ' · ' + input.role)
-    if (target) Object.assign(target,input)
-    else db.value.users.push({ ...input,id:uid() })
+    const { name,email,role:roleId,active } = input
+    const fields = { name,email,role:roleId,active }
+    if (target) Object.assign(target,fields)
+    else db.value.users.push({ ...fields,id:uid() })
+    pushNotification(verb[0] + ' · ' + name,verb[1] + ' · ' + name,page('UsersView')?.id)
     if (target && target.id === db.value.accountId && !target.active) signOut()
     return true
   }
@@ -276,12 +230,17 @@ export const useAdmin = defineStore('admin', () => {
     const copy = { ...input,permissions:[...input.permissions] }
     if (target) Object.assign(target,copy)
     else db.value.roles.push(copy)
+    pushNotification((creating ? '创建角色' : '修改权限') + ' · ' + input.zh,
+      (creating ? 'Create role' : 'Edit permissions') + ' · ' + input.en,page('RolesView')?.id)
     return true
   }
   function deleteRole(id: string) {
     if (!can('roles:manage') || id === 'super_admin' || db.value.users.some(u => u.role === id)) return
+    const target = db.value.roles.find(r => r.id === id)
+    if (!target) return
     db.value.roles = db.value.roles.filter(r => r.id !== id)
     log('roles','删除角色','Delete role',id)
+    pushNotification('删除角色 · ' + target.zh,'Delete role · ' + target.en,page('RolesView')?.id)
   }
   function saveMenu(input: MenuEntry) {
     if (!can('menus:manage') || !validMenu(input,db.value.menus)
@@ -315,6 +274,7 @@ export const useAdmin = defineStore('admin', () => {
     sale.history[0]!.actor = user.value?.name
     db.value.orders.unshift(sale)
     log('orders','创建订单','Create order',id + ' · ¥' + amount)
+    pushNotification('已创建订单 · ' + id,'Order created · ' + id,page('OrdersView')?.id)
     return true
   }
   function transition(rows: Sale[], to: string) {
@@ -325,6 +285,7 @@ export const useAdmin = defineStore('admin', () => {
       row.status = to
       row.history.push({ status:to, actor:user.value?.name, time:now() })
       log('orders',step.zh,step.en,row.id)
+      pushNotification(step.zh + ' · ' + row.id,step.en + ' · ' + row.id,page('OrdersView')?.id)
     }
     return true
   }
@@ -337,6 +298,7 @@ export const useAdmin = defineStore('admin', () => {
       if (!can('menus:manage') || old) return
       rows.unshift({ ...ticket,id:uid(),readers:[] })
       log('pages','发布公告','Post notice',entry.path)
+      pushNotification('新公告 · ' + ticket.title,'New announcement · ' + ticket.title,id,'announcement')
       return
     }
     if (old) Object.assign(old,ticket)
@@ -365,11 +327,15 @@ export const useAdmin = defineStore('admin', () => {
     db.value = defaults()
     session.value++
     storageError.value = false
+    notifications.resetNotifications()
+    recordSession(db.value.users[0]!)
     log('settings','重置演示数据','Reset demo data',actor)
     void load()
   }
+  if (user.value && !user.value.sessions?.length) recordSession(user.value)
   if (authenticated.value && !db.value.logs.length) log('auth','工作区已就绪','Workspace ready')
   return { db, session, user, role, authenticated, can, permitted, page, home, log, storageError, busy, error, customers,
+    ...notifications, locked, lock, unlock, saveProfile,
     load, signIn, login, signOut, saveUser, saveRole, deleteRole, saveMenu, moveMenu, deleteMenu, addOrder,
     transition, saveSettings, resetDemoData, saveTicket, acknowledge }
 })
@@ -449,7 +415,7 @@ app.mount('#app')
   'src/router/index.ts': String.raw`import { watch } from 'vue'
 import { createRouter, createWebHashHistory, START_LOCATION } from 'vue-router'
 import { useAdmin } from '../stores/admin'
-import type { View } from '../domain'
+import { profileTab, type View } from '../domain'
 import AdminLayout from '../layouts/AdminLayout.vue'
 import ErrorPage from '../views/NotFoundView.vue'
 
@@ -473,9 +439,12 @@ export function createAdminRouter() {
     history: createWebHashHistory(),
     routes: [
       { path:'/login', component:() => import('../views/LoginView.vue') },
-      { path:'/403', component:ErrorPage },
-      { path:'/404', component:ErrorPage },
-      { path:'/', name:'AdminLayout', component:AdminLayout },
+      { path:'/', name:'AdminLayout', component:AdminLayout, children:[
+        { path:profileTab.path, name:'ProfileView', component:() => import('../views/ProfileView.vue') },
+        { path:'/403', component:() => import('../views/ForbiddenView.vue') },
+        { path:'/404', component:ErrorPage },
+        { path:'/500', component:() => import('../views/ServerErrorView.vue') }
+      ] },
       { path:'/:pathMatch(.*)*', name:'missing', component:ErrorPage }
     ],
     scrollBehavior: () => ({ top:0 })
@@ -493,7 +462,7 @@ export function createAdminRouter() {
   router.beforeEach(to => {
     if (!admin.authenticated) return to.path === '/login' || '/login'
     if (to.path === '/' || to.path === '/login') return admin.home
-    if (to.path === '/403' || to.path === '/404') return true
+    if (['/403','/404','/500',profileTab.path].includes(to.path)) return true
     const entry = admin.db.menus.find(m => m.path === to.path)
     if (!entry) return { path:'/404',query:{ from:to.path } }
     if (!admin.can(entry.permission) || !admin.permitted.some(m => m.id === entry.id))
@@ -581,16 +550,19 @@ export function useNavEdge(toggle:() => void) {
   'src/App.vue': String.raw`<script setup lang="ts">
 import { computed, ref, watch, watchEffect } from 'vue'
 import { useRoute } from 'vue-router'
-import { Menu } from '@element-plus/icons-vue'
+import { Lock, Menu } from '@element-plus/icons-vue'
 import enLocale from 'element-plus/es/locale/lang/en'
 import zhLocale from 'element-plus/es/locale/lang/zh-cn'
+import CommandPalette from './components/CommandPalette.vue'
+import NotificationCenter from './components/NotificationCenter.vue'
+import LockScreen from './components/LockScreen.vue'
 import AppearanceButton from './components/AppearanceButton.vue'
 import IdentityMenu from './components/IdentityMenu.vue'
 import { useNavEdge } from './composables/useNavEdge'
 import { useAppearanceRuntime } from './composables/useAppearance'
 import { useLabels } from './composables/useLabels'
 import { mock, useAdmin } from './stores/admin'
-import { icons } from './domain'
+import { icons, profileTab } from './domain'
 
 useAppearanceRuntime()
 const admin = useAdmin()
@@ -603,9 +575,10 @@ const nav = computed(() => admin.permitted.filter(m => m.visible)
   .map(m => ({ path:m.path, title:title(m), icon:icons[m.icon] })))
 const current = computed(() => admin.permitted.find(m => m.path === route.path))
 const heading = computed(() => current.value ? title(current.value)
+  : route.path === profileTab.path ? title(profileTab)
   : route.path === '/login' ? tr('登录','Sign in') : route.path.slice(1))
 watchEffect(() => { document.title = heading.value + ' · ' + workspace.value })
-watch(() => route.path, () => { mobile.value = false })
+watch(() => route.fullPath, () => { mobile.value = false })
 watch(() => admin.authenticated, active => { if (active) void admin.load() }, { immediate:true })
 watchEffect(cleanup => {
   const minutes = admin.db.settings.idle
@@ -643,6 +616,10 @@ watchEffect(cleanup => {
           <span class="separator">/</span> {{ heading }}
         </div>
         <span class="environment"><i class="live-indicator"></i>{{ mock ? tr('演示环境','Demo') : tr('实时只读','Live · read only') }}</span>
+        <CommandPalette v-if="admin.authenticated" :key="'commands:' + admin.session" />
+        <NotificationCenter v-if="admin.authenticated" :key="'inbox:' + admin.session" />
+        <el-button v-if="admin.authenticated" class="icon-btn header-tool" :icon="Lock"
+          :aria-label="tr('锁屏','Lock Screen')" :data-hint="tr('锁屏','Lock Screen')" @click="admin.lock" />
         <AppearanceButton />
         <IdentityMenu v-if="admin.authenticated" />
         <el-button v-if="admin.authenticated" class="mobile-nav" :icon="Menu" :aria-expanded="mobile" aria-controls="nav-dialog"
@@ -686,17 +663,22 @@ watchEffect(cleanup => {
       </main>
       <el-backtop :right="16" :bottom="20" :aria-label="tr('回到顶部','Back to top')" />
     </div>
+    <LockScreen />
   </el-config-provider>
 </template>
 `,
   'src/components/IdentityMenu.vue': String.raw`<script setup lang="ts">
-import { ArrowDown } from '@element-plus/icons-vue'
+import { useRouter } from 'vue-router'
+import { ArrowDown, Lock, User } from '@element-plus/icons-vue'
 import { useAdmin } from '../stores/admin'
 import { useLabels } from '../composables/useLabels'
 const admin = useAdmin()
+const router = useRouter()
 const { title,tr,roleName } = useLabels()
 function choose(id: string) {
   if (id === 'logout') admin.signOut()
+  else if (id === 'profile') void router.push('/profile')
+  else if (id === 'lock') admin.lock()
   else admin.signIn(id)
 }
 </script>
@@ -710,7 +692,9 @@ function choose(id: string) {
       </button>
       <template #dropdown>
         <el-dropdown-menu>
-          <el-dropdown-item v-for="u in admin.db.users" :key="u.id" :command="u.id" :disabled="!u.active || u.id === admin.user?.id">
+          <el-dropdown-item command="profile" :icon="User">{{ tr('个人中心','Profile') }}</el-dropdown-item>
+          <el-dropdown-item command="lock" :icon="Lock">{{ tr('锁屏','Lock Screen') }}</el-dropdown-item>
+          <el-dropdown-item v-for="(u,i) in admin.db.users" :divided="i === 0" :key="u.id" :command="u.id" :disabled="!u.active || u.id === admin.user?.id">
             {{ roleName(u.role) }} · {{ u.name }}
           </el-dropdown-item>
           <el-dropdown-item divided command="logout">{{ tr('退出登录','Sign out') }}</el-dropdown-item>
@@ -754,26 +738,20 @@ function submit() { failed.value = !admin.login(email.value,password.value) }
 </template>
 `,
   'src/views/NotFoundView.vue': String.raw`<script setup lang="ts">
-import { useRoute } from 'vue-router'
-import { useAdmin } from '../stores/admin'
+import { DocumentDelete } from '@element-plus/icons-vue'
 import { useLabels } from '../composables/useLabels'
-const route = useRoute()
-const admin = useAdmin()
-const { tr,title } = useLabels()
+import ExceptionCard from '../components/ExceptionCard.vue'
+const { tr } = useLabels()
 </script>
 <template>
-  <section class="ops-card auth-panel stack">
-    <strong class="error-code">{{ route.path.slice(1) }}</strong>
-    <h1 class="ops-title">{{ route.path === '/403' ? tr('当前角色无权访问','Access denied') : tr('找不到此页面','Page not found') }}</h1>
-    <div class="ops-note">{{ title(admin.role) }} · {{ route.query.from || '/' }}</div>
-    <el-button type="primary" :disabled="admin.home === '/403'" @click="$router.replace(admin.home)">{{ tr('返回概览','Back to Dashboard') }}</el-button>
-    <el-button @click="admin.signIn('0')">{{ tr('切换为超级管理员','Switch to Super Admin') }}</el-button>
-  </section>
+  <ExceptionCard code="404" :icon="DocumentDelete" :heading="tr('找不到此页面','Page not found')"
+    :message="tr('请检查链接，页面可能已移动或删除。','Check the link. The page may have moved or been deleted.')" />
 </template>
 `,
   'src/layouts/AdminLayout.vue': String.raw`<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { useRoute, useRouter } from 'vue-router'
+import { profileTab } from '../domain'
 import config from '../template-config.json'
 import { useAdmin } from '../stores/admin'
 import { useLabels } from '../composables/useLabels'
@@ -782,9 +760,11 @@ import TabsView from '../components/TabsView.vue'
 const admin = useAdmin()
 const route = useRoute()
 const router = useRouter()
-const { title,tr,label } = useLabels()
+const { tr,label } = useLabels()
 const versions = ref<Record<string,number>>({})
-const current = computed(() => admin.permitted.find(m => m.path === route.path))
+const available = computed(() => [...admin.permitted,profileTab])
+const current = computed(() => available.value.find(m => m.path === route.path))
+const exception = computed(() => ['/403','/404','/500'].includes(route.path))
 const listPage = computed(() => current.value &&
   ['OrdersView','UsersView','RolesView','AuditView'].includes(current.value.component))
 
@@ -801,11 +781,11 @@ function restorePins(): string[] {
 const pins = ref(restorePins())
 const opened = ref([...pins.value])
 const tabs = computed(() => {
-  const entries = opened.value.flatMap(id => admin.permitted.filter(m => m.id === id))
+  const entries = opened.value.flatMap(id => available.value.filter(m => m.id === id))
   return entries.sort((a,b) => Number(pins.value.includes(b.id)) - Number(pins.value.includes(a.id)))
 })
-watch([current, () => admin.permitted], () => {
-  const next = opened.value.filter(id => admin.permitted.some(m => m.id === id))
+watch([current, available], () => {
+  const next = opened.value.filter(id => available.value.some(m => m.id === id))
   if (current.value && !next.includes(current.value.id)) next.push(current.value.id)
   opened.value = next
 }, { immediate:true })
@@ -830,12 +810,12 @@ function close(ids: string[], destination?: string) {
 async function refresh(path: string) {
   if (route.path !== path) await router.push(path)
   if (route.path !== path || !current.value) return
-  versions.value[path] = (versions.value[path] ?? 0) + 1
+  versions.value[current.value.id] = (versions.value[current.value.id] ?? 0) + 1
   if (['DashboardView','OrdersView'].includes(current.value.component)) void admin.load()
 }
 </script>
 <template>
-  <TabsView :tabs="tabs" :pins="pins" :home="admin.home" @close="close" @pin="togglePin" @refresh="refresh" />
+  <TabsView v-if="tabs.length && !exception" :tabs="tabs" :pins="pins" :home="admin.home" @close="close" @pin="togglePin" @refresh="refresh" />
   <el-alert v-if="admin.error" type="error" :closable="false">
     {{ ['接口数据格式无效','接口地址无效'].includes(admin.error) ? label(admin.error) : tr('接口请求失败','Request failed') }}
     <el-button @click="admin.load">{{ tr('重试','Retry') }}</el-button>
@@ -843,12 +823,10 @@ async function refresh(path: string) {
   <el-skeleton v-if="admin.busy && !listPage" animated :rows="3" />
   <router-view v-slot="{ Component }">
     <!-- 每个标签单独持有缓存。关闭或刷新只销毁对应实例。 -->
-    <template v-for="tab in tabs" :key="tab.id + tab.component + (versions[tab.path] ?? 0)">
-      <keep-alive v-if="tab.keepAlive">
-        <component v-if="tab.path === route.path" :is="Component" />
-      </keep-alive>
-      <component v-else-if="tab.path === route.path" :is="Component" />
-    </template>
+    <keep-alive v-for="tab in tabs" :key="[tab.id,tab.component,versions[tab.id] ?? 0].join(':')">
+      <component v-if="tab.path === route.path" :is="Component" :key="tab.id" />
+    </keep-alive>
+    <component v-if="exception" :is="Component" />
   </router-view>
 </template>
 `,
@@ -1752,24 +1730,24 @@ import { computed, nextTick, onBeforeUnmount, onMounted, ref, shallowRef, watch 
 import { useRoute, useRouter } from 'vue-router'
 import { Close, CircleClose, DArrowLeft, DArrowRight, FullScreen, MoreFilled,
   Refresh, Remove, ScaleToOriginal, TopRight } from '@element-plus/icons-vue'
-import type { MenuEntry } from '../domain'
+import type { WorkspaceTab } from '../domain'
 import { useLabels } from '../composables/useLabels'
 import YkPopover from '../components/YkPopover.vue'
 
-const props = defineProps<{ tabs:MenuEntry[]; pins:string[]; home:string }>()
+const props = defineProps<{ tabs:WorkspaceTab[]; pins:string[]; home:string }>()
 const emit = defineEmits<{ close:[ids:string[],destination?:string]; refresh:[path:string]; pin:[id:string] }>()
 const { title,tr,state } = useLabels()
 const route = useRoute(), router = useRouter()
 const strip = ref<HTMLElement>(), menu = ref<HTMLElement>()
 const fullscreen = ref(false)
-const popup = shallowRef<{ tab:MenuEntry; anchor:HTMLElement | { x:number; y:number } }>()
+const popup = shallowRef<{ tab:WorkspaceTab; anchor:HTMLElement | { x:number; y:number } }>()
 const pinPath = 'M15 3l6 6-3 1-4 5v4l-9-9h4l5-4zM9.5 14.5 3 21'
-const pinned = (tab:MenuEntry) => props.pins.includes(tab.id)
-const closable = (tab:MenuEntry) => !pinned(tab) && props.tabs.length > 1
-function closeTab(tab:MenuEntry) {
+const pinned = (tab:WorkspaceTab) => props.pins.includes(tab.id)
+const closable = (tab:WorkspaceTab) => !pinned(tab) && props.tabs.length > 1
+function closeTab(tab:WorkspaceTab) {
   if (closable(tab)) emit('close',[tab.id])
 }
-function openMenu(tab:MenuEntry, anchor:HTMLElement | { x:number; y:number }) {
+function openMenu(tab:WorkspaceTab, anchor:HTMLElement | { x:number; y:number }) {
   popup.value = { tab,anchor }
   nextTick(() => menu.value?.querySelector<HTMLElement>('.tab-command')?.focus({ preventScroll:true }))
 }
@@ -1782,7 +1760,7 @@ const commands = computed(() => {
   if (!popup.value) return []
   const { tab } = popup.value
   const index = props.tabs.indexOf(tab)
-  const removable = (items:MenuEntry[]) => items.filter(t => !pinned(t)).map(t => t.id)
+  const removable = (items:WorkspaceTab[]) => items.filter(t => !pinned(t)).map(t => t.id)
   const left = removable(props.tabs.slice(0,index))
   const right = removable(props.tabs.slice(index+1))
   const others = [...left,...right]
@@ -1979,7 +1957,7 @@ function submit() {
       <YkRowActions :actions="userActions(row)" />
     </template>
   </YkDataTable>
-  <el-dialog v-model="open" width="min(92vw,460px)" :title="draft?.id ? tr('编辑用户','Edit user') : tr('新建用户','Create user')" append-to-body>
+  <el-dialog v-if="$route.meta.id === pageId" v-model="open" width="min(92vw,460px)" :title="draft?.id ? tr('编辑用户','Edit user') : tr('新建用户','Create user')" append-to-body>
     <el-form v-if="draft" label-position="top" @submit.prevent="submit">
       <el-form-item :label="tr('姓名','Name')"><el-input v-model.trim="draft.name" maxlength="40" /></el-form-item>
       <el-form-item :label="tr('邮箱（不可重复）','Email (unique)')"><el-input v-model.trim="draft.email" maxlength="120" /></el-form-item>
@@ -2074,7 +2052,7 @@ const columns = computed<Column<Role>[]>(() => [
       <YkRowActions :actions="roleActions(row)" />
     </template>
   </YkDataTable>
-  <el-drawer v-model="open" size="min(94vw,650px)" :title="tr('权限矩阵','Permission matrix')" append-to-body>
+  <el-drawer v-if="$route.meta.id === pageId" v-model="open" size="min(94vw,650px)" :title="tr('权限矩阵','Permission matrix')" append-to-body>
     <el-form :disabled="locked" label-position="top" @submit.prevent="submit">
       <el-form-item :label="tr('角色标识（小写字母开头）','Role ID (start with a lowercase letter)')">
         <el-input v-model.trim="draft.id" :disabled="!creating" maxlength="48" />
@@ -2106,6 +2084,7 @@ import ResetDemo from '../components/ResetDemo.vue'
 import YkRowActions from '../components/YkRowActions.vue'
 import type { RowAction } from '../components/dataTable'
 import { useActionWidth } from '../composables/useActionWidth'
+defineProps<{ pageId:string }>()
 const menuCard = ref<HTMLElement>()
 const actionWidth = useActionWidth(menuCard)
 const admin = useAdmin()
@@ -2169,7 +2148,8 @@ function submit() {
       </el-table-column>
     </el-table>
     <p class="ops-note">{{ tr('隐藏仅影响导航。新权限可在角色矩阵中分配；内置页面同时校验原有查看权限。','Hidden pages remain routable. Assign new codes in Roles. Built-in views also require their own view permission.') }}</p>
-    <el-dialog v-model="open" :title="tr('页面配置','Page configuration')" width="min(94vw,620px)" append-to-body>
+    <p class="ops-note">{{ tr('所有打开的标签均保留页面状态，缓存选项仅作为菜单配置保存。','All open tabs retain their state. The cache flag is stored as menu metadata.') }}</p>
+    <el-dialog v-if="$route.meta.id === pageId" v-model="open" :title="tr('页面配置','Page configuration')" width="min(94vw,620px)" append-to-body>
       <el-form v-if="draft" label-position="top" @submit.prevent="submit">
         <div class="pair">
           <el-form-item label="简体中文 · zh-CN"><el-input v-model.trim="draft.zh" maxlength="48" /></el-form-item>
@@ -2249,7 +2229,7 @@ const columns = computed<Column<AuditRow>[]>(() => [
       <YkRowActions :actions="auditActions(row)" />
     </template>
   </YkDataTable>
-  <el-drawer v-model="open" size="min(92vw,460px)" :title="tr('事件详情','Event details')" append-to-body>
+  <el-drawer v-if="$route.meta.id === pageId" v-model="open" size="min(92vw,460px)" :title="tr('事件详情','Event details')" append-to-body>
     <div v-if="selected" class="stack">
       <strong>{{ title(selected.action) }}</strong>
       {{ date(selected.time) }} · {{ label(selected.category) }}
@@ -2296,174 +2276,7 @@ function apply(to: string) {
   </slot>
 </template>
 `,
-  'src/views/OrdersView.vue': String.raw`<script setup lang="ts">
-import { computed, ref, watch } from 'vue'
-import { useRoute, useRouter } from 'vue-router'
-import { Download, Plus } from '@element-plus/icons-vue'
-import config from '../template-config.json'
-import { channels } from '../api/operations'
-import type { Sale } from '../domain'
-import { mock,useAdmin } from '../stores/admin'
-import { useLabels } from '../composables/useLabels'
-import { usePermission } from '../composables/usePermission'
-import OrderActions from '../components/OrderActions.vue'
-import YkDataTable from '../components/YkDataTable.vue'
-import YkRowActions from '../components/YkRowActions.vue'
-import type { Column, Criteria, Filter, Option, RowAction } from '../components/dataTable'
-
-const props = defineProps<{ pageId:string }>()
-const admin = useAdmin()
-const { en,tr,options,label,date,money,notify } = useLabels()
-const { can,canAny } = usePermission()
-const route = useRoute(), router = useRouter()
-const query = ref<Criteria>({})
-const detail = ref<Sale>()
-const drawer = ref(false), creating = ref(false)
-function inspect(row:Sale) {
-  detail.value = row
-  drawer.value = true
-}
-function detailsAction(row:Sale):RowAction {
-  return { key:'details',kind:'view',label:tr('详情','Details'),permission:'orders:view',run:() => inspect(row) }
-}
-const buyer = ref(''), amount = ref(100), source = ref('web')
-const statuses = computed(() => options(admin.db.orders.map(o => o.status),'').slice(1))
-const sources = computed(() => options(admin.db.orders.map(o => o.channel),'').slice(1))
-
-// 补充维度仅用于演示。保留原始订单对象，状态流转依赖 store 中的对象身份。
-const payments = computed<Option[]>(() => [
-  ['wechat',tr('微信支付','WeChat Pay')],['alipay',tr('支付宝','Alipay')],['card',tr('银行卡','Bank card')]
-])
-const owners:Option[] = ['林晓','陈宇','沈晴','苏禾'].map(name => [name,name])
-const cities = computed<Option[]>(() => [
-  ['sh',tr('上海','Shanghai')],['sz',tr('深圳','Shenzhen')],['hz',tr('杭州','Hangzhou')],
-  ['bj',tr('北京','Beijing')],['cd',tr('成都','Chengdu')]
-])
-function dimension(row:Sale, list:Option[]) {
-  let hash = 0
-  for (const ch of row.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0
-  return list[hash % list.length]!
-}
-const filters = computed<Filter<Sale>[]>(() => [
-  { key:'q',label:tr('订单','Order'),type:'text',placeholder:tr('搜索订单号或客户','Order ID or customer'),value:o => o.id + ' ' + o.customer },
-  { key:'status',label:tr('状态','Status'),type:'select',placeholder:tr('全部状态','All statuses'),options:statuses.value,value:o => o.status },
-  { key:'channel',label:tr('渠道','Channel'),type:'select',placeholder:tr('全部渠道','All channels'),options:sources.value,value:o => o.channel },
-  { key:'payment',label:tr('支付方式','Payment'),type:'select',options:payments.value,value:o => dimension(o,payments.value)[0] },
-  { key:'amount',label:tr('金额范围','Amount range'),type:'number-range',value:o => o.amount },
-  { key:'owner',label:tr('负责人','Owner'),type:'select',options:owners,value:o => dimension(o,owners)[0] },
-  { key:'city',label:tr('城市','City'),type:'select',options:cities.value,value:o => dimension(o,cities.value)[0] },
-  { key:'created',label:tr('下单日期','Order date'),type:'date-range',value:o => o.createdAt ?? '' }
-])
-const columns = computed<Column<Sale>[]>(() => [
-  { key:'id', kind:'text', label:tr('订单号 / 客户','Order / Customer'),width:176,sortable:true,value:o => o.id },
-  { key:'channel', kind:'text', label:tr('渠道','Channel'),width:112,filterable:true,options:sources.value,value:o => o.channel },
-  { key:'amount', kind:'number', label:tr('金额','Amount'),width:114,sortable:true,value:o => o.amount },
-  { key:'status', kind:'status', label:tr('状态','Status'),width:138,sortable:true,filterable:true,options:statuses.value,value:o => o.status },
-  { key:'time', kind:'time', label:tr('下单时间','Ordered at'),width:183,sortable:true,value:o => o.createdAt ? Date.parse(o.createdAt) : 0 },
-  { key:'payment', kind:'text', label:tr('支付方式','Payment'),width:132,hidden:true,value:o => dimension(o,payments.value)[1] },
-  { key:'owner', kind:'text', label:tr('负责人','Owner'),width:104,hidden:true,value:o => dimension(o,owners)[1] },
-  { key:'city', kind:'text', label:tr('城市','City'),width:104,hidden:true,value:o => dimension(o,cities.value)[1] },
-  { key:'actions', kind:'actions', label:tr('操作','Actions'),width:212,compactWidth:en.value ? 178 : 144 }
-])
-function create() {
-  buyer.value = ''
-  amount.value = 100
-  source.value = 'web'
-  creating.value = true
-}
-function submit() {
-  if (!notify(admin.addOrder(buyer.value,amount.value,source.value))) return
-  creating.value = false
-  query.value = {}
-}
-watch(() => route.fullPath, () => {
-  if (props.pageId !== route.meta.id || !Object.keys(route.query).length) return
-  query.value = { q:String(route.query.q ?? ''),status:String(route.query.status ?? ''),channel:String(route.query.channel ?? '') }
-  if ('create' in route.query && mock && can('orders:create')) create()
-  void router.replace({ path:route.path })
-}, { immediate:true })
-
-// 引号转义并防止表格软件将外部文本当公式运行。
-function cell(value: string | number) {
-  const safe = typeof value === 'string' && /^[\s]*[=+\-@]/.test(value) ? "'" + value : String(value)
-  return '"' + safe.replaceAll('"','""') + '"'
-}
-function exportOrders(data:Sale[]) {
-  if (!config.allowExport || !can('orders:export')) return
-  const header = [tr('订单号','Order ID'),tr('客户','Customer'),tr('金额','Amount'),tr('状态','Status'),tr('渠道','Channel'),tr('时间','Time')]
-  const lines = [header,...data.map(o => [o.id,o.customer,o.amount,label(o.status),label(o.channel),o.createdAt ?? ''])]
-  const csv = lines.map(line => line.map(cell).join(',')).join('\r\n')
-  const url = URL.createObjectURL(new Blob(['\uFEFF',csv],{ type:'text/csv;charset=utf-8' }))
-  const link = document.createElement('a')
-  link.href = url
-  link.download = 'orders-' + Date.now() + '.csv'
-  link.click()
-  setTimeout(() => URL.revokeObjectURL(url),1000)
-  admin.log('orders','导出 CSV','Export CSV',String(data.length))
-}
-</script>
-<template>
-  <YkDataTable table-key="orders" :rows="admin.db.orders" :columns="columns" :filters="filters" :query="query"
-    :default-visible-count="3" :columns-per-row="4" expand-mode="popover" :page-size="admin.db.settings.pageSize"
-    :loading="admin.busy" :empty-text="tr('暂无匹配订单','No matching orders')" @refresh="admin.load"
-    :selectable="(mock && canAny(['orders:approve','orders:ship','orders:refund'])) || (config.allowExport && can('orders:export'))">
-    <template #toolbar="{ selected,filtered,clearSelection }">
-      <el-button v-if="mock" type="primary" v-permission="'orders:create'" :icon="Plus" @click="create">{{ tr('创建订单','Create order') }}</el-button>
-      <el-button v-if="config.allowExport" v-permission="'orders:export'" :disabled="!filtered.length || admin.busy" :icon="Download"
-        @click="exportOrders(selected.length ? selected : filtered)">
-        {{ selected.length ? tr('导出选中','Export selected') : tr('导出 CSV','Export CSV') }}
-      </el-button>
-      <div v-if="selected.length" class="actions yk-batch">
-        {{ tr('已选','Selected') }} {{ selected.length }}
-        <OrderActions :rows="selected" @done="clearSelection" />
-        <el-button link @click="clearSelection">{{ tr('清空','Clear') }}</el-button>
-      </div>
-    </template>
-    <template #cell-id="{ row }">
-      <button class="order-id" @click="inspect(row)">{{ row.id }}</button>
-      <div class="ops-note">{{ row.customer }}</div>
-      <div class="yk-mobile-summary">{{ money(row.amount) }} · {{ label(row.status) }}</div>
-    </template>
-    <template #cell-channel="{ row }">{{ label(row.channel) }}</template>
-    <template #cell-amount="{ row }"><b>{{ money(row.amount) }}</b></template>
-    <template #cell-status="{ row }"><span class="order-tag" :data-status="row.status">{{ label(row.status) }}</span></template>
-    <template #cell-time="{ row }">{{ date(row.createdAt) }}</template>
-    <template #cell-actions="{ row }">
-      <OrderActions :rows="[row]" v-slot="{ actions }">
-        <YkRowActions :actions="[detailsAction(row), ...actions]" />
-      </OrderActions>
-    </template>
-    <template #detail="{ row }">
-      <strong>{{ tr('演示信息','Demo data') }}</strong>
-      <span>{{ tr('支付方式','Payment') }} · {{ dimension(row,payments)[1] }}</span>
-      <span>{{ tr('负责人','Owner') }} · {{ dimension(row,owners)[1] }}</span>
-      <span>{{ tr('城市','City') }} · {{ dimension(row,cities)[1] }}</span>
-    </template>
-  </YkDataTable>
-  <el-dialog v-model="creating" width="min(92vw,460px)" :title="tr('创建订单','Create order')" append-to-body>
-    <el-form label-position="top" @submit.prevent="submit">
-      <el-form-item :label="tr('客户','Customer')"><el-input v-model.trim="buyer" maxlength="80" /></el-form-item>
-      <el-form-item :label="tr('金额（元）','Amount (CNY)')"><el-input-number v-model="amount" :precision="2" :min="0.01" :step="0.01" :max="99999999" /></el-form-item>
-      <el-form-item :label="tr('渠道','Channel')">
-        <el-select v-model="source"><el-option v-for="key in channels" :key="key" :label="label(key)" :value="key" /></el-select>
-      </el-form-item>
-      <el-button native-type="submit" type="primary" v-permission="'orders:create'" :disabled="!buyer">{{ tr('创建','Create') }}</el-button>
-    </el-form>
-  </el-dialog>
-  <el-drawer v-model="drawer" size="min(92vw,460px)" :title="tr('订单详情','Order details')" append-to-body>
-    <div v-if="detail" class="stack">
-      <strong>{{ detail.id }} · {{ money(detail.amount) }}</strong>
-      <div>{{ detail.customer }} · {{ label(detail.channel) }}</div>
-      <div class="actions"><OrderActions :rows="[detail]" /></div>
-      <el-timeline>
-        <el-timeline-item v-for="event in detail.history" :key="event.status" :timestamp="date(event.time)" type="primary">
-          {{ label(event.status) }} {{ event.actor }}
-        </el-timeline-item>
-      </el-timeline>
-    </div>
-  </el-drawer>
-</template>
-`,
+  'src/views/OrdersView.vue': "<script setup lang=\"ts\">\nimport { computed, ref, watch } from 'vue'\nimport { useRoute, useRouter } from 'vue-router'\nimport { Download, Plus } from '@element-plus/icons-vue'\nimport config from '../template-config.json'\nimport { channels } from '../api/operations'\nimport type { Sale } from '../domain'\nimport { mock,useAdmin } from '../stores/admin'\nimport { useLabels } from '../composables/useLabels'\nimport { usePermission } from '../composables/usePermission'\nimport OrderActions from '../components/OrderActions.vue'\nimport YkDataTable from '../components/YkDataTable.vue'\nimport YkRowActions from '../components/YkRowActions.vue'\nimport type { Column, Criteria, Filter, Option, RowAction } from '../components/dataTable'\n\nconst props = defineProps<{ pageId:string }>()\nconst admin = useAdmin()\nconst { en,tr,options,label,date,money,notify } = useLabels()\nconst { can,canAny } = usePermission()\nconst route = useRoute(), router = useRouter()\nconst query = ref<Criteria>({})\nconst detail = ref<Sale>()\nconst drawer = ref(false), creating = ref(false)\nfunction inspect(row:Sale) {\n  detail.value = row\n  drawer.value = true\n}\nfunction detailsAction(row:Sale):RowAction {\n  return { key:'details',kind:'view',label:tr('详情','Details'),permission:'orders:view',run:() => inspect(row) }\n}\nconst buyer = ref(''), amount = ref(100), source = ref('web')\nconst statuses = computed(() => options(admin.db.orders.map(o => o.status),'').slice(1))\nconst sources = computed(() => options(admin.db.orders.map(o => o.channel),'').slice(1))\n\n// 补充维度仅用于演示。保留原始订单对象，状态流转依赖 store 中的对象身份。\nconst payments = computed<Option[]>(() => [\n  ['wechat',tr('微信支付','WeChat Pay')],['alipay',tr('支付宝','Alipay')],['card',tr('银行卡','Bank card')]\n])\nconst owners:Option[] = ['林晓','陈宇','沈晴','苏禾'].map(name => [name,name])\nconst cities = computed<Option[]>(() => [\n  ['sh',tr('上海','Shanghai')],['sz',tr('深圳','Shenzhen')],['hz',tr('杭州','Hangzhou')],\n  ['bj',tr('北京','Beijing')],['cd',tr('成都','Chengdu')]\n])\nfunction dimension(row:Sale, list:Option[]) {\n  let hash = 0\n  for (const ch of row.id) hash = (hash * 31 + ch.charCodeAt(0)) >>> 0\n  return list[hash % list.length]!\n}\nconst filters = computed<Filter<Sale>[]>(() => [\n  { key:'q',label:tr('订单','Order'),type:'text',placeholder:tr('搜索订单号或客户','Order ID or customer'),value:o => o.id + ' ' + o.customer },\n  { key:'status',label:tr('状态','Status'),type:'select',placeholder:tr('全部状态','All statuses'),options:statuses.value,value:o => o.status },\n  { key:'channel',label:tr('渠道','Channel'),type:'select',placeholder:tr('全部渠道','All channels'),options:sources.value,value:o => o.channel },\n  { key:'payment',label:tr('支付方式','Payment'),type:'select',options:payments.value,value:o => dimension(o,payments.value)[0] },\n  { key:'amount',label:tr('金额范围','Amount range'),type:'number-range',value:o => o.amount },\n  { key:'owner',label:tr('负责人','Owner'),type:'select',options:owners,value:o => dimension(o,owners)[0] },\n  { key:'city',label:tr('城市','City'),type:'select',options:cities.value,value:o => dimension(o,cities.value)[0] },\n  { key:'created',label:tr('下单日期','Order date'),type:'date-range',value:o => o.createdAt ?? '' }\n])\nconst columns = computed<Column<Sale>[]>(() => [\n  { key:'id', kind:'text', label:tr('订单号 / 客户','Order / Customer'),width:176,sortable:true,value:o => o.id },\n  { key:'channel', kind:'text', label:tr('渠道','Channel'),width:112,filterable:true,options:sources.value,value:o => o.channel },\n  { key:'amount', kind:'number', label:tr('金额','Amount'),width:114,sortable:true,value:o => o.amount },\n  { key:'status', kind:'status', label:tr('状态','Status'),width:138,sortable:true,filterable:true,options:statuses.value,value:o => o.status },\n  { key:'time', kind:'time', label:tr('下单时间','Ordered at'),width:183,sortable:true,value:o => o.createdAt ? Date.parse(o.createdAt) : 0 },\n  { key:'payment', kind:'text', label:tr('支付方式','Payment'),width:132,hidden:true,value:o => dimension(o,payments.value)[1] },\n  { key:'owner', kind:'text', label:tr('负责人','Owner'),width:104,hidden:true,value:o => dimension(o,owners)[1] },\n  { key:'city', kind:'text', label:tr('城市','City'),width:104,hidden:true,value:o => dimension(o,cities.value)[1] },\n  { key:'actions', kind:'actions', label:tr('操作','Actions'),width:212,compactWidth:en.value ? 178 : 144 }\n])\nfunction create() {\n  drawer.value = false\n  if (creating.value) return\n  buyer.value = ''\n  amount.value = 100\n  source.value = 'web'\n  creating.value = true\n}\nfunction submit() {\n  if (!notify(admin.addOrder(buyer.value,amount.value,source.value))) return\n  creating.value = false\n  query.value = {}\n}\nwatch(() => route.fullPath, () => {\n  if (props.pageId !== route.meta.id || !Object.keys(route.query).length) return\n  // 仅打开创建弹窗时保留订单标签中已有的筛选条件和分页。\n  if (['q','status','channel'].some(key => key in route.query)) {\n    query.value = { q:String(route.query.q ?? ''),status:String(route.query.status ?? ''),channel:String(route.query.channel ?? '') }\n  }\n  if ('create' in route.query && mock && can('orders:create')) create()\n  void router.replace({ path:route.path })\n}, { immediate:true })\n\n// 引号转义并防止表格软件将外部文本当公式运行。\nfunction cell(value: string | number) {\n  const safe = typeof value === 'string' && /^[\\s]*[=+\\-@]/.test(value) ? \"'\" + value : String(value)\n  return '\"' + safe.replaceAll('\"','\"\"') + '\"'\n}\nfunction exportOrders(data:Sale[]) {\n  if (!config.allowExport || !can('orders:export')) return\n  const header = [tr('订单号','Order ID'),tr('客户','Customer'),tr('金额','Amount'),tr('状态','Status'),tr('渠道','Channel'),tr('时间','Time')]\n  const lines = [header,...data.map(o => [o.id,o.customer,o.amount,label(o.status),label(o.channel),o.createdAt ?? ''])]\n  const csv = lines.map(line => line.map(cell).join(',')).join('\\r\\n')\n  const url = URL.createObjectURL(new Blob(['\\uFEFF',csv],{ type:'text/csv;charset=utf-8' }))\n  const link = document.createElement('a')\n  link.href = url\n  link.download = 'orders-' + Date.now() + '.csv'\n  link.click()\n  setTimeout(() => URL.revokeObjectURL(url),1000)\n  admin.log('orders','导出 CSV','Export CSV',String(data.length))\n}\n</script>\n<template>\n  <YkDataTable table-key=\"orders\" :rows=\"admin.db.orders\" :columns=\"columns\" :filters=\"filters\" :query=\"query\"\n    :default-visible-count=\"3\" :columns-per-row=\"4\" expand-mode=\"popover\" :page-size=\"admin.db.settings.pageSize\"\n    :loading=\"admin.busy\" :empty-text=\"tr('暂无匹配订单','No matching orders')\" @refresh=\"admin.load\"\n    :selectable=\"(mock && canAny(['orders:approve','orders:ship','orders:refund'])) || (config.allowExport && can('orders:export'))\">\n    <template #toolbar=\"{ selected,filtered,clearSelection }\">\n      <el-button v-if=\"mock\" type=\"primary\" v-permission=\"'orders:create'\" :icon=\"Plus\" @click=\"create\">{{ tr('创建订单','Create order') }}</el-button>\n      <el-button v-if=\"config.allowExport\" v-permission=\"'orders:export'\" :disabled=\"!filtered.length || admin.busy\" :icon=\"Download\"\n        @click=\"exportOrders(selected.length ? selected : filtered)\">\n        {{ selected.length ? tr('导出选中','Export selected') : tr('导出 CSV','Export CSV') }}\n      </el-button>\n      <div v-if=\"selected.length\" class=\"actions yk-batch\">\n        {{ tr('已选','Selected') }} {{ selected.length }}\n        <OrderActions :rows=\"selected\" @done=\"clearSelection\" />\n        <el-button link @click=\"clearSelection\">{{ tr('清空','Clear') }}</el-button>\n      </div>\n    </template>\n    <template #cell-id=\"{ row }\">\n      <button class=\"order-id\" @click=\"inspect(row)\">{{ row.id }}</button>\n      <div class=\"ops-note\">{{ row.customer }}</div>\n      <div class=\"yk-mobile-summary\">{{ money(row.amount) }} · {{ label(row.status) }}</div>\n    </template>\n    <template #cell-channel=\"{ row }\">{{ label(row.channel) }}</template>\n    <template #cell-amount=\"{ row }\"><b>{{ money(row.amount) }}</b></template>\n    <template #cell-status=\"{ row }\"><span class=\"order-tag\" :data-status=\"row.status\">{{ label(row.status) }}</span></template>\n    <template #cell-time=\"{ row }\">{{ date(row.createdAt) }}</template>\n    <template #cell-actions=\"{ row }\">\n      <OrderActions :rows=\"[row]\" v-slot=\"{ actions }\">\n        <YkRowActions :actions=\"[detailsAction(row), ...actions]\" />\n      </OrderActions>\n    </template>\n    <template #detail=\"{ row }\">\n      <strong>{{ tr('演示信息','Demo data') }}</strong>\n      <span>{{ tr('支付方式','Payment') }} · {{ dimension(row,payments)[1] }}</span>\n      <span>{{ tr('负责人','Owner') }} · {{ dimension(row,owners)[1] }}</span>\n      <span>{{ tr('城市','City') }} · {{ dimension(row,cities)[1] }}</span>\n    </template>\n  </YkDataTable>\n  <!-- 弹层传送到 body，标签失活时只卸载弹层，保留表单草稿。 -->\n  <el-dialog v-if=\"$route.meta.id === pageId\" v-model=\"creating\" width=\"min(92vw,460px)\" :title=\"tr('创建订单','Create order')\" append-to-body>\n    <el-form label-position=\"top\" @submit.prevent=\"submit\">\n      <el-form-item :label=\"tr('客户','Customer')\"><el-input v-model.trim=\"buyer\" maxlength=\"80\" /></el-form-item>\n      <el-form-item :label=\"tr('金额（元）','Amount (CNY)')\"><el-input-number v-model=\"amount\" :precision=\"2\" :min=\"0.01\" :step=\"0.01\" :max=\"99999999\" /></el-form-item>\n      <el-form-item :label=\"tr('渠道','Channel')\">\n        <el-select v-model=\"source\"><el-option v-for=\"key in channels\" :key=\"key\" :label=\"label(key)\" :value=\"key\" /></el-select>\n      </el-form-item>\n      <el-button native-type=\"submit\" type=\"primary\" v-permission=\"'orders:create'\" :disabled=\"!buyer\">{{ tr('创建','Create') }}</el-button>\n    </el-form>\n  </el-dialog>\n  <el-drawer v-if=\"$route.meta.id === pageId\" v-model=\"drawer\" size=\"min(92vw,460px)\" :title=\"tr('订单详情','Order details')\" append-to-body>\n    <div v-if=\"detail\" class=\"stack\">\n      <strong>{{ detail.id }} · {{ money(detail.amount) }}</strong>\n      <div>{{ detail.customer }} · {{ label(detail.channel) }}</div>\n      <div class=\"actions\"><OrderActions :rows=\"[detail]\" /></div>\n      <el-timeline>\n        <el-timeline-item v-for=\"event in detail.history\" :key=\"event.status\" :timestamp=\"date(event.time)\" type=\"primary\">\n          {{ label(event.status) }} {{ event.actor }}\n        </el-timeline-item>\n      </el-timeline>\n    </div>\n  </el-drawer>\n</template>\n",
   'src/components/KpiCard.vue': String.raw`<script setup lang="ts">
 import { ref, watch, type Component } from 'vue'
 import { useLabels } from '../composables/useLabels'
@@ -3441,33 +3254,35 @@ html:has(.yk-table-fullscreen) { overflow:hidden; }
 @media (max-width:380px) {
   .ops-card { --card-padding:.65rem; }
 }
+
+/* 顶栏独立缩放，按内容区实际宽度逐步收起辅助文字。 */
+.ops-header { container:ops-header / inline-size; }
+.ops-header .header-tool {
+  display:inline-flex; flex:none; width:34px; height:34px; padding:0;
+  font-size:18px; color:var(--ink); border:1px solid var(--line); background:var(--panel);
+}
+.ops-header .header-tool:is(:hover,:focus-visible,[aria-expanded=true]) { color:var(--brand); background:var(--tint); }
+.ops-header > .el-button + .el-button { margin-left:0; }
+@container ops-header (max-width:1080px) {
+  .operations .environment { display:none; }
+  .operations .command-trigger { margin-left:auto; }
+}
+@container ops-header (max-width:785px) {
+  .top-identity .nav-title,.top-identity .el-icon,.operations .crumbs { display:none; }
+  .operations .ops-brand { max-width:28%; }
+}
+@container ops-header (max-width:365px) {
+  .operations .ops-brand { padding-left:10px; gap:0; }
+  .operations .brand-title { display:none; }
+}
 `,
-  'README.md': String.raw`# 运营工作台
-
-使用 pnpm install 安装，pnpm dev 启动，pnpm build 执行严格类型检查和 Vite 构建。公开配置位于 src/template-config.json，不要写入密钥。
-
-## 入口与数据
-
-- src/main.ts 注册 Pinia、Element Plus、路由和权限指令。App.vue 管理外观、身份和导航，layouts/AdminLayout.vue 管理标签和按页缓存。
-- src/stores/admin.ts 维护工作区。本地存储按路径、应用名和接口模式隔离。首次进入为超级管理员，可切换身份或退出后用已启用账户邮箱及至少 6 位测试字符登录。请勿使用真实密码。超级管理员可在设置或菜单页重置本机数据。
-- src/router/index.ts 只注册当前身份允许的页面。菜单隐藏保留直达能力。更改角色权限会更新路由和操作；删除角色前请转移成员。新增页面后在角色矩阵中勾选对应权限。内置视图还会校验其基础权限。KPI 页读取概览数据，表格、表单和公告按菜单 ID 保存记录。
-- mock 使用本地订单。订单可收款、发货、完成或退款。模板允许导出并具有 orders:export 时，CSV 导出当前选择或全部筛选结果。
-- live 通过 src/api/operations.ts 匿名读取 GET /operations。返回 orders 数组（唯一 id、customer、数值 amount、status，可选 channel 和 ISO 时间 createdAt）和 users 客户数组（id、name、email）。客户与管理账户分开。接口订单只读，趋势只统计有时间的订单。净收入排除待处理和已退款订单。
-- 点击悬浮侧栏右侧按钮或聚焦后按 Enter、空格，可切换 72px 图标栏。上下拖动按钮可调整位置，松开后在本机保存相对位置。右上角外观面板可切换主题、布局、语言与动效，偏好独立保存。
-
-## 标签与列表
-
-- 右键标签或按 Shift+F10 打开菜单。中键关闭未固定的标签，至少保留一个。固定项按身份保存，刷新只重建目标页面。Esc 先关闭浮层，再退出表格或内容区全屏。
-- 订单、用户、角色和审计使用 src/components/YkDataTable.vue。字段与列定义见 dataTable.ts，行必须有唯一字符串 id。heightMode 默认 fill，嵌入普通页面可设为 auto。expandMode 默认 popover，也支持 inline。区间上限使用字段名加 .end，日期按本地自然日筛选。
-- 日期面板只在输入框上方或下方打开。居中时两侧至少留出 16px，否则与靠近视口一侧的输入框边缘对齐。对齐后仍越界时，优先让面板留在视口内。
-- 点击重置旁的圆形箭头展开或收起更多筛选，角标表示已应用的额外筛选项数。查询条件与列筛选取交集，行选择限当前页。列设置按 tableKey 本地保存，支持拖动或按钮调整顺序，至少保留一列。窄屏空间不足时仅操作列保持固定，可用 compactWidth 指定表格可视宽度小于 600px 时的列宽。
-- Column.kind 同时决定表头、排序与筛选控件和单元格的对齐。text（默认）及 time 靠左，金额、计数和百分比用 number 靠右，time 和 number 使用等宽数字。status、switch、selection、index、expand、icon、avatar 居中。actions 固定在最右侧，表头和按钮均左对齐，key 为 actions 时可省略 kind。
-- 操作列按表头和当前页最宽可见按钮组自动定宽，测量前使用 width 或 compactWidth。宽屏剩余空间分给普通列。
-- 操作列使用 YkRowActions，传入含唯一 key、label、run 的 RowAction 数组。先按 visible 和 permission 过滤，再按 view、workflow（默认）、danger 排列。前三项直接显示，其余从“更多操作”打开，方向键选择，Esc 关闭。danger 必须确认，可通过 confirm 指定提示语。确认框箭头指向触发按钮，从菜单发起时指向“更多操作”。
-- 订单的支付方式、负责人、城市均为根据订单号生成的演示数据，不属于接口字段。接入真实业务时请替换 OrdersView.vue 中的 dimension 及对应选项。
-
-## 上线前
-
-身份切换、格式校验、前端权限和最近 500 条本地审计记录仅用于演示。请替换为服务端登录、会话、授权、审计以及订单写入接口，移除演示身份入口。请勿将敏感数据写入本地存储。
-`,
+  'README.md': "# 运营工作台\n\n使用 pnpm install 安装，pnpm dev 启动，pnpm build 执行严格类型检查和 Vite 构建。公开配置位于 src/template-config.json，不要写入密钥。\n\n## 入口与数据\n\n- src/main.ts 注册 Pinia、Element Plus、路由和权限指令。App.vue 管理外观、身份和导航，layouts/AdminLayout.vue 管理标签和按页缓存。\n- src/stores/admin.ts 维护工作区。本地存储按路径、应用名和接口模式隔离。首次进入为超级管理员，可切换身份或退出后用已启用账户邮箱及至少 6 位测试字符登录。请勿使用真实密码。超级管理员可在设置或菜单页重置本机数据。\n- src/router/index.ts 只注册当前身份允许的页面。菜单隐藏保留直达能力。更改角色权限会更新路由和操作；删除角色前请转移成员。新增页面后在角色矩阵中勾选对应权限。内置视图还会校验其基础权限。KPI 页读取概览数据，表格、表单和公告按菜单 ID 保存记录。\n- mock 使用本地订单。订单可收款、发货、完成或退款。模板允许导出并具有 orders:export 时，CSV 导出当前选择或全部筛选结果。\n- live 通过 src/api/operations.ts 匿名读取 GET /operations。返回 orders 数组（唯一 id、customer、数值 amount、status，可选 channel 和 ISO 时间 createdAt）和 users 客户数组（id、name、email）。客户与管理账户分开。接口订单只读，趋势只统计有时间的订单。净收入排除待处理和已退款订单。\n- 点击悬浮侧栏右侧按钮或聚焦后按 Enter、空格，可切换 72px 图标栏。上下拖动按钮可调整位置，松开后在本机保存相对位置。右上角外观面板可切换主题、布局、语言与动效，偏好独立保存。\n\n## 顶栏、账户与本地存储\n\n- 点击搜索或按 ⌘K / Ctrl+K 打开命令面板。可以输入中英文名称、路径或多个关键词，用方向键选择、Enter 执行、Esc 关闭。新建订单仅在 mock 模式、可访问订单页且有 `orders:create` 权限时显示。\n- 通知中心记录订单创建和流转、用户与角色变更及公告发布。操作成功通知仅投递给操作者，可在设置中关闭。公告按页面权限共享，每个账号分别已读。点击通知仅在目标仍可访问时跳转。公告页的业务确认独立于通知中心已读状态。\n- 身份菜单和命令面板都可以进入个人中心或锁屏。个人中心的姓名、邮箱同步更新当前账号，邮箱需唯一，最近登录最多保留 8 条。演示锁屏密码及修改密码表单的当前密码均为 `123456`。密码修改只演示校验，不更改登录规则，也不保存密码。切换账号会退出登录并清除锁屏。\n- 本机工作区键为 `ops:v3:<pathname>:<name>:<mode>`，含锁屏状态和每个账号的个人资料、登录记录。该键后加 `:notifications` 保存最近 300 条消息。最近访问和固定标签分别使用 `ops:recent:<pathname>:<name>:<mode>:<accountId>`（最多 6 页）和同结构的 `ops:pins` 键。外观与语言仍使用 `yk-theme-i18n`。\n- `/profile`、`/403`、`/404`、`/500` 为内置路径。旧菜单如占用新增的 `/profile` 或 `/500`，恢复时将其移至 `/custom/profile` 或 `/custom/500`，冲突时追加数字后缀，菜单 ID、权限和已有记录不变。更新收藏链接时请以菜单页显示的路径为准。\n\n## 标签与列表\n\n- 所有打开的标签按菜单 ID 分别缓存，包含使用同一组件的不同配置页和个人中心。菜单的 keepAlive 字段为兼容旧配置保留。切换标签保留筛选、分页与输入，关闭或刷新标签会丢弃其草稿。页面重载及切换身份不保留组件实例。\n\n- 右键标签或按 Shift+F10 打开菜单。中键关闭未固定的标签，至少保留一个。固定项按身份保存，刷新只重建目标页面。Esc 先关闭浮层，再退出表格或内容区全屏。\n- 订单、用户、角色和审计使用 src/components/YkDataTable.vue。字段与列定义见 dataTable.ts，行必须有唯一字符串 id。heightMode 默认 fill，嵌入普通页面可设为 auto。expandMode 默认 popover，也支持 inline。区间上限使用字段名加 .end，日期按本地自然日筛选。\n- 日期面板只在输入框上方或下方打开。居中时两侧至少留出 16px，否则与靠近视口一侧的输入框边缘对齐。对齐后仍越界时，优先让面板留在视口内。\n- 点击重置旁的圆形箭头展开或收起更多筛选，角标表示已应用的额外筛选项数。查询条件与列筛选取交集，行选择限当前页。列设置按 tableKey 本地保存，支持拖动或按钮调整顺序，至少保留一列。窄屏空间不足时仅操作列保持固定，可用 compactWidth 指定表格可视宽度小于 600px 时的列宽。\n- Column.kind 同时决定表头、排序与筛选控件和单元格的对齐。text（默认）及 time 靠左，金额、计数和百分比用 number 靠右，time 和 number 使用等宽数字。status、switch、selection、index、expand、icon、avatar 居中。actions 固定在最右侧，表头和按钮均左对齐，key 为 actions 时可省略 kind。\n- 操作列按表头和当前页最宽可见按钮组自动定宽，测量前使用 width 或 compactWidth。宽屏剩余空间分给普通列。\n- 操作列使用 YkRowActions，传入含唯一 key、label、run 的 RowAction 数组。先按 visible 和 permission 过滤，再按 view、workflow（默认）、danger 排列。前三项直接显示，其余从“更多操作”打开，方向键选择，Esc 关闭。danger 必须确认，可通过 confirm 指定提示语。确认框箭头指向触发按钮，从菜单发起时指向“更多操作”。\n- 订单的支付方式、负责人、城市均为根据订单号生成的演示数据，不属于接口字段。接入真实业务时请替换 OrdersView.vue 中的 dimension 及对应选项。\n\n## 上线前\n\n身份切换、格式校验、前端权限和最近 500 条本地审计记录仅用于演示。请替换为服务端登录、会话、授权、审计以及订单写入接口，移除演示身份入口。请勿将敏感数据写入本地存储。\n",
+  "src/components/CommandPalette.vue": "<script setup lang=\"ts\">\nimport { computed, nextTick, onBeforeUnmount, onMounted, ref, watch, type Component } from 'vue'\nimport { useRoute, useRouter } from 'vue-router'\nimport type { InputInstance } from 'element-plus'\nimport { Lock, Moon, Plus, Search, Sunny, Switch, User } from '@element-plus/icons-vue'\nimport { icons, profileTab, type MenuEntry } from '../domain'\nimport { useLabels } from '../composables/useLabels'\nimport { mock, useAdmin } from '../stores/admin'\nimport config from '../template-config.json'\n\nconst admin = useAdmin()\nconst route = useRoute(), router = useRouter()\nconst { tr, title, state, en } = useLabels()\nconst shortcut = /Mac|iPhone|iPad|iPod/i.test(navigator.platform) ? '⌘K' : 'Ctrl K'\nconst dialog = ref<HTMLDialogElement>(), input = ref<InputInstance>()\nconst query = ref(''), selected = ref(0), dark = ref(false)\nconst narrow = matchMedia('(max-width: 420px)')\nconst compact = ref(narrow.matches)\nfunction resize() { compact.value = narrow.matches }\nonMounted(() => narrow.addEventListener('change',resize))\nonBeforeUnmount(() => narrow.removeEventListener('change',resize))\nconst prompt = computed(() => tr('搜索页面或操作','Search pages or actions'))\n\n// 按账户保存菜单 ID，菜单改名、改路径或权限被撤销后仍以当前路由表为准。\nconst recentKey = 'ops:recent:' + [location.pathname,config.name,config.mode,admin.db.accountId].join(':')\nfunction restore():string[] {\n  try {\n    const ids:unknown = JSON.parse(localStorage.getItem(recentKey) ?? '[]')\n    if (Array.isArray(ids) && ids.every(id => typeof id === 'string')) return [...new Set<string>(ids)].slice(0,6)\n    admin.storageError = true\n  } catch { admin.storageError = true }\n  return []\n}\nconst recent = ref(restore())\nwatch(() => route.path, path => {\n  const id = path === profileTab.path ? profileTab.id : admin.permitted.find(m => m.path === path)?.id\n  if (!id || recent.value[0] === id) return\n  recent.value = [id,...recent.value.filter(key => key !== id)].slice(0,6)\n  try { localStorage.setItem(recentKey,JSON.stringify(recent.value)) }\n  catch { admin.storageError = true }\n}, { immediate:true })\n\ninterface Command {\n  id:string\n  label:string\n  icon:Component\n  aliases:string[]\n  run:() => void\n}\nfunction page(item:MenuEntry):Command {\n  return { id:item.id,label:title(item),icon:icons[item.icon],aliases:[item.zh,item.en,item.path],\n    run:() => router.push(item.path) }\n}\nconst profile = computed<Command>(() => ({\n  id:profileTab.id,label:title(profileTab),icon:User,aliases:[profileTab.zh,profileTab.en,profileTab.path],\n  run:() => router.push(profileTab.path)\n}))\nconst actions = computed<Command[]>(() => {\n  const choices:Command[] = []\n  const orders = admin.page('OrdersView')\n  if (orders && mock && admin.can('orders:create')) {\n    choices.push({ id:'create',label:tr('新建订单','Create Order'),icon:Plus,aliases:['创建订单','新建订单','Create Order'],\n      run:() => router.push({ path:orders.path,query:{ create:'1' } }) })\n  }\n  choices.push({\n    id:'theme',icon:dark.value ? Sunny : Moon,\n    label:dark.value ? tr('切换浅色主题','Switch to light mode') : tr('切换深色主题','Switch to dark mode'),\n    aliases:['切换浅色主题','切换深色主题','Toggle theme','Light mode','Dark mode'],\n    run:() => { state.value.mode = dark.value ? 'light' : 'dark' }\n  },{\n    id:'language',icon:Switch,label:tr('切换中英文','Switch language'),\n    aliases:['切换中英文','切换语言','Switch language','English','中文','Chinese'],\n    run:() => { state.value.lang = en.value ? 'zh-CN' : 'en' }\n  },{\n    id:'lock',icon:Lock,label:tr('锁屏','Lock Screen'),aliases:['锁屏','Lock Screen'],run:() => admin.lock()\n  },profile.value)\n  return choices\n})\n\n// 每个词独立匹配。优先连续文本，再按顺序查找字符，保留原始索引用于高亮。\nfunction positions(value:string,token:string) {\n  const text = value.toLowerCase()\n  const hits:number[] = []\n  let cursor = Math.max(0,text.indexOf(token))\n  for (const char of token) {\n    const index = text.indexOf(char,cursor)\n    if (index < 0) return\n    hits.push(index)\n    cursor = index + char.length\n  }\n  return hits\n}\nfunction match(command:Command,tokens:string[]) {\n  const fields = [command.label,...command.aliases]\n  const highlights = new Map<string,Set<number>>([[command.label,new Set()]])\n  for (const token of tokens) {\n    const found = fields.some(value => {\n      const indices = positions(value,token)\n      if (!indices) return false\n      const marks = highlights.get(value) ?? new Set<number>()\n      indices.forEach(index => marks.add(index))\n      highlights.set(value,marks)\n      return true\n    })\n    if (!found) return []\n  }\n  const parts = Array.from(highlights,([value,marks]) => {\n    const chunks:{ hit:boolean; text:string }[] = []\n    let offset = 0\n    for (const char of value) {\n      const hit = marks.has(offset)\n      const last = chunks.at(-1)\n      if (last?.hit === hit) last.text += char\n      else chunks.push({ hit,text:char })\n      offset += char.length\n    }\n    return chunks\n  })\n  return [{ command,parts }]\n}\nconst groups = computed(() => {\n  const pages = admin.permitted.map(page)\n  const tokens = query.value.toLowerCase().split(/\\s+/).filter(Boolean)\n  const visited = tokens.length ? [] : recent.value.flatMap(id =>\n    id === profileTab.id ? [profile.value] : pages.filter(item => item.id === id))\n  let index = 0\n  const sections = [\n    { heading:tr('最近访问','Recent'),items:visited },\n    { heading:tr('操作','Actions'),items:actions.value.filter(item => !visited.includes(item)) },\n    { heading:tr('页面','Pages'),items:pages.filter(item => !visited.includes(item)) }\n  ]\n  // 输入页面名称时优先导航，避免“订单”默认触发新建订单。\n  if (tokens.length) sections.reverse()\n  return sections.map(group => ({ heading:group.heading,\n    rows:group.items.flatMap(item => match(item,tokens)).map(row => ({ ...row,index:index++ }))\n  })).filter(group => group.rows.length)\n})\nconst results = computed(() => groups.value.flatMap(group => group.rows))\nconst optionId = (index:number) => 'command-option-' + index\nfunction reveal() {\n  nextTick(() => {\n    if (!dialog.value?.open) return\n    if (!selected.value) document.getElementById('command-list')?.scrollTo(0,0)\n    else document.getElementById(optionId(selected.value))?.scrollIntoView({ block:'nearest' })\n  })\n}\nwatch(results, () => { selected.value = 0; reveal() })\n\nfunction close() { dialog.value?.close() }\nfunction toggle() {\n  if (admin.locked || !admin.authenticated) return\n  if (dialog.value?.open) return close()\n  dark.value = document.documentElement.dataset.mode === 'dark'\n  query.value = ''\n  selected.value = 0\n  dialog.value?.showModal()\n  input.value?.focus()\n  reveal()\n}\nfunction execute(index:number) {\n  const row = results.value[index]\n  if (!row) return\n  close()\n  row.command.run()\n}\nfunction onKey(event:KeyboardEvent) {\n  if (event.isComposing || admin.locked) return\n  if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === 'k') {\n    event.preventDefault()\n    if (!event.repeat) toggle()\n    return\n  }\n  if (!dialog.value?.open || !['ArrowDown','ArrowUp','Enter','Escape','Tab'].includes(event.key)) return\n  event.preventDefault()\n  event.stopPropagation()\n  if (event.key === 'Escape') return close()\n  if (event.key === 'Enter') return execute(selected.value)\n  if (event.key === 'Tab') return input.value?.focus()\n  const count = results.value.length\n  if (!count) return\n  selected.value = (selected.value + count + (event.key === 'ArrowDown' ? 1 : -1)) % count\n  reveal()\n}\nwatch(() => admin.locked, locked => { if (locked) close() })\nonMounted(() => window.addEventListener('keydown',onKey,true))\nonBeforeUnmount(() => window.removeEventListener('keydown',onKey,true))\n</script>\n\n<template>\n  <el-button class=\"command-trigger\" :aria-label=\"prompt\" aria-haspopup=\"dialog\" aria-controls=\"commands\" @click=\"toggle\">\n    <el-icon :size=\"17\"><Search /></el-icon>\n    <span class=\"command-placeholder\">{{ tr('搜索','Search') }}</span>\n    <kbd class=\"command-key command-shortcut\">{{ shortcut }}</kbd>\n  </el-button>\n  <Teleport to=\"body\">\n    <dialog id=\"commands\" ref=\"dialog\" class=\"command-panel\" :aria-label=\"tr('命令面板','Command palette')\" @click.self=\"close\">\n      <div class=\"command-body\">\n        <div class=\"command-search\" @mousedown.self.prevent>\n          <el-icon :size=\"22\"><Search /></el-icon>\n          <el-input v-model=\"query\" ref=\"input\" class=\"command-input\" autofocus role=\"combobox\" autocomplete=\"off\"\n            aria-expanded=\"true\" aria-controls=\"command-list\" aria-autocomplete=\"list\"\n            :aria-activedescendant=\"results.length ? optionId(selected) : undefined\" :aria-label=\"prompt\" :placeholder=\"compact ? tr('搜索','Search') : prompt\" />\n          <el-button class=\"command-dismiss\" text tabindex=\"-1\" :aria-label=\"tr('关闭','Close')\" @mousedown.prevent @click=\"close\">Esc</el-button>\n        </div>\n        <div id=\"command-list\" class=\"command-scroll\" role=\"listbox\" :aria-label=\"tr('搜索结果','Search results')\" @mousedown.prevent>\n          <section v-for=\"group in groups\" :key=\"group.heading\" role=\"group\" :aria-label=\"group.heading\">\n            <h3 class=\"command-heading\">{{ group.heading }}</h3>\n            <div v-for=\"row in group.rows\" :key=\"row.command.id\" :id=\"optionId(row.index)\" class=\"command-option\"\n              role=\"option\" :aria-selected=\"selected === row.index\" @mousemove=\"selected = row.index\" @click=\"execute(row.index)\">\n              <el-icon class=\"command-icon\" :size=\"18\"><component :is=\"row.command.icon\" /></el-icon>\n              <div class=\"command-label\">\n                <span v-for=\"(part,i) in row.parts\" :key=\"i\" :class=\"{ 'command-alias':i > 0 }\">\n                  <component v-for=\"(chunk,j) in part\" :key=\"j\" :is=\"chunk.hit ? 'mark' : 'span'\"\n                    :class=\"{ 'command-hit':chunk.hit }\">{{ chunk.text }}</component>\n                </span>\n              </div>\n              <span v-if=\"row.index === selected\" class=\"command-enter\" aria-hidden=\"true\">↵</span>\n            </div>\n          </section>\n          <div v-if=\"!results.length\" class=\"command-empty\" role=\"status\">{{ tr('未找到匹配的页面或操作','No matching pages or actions') }}</div>\n        </div>\n        <footer class=\"command-footer\" @mousedown.prevent>\n          <kbd class=\"command-key\">↑↓</kbd>{{ tr('选择','Navigate') }}\n          <kbd class=\"command-key\">↵</kbd>{{ tr('执行','Run') }}\n          <kbd class=\"command-key\">Esc</kbd>{{ tr('关闭','Close') }}\n        </footer>\n      </div>\n    </dialog>\n  </Teleport>\n</template>\n\n<style>\nhtml:has(.command-panel[open]) { overflow:hidden; }\n.ops-header .command-trigger {\n  height:34px; min-width:34px; padding:0 .55rem; color:var(--muted);\n  border-color:var(--line); background:var(--panel); font-size:.84rem;\n}\n.command-trigger:is(:hover,:focus-visible) { color:var(--brand); background:var(--tint); }\n.command-placeholder { margin-inline:.45rem 2.5rem; }\n.command-key,.command-search .command-dismiss {\n  padding:0 .34rem; font-family:inherit; font-size:.72rem; font-weight:600; line-height:1.5;\n  color:var(--muted); background:var(--paper); border:1px solid var(--line); border-radius:5px;\n}\n.command-search .command-dismiss { height:1.6rem; }\n@container ops-header (max-width: 940px) {\n  .ops-header .command-trigger { padding:0; width:34px; }\n  .command-placeholder,.command-shortcut { display:none; }\n}\n.command-panel {\n  position:fixed; inset:min(12dvh,7rem) auto auto 50%; margin:0; padding:0; translate:-50% 0;\n  width:min(38rem,100vw - 24px); max-width:none; max-height:none; overflow:hidden;\n  color:var(--ink); background:var(--surface); border:1px solid var(--line); border-radius:calc(var(--radius) + 7px);\n  box-shadow:0 24px 80px -20px #090d3266; transform-origin:50% 15%; opacity:0; transform:scale(.94);\n}\n.command-panel::backdrop { background:#07092552; backdrop-filter:blur(7px); opacity:0; }\n.command-panel,.command-panel::backdrop {\n  transition:opacity var(--duration) ease-out, transform var(--duration) var(--ease),\n    display var(--duration) allow-discrete, overlay var(--duration) allow-discrete;\n}\n[data-motion='spring'] .command-panel[open] { transition-timing-function:ease-out,cubic-bezier(.34,1.56,.64,1),linear,linear; }\n.command-panel[open],.command-panel[open]::backdrop { opacity:1; transform:scale(1); }\n@starting-style {\n  .command-panel[open] { opacity:0; transform:scale(.94); }\n  .command-panel[open]::backdrop { opacity:0; }\n}\n.command-body { display:flex; flex-direction:column; max-height:min(76dvh,36rem); }\n.command-search,.command-option,.command-footer { display:flex; align-items:center; }\n.command-search { gap:.7rem; padding:.85rem 1.1rem; color:var(--brand); border-bottom:1px solid var(--line); }\n.command-search > .el-icon { pointer-events:none; }\n.command-search .command-input {\n  min-width:0; font-size:1rem; --el-input-bg-color:transparent; --el-input-border-color:transparent;\n  --el-input-focus-border-color:transparent; --el-input-hover-border-color:transparent;\n}\n.command-scroll { padding:0 .6rem .6rem; overflow:auto; scrollbar-width:thin; overscroll-behavior:contain; }\n.command-heading { margin:.9rem .7rem .4rem; font-size:.76rem; color:var(--muted); font-weight:600; }\n.command-option { gap:.8rem; padding:.55rem .7rem; cursor:pointer; border-radius:var(--radius); font-size:.94rem; }\n.command-option[aria-selected='true'] { color:var(--brand); background:var(--tint); }\n.command-option .command-icon { flex:none; color:var(--muted); }\n.command-option[aria-selected='true'] .command-icon { color:inherit; }\n.command-label { flex:1; min-width:0; }\n.command-enter { font-size:1.15rem; line-height:1; }\n.command-hit { color:var(--brand); background:color-mix(in srgb,var(--yk-primary) 16%,transparent); font-weight:700; }\n.command-alias { margin-left:.6rem; font-size:.8rem; color:var(--muted); }\n.command-empty { padding:2.5rem 1rem; color:var(--muted); text-align:center; }\n.command-footer { gap:.36rem; padding:.68rem 1rem; border-top:1px solid var(--line); color:var(--muted); font-size:.75rem; }\n.command-footer .command-key:not(:first-child) { margin-left:.55rem; }\n@media (max-width:420px) {\n  .command-search { gap:.4rem; padding:.65rem .8rem; }\n  .command-footer { gap:4px; padding:.68rem .6rem; font-size:12px; white-space:nowrap; }\n  .command-footer .command-key { font-size:11px; padding-inline:4px; }\n  .command-footer .command-key:not(:first-child) { margin-left:5px; }\n}\n@media (max-height:480px) {\n  .command-panel { top:12px; }\n  .command-body { max-height:calc(100dvh - 26px); }\n  .command-search,.command-footer { padding-block:.4rem; }\n}\n</style>\n",
+  "src/components/ExceptionCard.vue": "<script setup lang=\"ts\">\nimport type { Component } from 'vue'\nimport { Back, HomeFilled } from '@element-plus/icons-vue'\nimport { useRouter } from 'vue-router'\nimport { useLabels } from '../composables/useLabels'\nimport { useAdmin } from '../stores/admin'\n\ndefineProps<{ code:'403'|'404'|'500'; icon:Component; heading:string; message:string }>()\nconst admin = useAdmin()\nconst { tr } = useLabels()\nconst router = useRouter()\nfunction back() {\n  if (router.options.history.state.back) router.back()\n  else void router.replace(admin.home === '/403' ? '/profile' : admin.home)\n}\n</script>\n<template>\n  <section class=\"ops-card auth-panel stack exception-card\">\n    <div class=\"exception-art\">\n      <el-icon :size=\"44\" class=\"exception-symbol\"><component :is=\"icon\" /></el-icon>\n      <strong class=\"error-code\">{{ code }}</strong>\n    </div>\n    <div>\n      <h1 class=\"ops-title\">{{ heading }}</h1>\n      <div class=\"ops-note exception-message\">{{ message }}</div>\n    </div>\n    <div class=\"actions exception-actions\">\n      <el-button type=\"primary\" :icon=\"HomeFilled\" :disabled=\"admin.home === '/403'\" @click=\"router.replace(admin.home)\">{{ tr('返回概览','Back to Dashboard') }}</el-button>\n      <el-button :icon=\"Back\" @click=\"back\">{{ tr('返回上一页','Go back') }}</el-button>\n    </div>\n    <el-button v-if=\"code === '403' && admin.role?.id !== 'super_admin'\" link type=\"primary\"\n      @click=\"admin.signIn('0')\">{{ tr('切换为超级管理员','Switch to Super Admin') }}</el-button>\n  </section>\n</template>\n<style scoped>\n.exception-card {\n  width:min(100%,32rem); text-align:center;\n  background:radial-gradient(ellipse at 50% 0%,var(--tint),transparent 67%),var(--panel);\n}\n.exception-art,.exception-actions { display:flex; justify-content:center; align-items:center; gap:1rem; }\n.exception-art .error-code { font-size:clamp(3.5rem,10vw,5.4rem); }\n.exception-art .exception-symbol {\n  width:78px; height:78px; border-radius:34%; color:var(--brand);\n  background:var(--surface); border:1px solid var(--line); box-shadow:var(--shadow); transform:rotate(-8deg);\n}\n.exception-message { margin-top:.6rem; font-size:.92rem; }\n</style>\n",
+  "src/components/LockScreen.vue": "<script setup lang=\"ts\">\nimport { computed, ref, watchEffect } from 'vue'\nimport { Lock, Right } from '@element-plus/icons-vue'\nimport type { InputInstance } from 'element-plus'\nimport { useLabels } from '../composables/useLabels'\nimport { useAdmin } from '../stores/admin'\n\nconst admin = useAdmin()\nconst { tr,en,title } = useLabels()\nconst overlay = ref<HTMLDialogElement>(), input = ref<InputInstance>()\nconst password = ref(''), failed = ref(false), shaking = ref(false)\nconst clock = ref(new Date())\nconst locale = computed(() => en.value ? 'en-US' : 'zh-CN')\nconst time = computed(() => clock.value.toLocaleTimeString(locale.value,{ hourCycle:'h23',timeStyle:'medium' }))\nconst date = computed(() => clock.value.toLocaleDateString(locale.value,{ dateStyle:'full' }))\n\n// 原生模态层同时隔离已传送到 body 的抽屉和弹窗，Escape 不能跳过解锁。\nwatchEffect(cleanup => {\n  const panel = overlay.value\n  if (!panel) return\n  if (!admin.locked) {\n    panel.close()\n    password.value = ''\n    failed.value = shaking.value = false\n    return\n  }\n  clock.value = new Date()\n  const timer = window.setInterval(() => { clock.value = new Date() },1000)\n  cleanup(() => clearInterval(timer))\n  panel.showModal()\n  input.value?.focus()\n},{ flush:'post' })\nfunction submit() {\n  if (admin.unlock(password.value)) return\n  failed.value = shaking.value = true\n  input.value?.select()\n}\n</script>\n\n<template>\n  <Teleport to=\"body\">\n    <dialog ref=\"overlay\" class=\"screen-lock\" :aria-label=\"tr('屏幕已锁定','Screen locked')\"\n      @cancel.prevent @keydown.esc.stop.prevent>\n      <div class=\"lock-content\">\n        <div class=\"lock-clock\">{{ time }}</div>\n        <div class=\"lock-date\">{{ date }}</div>\n        <form class=\"lock-card\" :class=\"{ shaking }\" @animationend=\"shaking=false\" @submit.prevent=\"submit\">\n          <div class=\"lock-avatar\">\n            {{ admin.user?.name.slice(0,2).toUpperCase() }}\n            <el-icon class=\"lock-emblem\" :size=\"14\"><Lock /></el-icon>\n          </div>\n          <strong class=\"lock-name\">{{ admin.user?.name }}</strong>\n          <div class=\"lock-role\">{{ title(admin.role) }}</div>\n          <div class=\"lock-entry\">\n            <el-input ref=\"input\" v-model=\"password\" size=\"large\" type=\"password\" autocomplete=\"off\"\n              :aria-label=\"tr('解锁密码','Unlock password')\" :placeholder=\"tr('输入密码','Enter password')\"\n              :aria-invalid=\"failed\" aria-describedby=\"demo-hint\" @input=\"failed=false\" />\n            <el-button circle type=\"primary\" size=\"large\" native-type=\"submit\" :icon=\"Right\"\n              :aria-label=\"tr('解锁','Unlock')\" />\n          </div>\n          <div v-if=\"failed\" class=\"error\" role=\"alert\">{{ tr('密码错误，请重试','Incorrect password. Try again.') }}</div>\n          <div id=\"demo-hint\" class=\"ops-note\">{{ tr('演示密码为 123456','Demo password: 123456') }}</div>\n          <div class=\"actions lock-actions\">\n            <el-button link type=\"primary\" @click=\"admin.unlock('123456')\">{{ tr('演示快速解锁','Quick unlock') }}</el-button>\n            <el-button link @click=\"admin.signOut()\">{{ tr('切换账号','Switch account') }}</el-button>\n          </div>\n        </form>\n      </div>\n    </dialog>\n  </Teleport>\n</template>\n\n<style>\nhtml:has(.screen-lock[open]) { overflow:hidden; }\n.screen-lock {\n  position:fixed; inset:0; z-index:10000; width:100%; height:100dvh; max-width:none; max-height:none;\n  padding:1rem; margin:0; border:0; overflow:auto; overscroll-behavior:contain; color:var(--ink);\n  background:radial-gradient(ellipse at 12% 0%,color-mix(in srgb,var(--yk-primary) 24%,transparent),transparent 68%),\n    radial-gradient(ellipse at 92% 98%,color-mix(in srgb,var(--yk-secondary) 26%,transparent),transparent 64%),\n    color-mix(in srgb,var(--paper) 80%,transparent);\n  text-align:center;\n}\n.screen-lock::backdrop { background:transparent; backdrop-filter:blur(26px) saturate(125%); }\n.screen-lock,.screen-lock::backdrop {\n  opacity:0; transition:opacity var(--duration) ease-out,display var(--duration) allow-discrete,overlay var(--duration) allow-discrete;\n}\n.screen-lock[open],.screen-lock[open]::backdrop { opacity:1; }\n.lock-content {\n  min-height:100%; display:grid; justify-items:center; align-content:center;\n  grid-template-columns:minmax(0,1fr); transform:scale(.94);\n  transition:transform var(--duration) var(--ease);\n}\n.screen-lock[open] .lock-content { transform:scale(1); }\n[data-motion='spring'] .screen-lock[open] .lock-content { transition-timing-function:cubic-bezier(.34,1.56,.64,1); }\n@starting-style {\n  .screen-lock[open] { opacity:0; }\n  .screen-lock[open] .lock-content { transform:scale(.94); }\n}\n.lock-clock { font-size:clamp(3.1rem,min(12vw,12vh),6.5rem); font-weight:650; letter-spacing:-.045em; font-variant-numeric:tabular-nums; line-height:1.15; }\n.lock-date { color:var(--muted); margin:.3rem 0 clamp(1.5rem,6vh,4rem); }\n.lock-card {\n  width:min(100%,23rem); padding:1.65rem clamp(1rem,5vw,2rem) 1.2rem; border-radius:calc(var(--radius) + 14px);\n  background:color-mix(in srgb,var(--surface) 82%,transparent); border:1px solid var(--line);\n  box-shadow:var(--shadow); font-size:.9rem;\n}\n.lock-avatar {\n  position:relative; display:grid; place-items:center; margin:0 auto .65rem; width:66px; height:66px; border-radius:50%;\n  background:linear-gradient(130deg,var(--fill),color-mix(in srgb,var(--fill) 60%,var(--yk-secondary)));\n  color:white; font-size:1.35rem; font-weight:650;\n}\n.lock-avatar .lock-emblem {\n  position:absolute; bottom:-1px; right:-2px; width:24px; height:24px; border-radius:50%;\n  background:var(--surface); color:var(--brand); box-shadow:var(--shadow);\n}\n.lock-name { font-size:1.15rem; }\n.lock-role { color:var(--muted); font-size:.84rem; }\n.lock-entry { display:flex; gap:.6rem; margin:1.2rem 0 .5rem; }\n.lock-actions { justify-content:space-evenly; margin-top:1.1rem; padding-top:1rem; border-top:1px solid var(--line); }\n@media (prefers-reduced-motion:no-preference) {\n  html:not([data-motion='reduced']) .lock-card.shaking { animation:lock-shake 320ms ease-in-out; }\n}\n@keyframes lock-shake { 20%,60% { transform:translateX(-6px); } 40%,80% { transform:translateX(6px); } }\n</style>\n",
+  "src/components/NotificationCenter.vue": "<script setup lang=\"ts\">\nimport { computed, ref, watch } from 'vue'\nimport { useRoute, useRouter } from 'vue-router'\nimport { ArrowRight, Bell, Finished, Flag, List, Message } from '@element-plus/icons-vue'\nimport { useAdmin } from '../stores/admin'\nimport type { InboxItem, NotificationKind } from '../stores/notifications'\nimport { useLabels } from '../composables/useLabels'\nimport YkPopover from './YkPopover.vue'\n\nconst admin = useAdmin()\nconst route = useRoute(), router = useRouter()\nconst { tr,title,date } = useLabels()\nconst trigger = ref<HTMLButtonElement>()\nconst open = ref(false)\nconst selected = ref<NotificationKind>('notification')\nconst heading = computed(() => tr('通知中心','Notification center'))\nconst tabs = computed(() => [\n  { kind:'notification',name:tr('通知','Notifications'),icon:Message },\n  { kind:'todo',name:tr('待办','Todos'),icon:List },\n  { kind:'announcement',name:tr('公告','Announcements'),icon:Flag }\n] as const)\nconst active = computed(() => tabs.value.find(t => t.kind === selected.value)!)\nconst items = computed(() => admin.inbox.filter(item => item.kind === selected.value))\nconst unread = (item:InboxItem) => !item.readers.includes(admin.db.accountId)\nconst counts = computed(() => {\n  const result = { notification:0,todo:0,announcement:0,total:0 }\n  for (const item of admin.inbox) {\n    if (!unread(item)) continue\n    result[item.kind]++\n    result.total++\n  }\n  return result\n})\nconst pages = computed(() => new Map(admin.permitted.map(m => [m.id,m])))\nfunction visit(item:InboxItem) {\n  admin.markNotificationsRead(item.id)\n  const page = item.menuId && pages.value.get(item.menuId)\n  if (!page) return\n  open.value = false\n  trigger.value?.focus({ preventScroll:true })\n  void router.push(page.path)\n}\nfunction move(event:KeyboardEvent) {\n  const current = tabs.value.indexOf(active.value)\n  const length = tabs.value.length\n  const next = event.key === 'Home' ? 0 : event.key === 'End' ? length - 1\n    : (current + (event.key === 'ArrowLeft' ? -1 : 1) + length) % length\n  selected.value = tabs.value[next]!.kind\n  const group = event.currentTarget as HTMLElement\n  group.querySelectorAll<HTMLButtonElement>('[role=\"tab\"]')[next]?.focus()\n}\n\nconst clock = ref(Date.now())\nconst formatter = computed(() => new Intl.RelativeTimeFormat(tr('zh-CN','en')))\nfunction relative(time:number) {\n  const minutes = Math.floor((clock.value - time)/60000)\n  if (minutes < 1) return tr('刚刚','Just now')\n  if (minutes < 60) return formatter.value.format(-minutes,'minute')\n  if (minutes < 1440) return formatter.value.format(-Math.floor(minutes/60),'hour')\n  return formatter.value.format(-Math.floor(minutes/1440),'day')\n}\nwatch(open, (visible,_,cleanup) => {\n  if (!visible) return\n  clock.value = Date.now()\n  const interval = window.setInterval(() => { clock.value = Date.now() },30000)\n  cleanup(() => clearInterval(interval))\n})\nwatch([() => route.fullPath,() => admin.locked], () => { open.value = false })\n</script>\n<template>\n  <button ref=\"trigger\" class=\"icon-btn header-tool inbox-trigger\" type=\"button\"\n    :aria-label=\"heading + ' · ' + counts.total + tr(' 条未读',' unread')\" :data-hint=\"open ? undefined : heading\"\n    aria-haspopup=\"dialog\" aria-controls=\"ops-inbox\" :aria-expanded=\"open\" @click=\"open=!open\">\n    <el-icon :size=\"19\"><Bell /></el-icon>\n    <span v-if=\"counts.total\" class=\"yk-badge inbox-badge\" aria-hidden=\"true\">{{ counts.total > 99 ? '99+' : counts.total }}</span>\n  </button>\n  <YkPopover v-if=\"open && trigger\" id=\"ops-inbox\" class=\"ops-inbox\" :anchor=\"trigger\" arrow\n    role=\"dialog\" :aria-label=\"heading\" @close=\"open=false\">\n    <div class=\"inbox-panel\">\n      <div class=\"section-heading inbox-heading\">\n        <h2 class=\"ops-heading\">{{ heading }}</h2>\n        <el-button link type=\"primary\" :icon=\"Finished\" :disabled=\"!counts.total\" @click=\"admin.markNotificationsRead()\">\n          {{ tr('全部已读','Mark all read') }}\n        </el-button>\n      </div>\n      <div class=\"inbox-tabs\" role=\"tablist\" :aria-label=\"heading\" @keydown.left.prevent=\"move\"\n        @keydown.right.prevent=\"move\" @keydown.home.prevent=\"move\" @keydown.end.prevent=\"move\">\n        <button v-for=\"tab in tabs\" :id=\"'inbox-' + tab.kind\" :key=\"tab.kind\" type=\"button\" role=\"tab\"\n          class=\"inbox-tab\" aria-controls=\"inbox-list\" :aria-selected=\"tab.kind === selected\"\n          :tabindex=\"tab.kind === selected ? 0 : -1\" @click=\"selected=tab.kind\">\n          {{ tab.name }}<span class=\"inbox-count\">{{ counts[tab.kind] }}</span>\n        </button>\n      </div>\n      <div :key=\"selected\" id=\"inbox-list\" class=\"inbox-list\" role=\"tabpanel\" :aria-labelledby=\"'inbox-' + selected\">\n        <div v-if=\"!items.length\" class=\"inbox-empty\">\n          <el-icon :size=\"26\"><component :is=\"active.icon\" /></el-icon>\n          {{ tr('这里还没有消息','Nothing here yet') }}\n        </div>\n        <button v-for=\"item in items\" :key=\"item.id\" type=\"button\" class=\"inbox-row\" :class=\"{ unread:unread(item) }\" @click=\"visit(item)\">\n          <span class=\"inbox-symbol\"><el-icon :size=\"17\"><component :is=\"active.icon\" /></el-icon></span>\n          <span class=\"inbox-copy\">\n            <span v-if=\"unread(item)\" class=\"sr\">{{ tr('未读','Unread') }}</span>\n            {{ title(item) }}\n            <time class=\"inbox-time\" :title=\"date(new Date(item.time).toISOString())\">{{ relative(item.time) }}</time>\n          </span>\n          <el-icon v-if=\"item.menuId && pages.has(item.menuId)\" :size=\"13\"><ArrowRight /></el-icon>\n        </button>\n      </div>\n    </div>\n  </YkPopover>\n</template>\n\n<style>\n.inbox-trigger { position:relative; }\n.inbox-trigger[aria-expanded='true'] { color:var(--brand); background:var(--tint); }\n.inbox-trigger .inbox-badge { top:-4px; right:-5px; box-shadow:0 0 0 2px var(--surface); }\n.ops-inbox.yk-popover { padding:0; width:26rem; }\n.inbox-panel {\n  display:grid; grid-template-columns:minmax(0,1fr); grid-template-rows:auto auto minmax(0,1fr);\n  max-height:calc(100dvh - 90px); overflow:auto; container-type:inline-size;\n}\n.inbox-heading { padding:.85rem 1rem .65rem; gap:.3rem; }\n.inbox-tabs { display:flex; gap:.25rem; margin:0 .65rem; padding:4px; background:var(--paper); border-radius:var(--radius); }\n.inbox-tab {\n  display:flex; align-items:center; justify-content:center; flex:1 1 auto; min-width:0;\n  gap:.32rem; padding:.38rem .15rem; font-size:.78rem; line-height:1.35; color:var(--muted);\n  border-radius:max(3px,calc(var(--radius) - 3px)); white-space:normal;\n}\n.inbox-tab[aria-selected='true'] { background:var(--surface); box-shadow:var(--shadow); color:var(--brand); font-weight:650; }\n.inbox-count {\n  min-width:1.15rem; padding:0 .24rem; line-height:1.15rem; background:var(--tint); color:var(--brand);\n  border-radius:999px; font-size:.7rem; font-weight:650;\n}\n.inbox-tab[aria-selected='true'] .inbox-count { background:var(--fill); color:white; }\n.inbox-list { overflow:auto; max-height:22rem; overscroll-behavior:contain; scrollbar-width:thin; padding:.45rem; }\n.inbox-row {\n  display:flex; align-items:center; gap:.72rem; width:100%; padding:.8rem .65rem; border-radius:var(--radius);\n  text-align:left; white-space:normal; font-size:.87rem; line-height:1.5; color:var(--muted);\n}\n.inbox-row.unread { color:var(--ink); font-weight:600; }\n.inbox-row:hover,.inbox-row:focus-visible { background:var(--tint); }\n.inbox-row:focus-visible,.inbox-tab:focus-visible { outline-offset:-2px; }\n.inbox-symbol {\n  display:grid; place-items:center; flex:none; width:34px; height:34px; border-radius:50%;\n  background:var(--paper); position:relative;\n}\n.unread .inbox-symbol { color:var(--brand); background:var(--tint); }\n.unread .inbox-symbol::after {\n  content:''; position:absolute; top:0; right:0; width:8px; height:8px; border-radius:50%;\n  background:var(--yk-primary); box-shadow:0 0 0 2px var(--surface);\n}\n.inbox-copy { flex:1; min-width:0; overflow-wrap:anywhere; }\n.inbox-time { display:block; margin-top:.22rem; color:var(--muted); font-size:.75rem; font-weight:400; }\n.inbox-empty { display:grid; justify-items:center; gap:.55rem; padding:2.5rem 0; color:var(--muted); }\n@container (max-width:24rem) {\n  .inbox-tab { flex-direction:column; font-size:.74rem; }\n}\n@media (max-height:320px) {\n  .inbox-panel { display:block; }\n}\n</style>\n",
+  "src/stores/notifications.ts": "import { computed, ref, watch, type Ref } from 'vue'\nimport { uid, type Label, type MenuEntry, type Workspace } from '../domain'\n\nexport type NotificationKind = 'notification' | 'todo' | 'announcement'\nexport interface InboxItem extends Label {\n  id:string\n  kind:NotificationKind\n  time:number\n  owner?:string\n  menuId?:string\n  readers:string[]\n}\n\nfunction seed():InboxItem[] {\n  const time = Date.now()\n  return [\n    { id:uid(),kind:'notification',time:time-120000,readers:[],menuId:'DashboardView',\n      zh:'工作区已就绪，查看今日运营概览',en:'Workspace ready. View today’s overview.' },\n    { id:uid(),kind:'todo',time:time-1800000,readers:[],menuId:'OrdersView',\n      zh:'核对待处理订单',en:'Review pending orders' },\n    { id:uid(),kind:'announcement',time:time-86400000,readers:[],\n      zh:'使用顶部搜索框快速访问页面和常用操作',en:'Use the header search to find pages and quick actions.' }\n  ]\n}\n\nfunction valid(item:InboxItem) {\n  return item && typeof item.id === 'string' && typeof item.zh === 'string' && typeof item.en === 'string'\n    && ['notification','todo','announcement'].includes(item.kind) && Number.isFinite(item.time) && Math.abs(item.time) <= 8.64e15\n    && (item.owner === undefined || typeof item.owner === 'string')\n    && (item.menuId === undefined || typeof item.menuId === 'string')\n    && Array.isArray(item.readers) && item.readers.every(id => typeof id === 'string')\n}\n\nexport function useNotifications(db:Ref<Workspace>,storageError:Ref<boolean>,storageKey:string,permitted:Ref<MenuEntry[]>) {\n  const key = storageKey + ':notifications'\n  const limit = 300\n  function restore():InboxItem[] {\n    try {\n      const raw = localStorage.getItem(key)\n      if (!raw) return seed()\n      const saved:unknown = JSON.parse(raw)\n      if (Array.isArray(saved) && saved.every(valid)) return saved.slice(0,limit)\n      storageError.value = true\n    } catch { storageError.value = true }\n    return seed()\n  }\n  const notifications = ref(restore())\n  watch(notifications, items => {\n    try { localStorage.setItem(key,JSON.stringify(items)) }\n    catch { storageError.value = true }\n  }, { deep:true, immediate:true })\n\n  // 成功通知归属操作人。公告按当前页面权限共享，各账号单独记录已读。\n  const inbox = computed(() => {\n    const id = db.value.accountId\n    if (!id) return []\n    const accessible = new Set(permitted.value.map(m => m.id))\n    return notifications.value.filter(item => item.owner !== undefined\n      ? item.owner === id : !item.menuId || accessible.has(item.menuId))\n  })\n  function pushNotification(zh:string,en:string,menuId?:string,kind:NotificationKind = 'notification') {\n    if (!db.value.accountId || (kind === 'notification' && !db.value.settings.notifications)) return\n    notifications.value.unshift({\n      id:uid(),time:Date.now(),zh,en,kind,menuId,readers:[],\n      owner:kind === 'announcement' ? undefined : db.value.accountId\n    })\n    notifications.value.splice(limit)\n  }\n  function markNotificationsRead(id?:string) {\n    const account = db.value.accountId\n    for (const item of inbox.value) {\n      if ((!id || item.id === id) && !item.readers.includes(account)) item.readers.push(account)\n    }\n  }\n  function resetNotifications() { notifications.value = seed() }\n  return { notifications,inbox,pushNotification,markNotificationsRead,resetNotifications }\n}\n",
+  "src/views/ForbiddenView.vue": "<script setup lang=\"ts\">\nimport { Lock } from '@element-plus/icons-vue'\nimport { useLabels } from '../composables/useLabels'\nimport { useAdmin } from '../stores/admin'\nimport ExceptionCard from '../components/ExceptionCard.vue'\nconst admin = useAdmin()\nconst { tr,title } = useLabels()\n</script>\n<template>\n  <ExceptionCard code=\"403\" :icon=\"Lock\" :heading=\"tr('当前角色无权访问','Access denied')\"\n    :message=\"title(admin.role) + ' · ' + tr('请联系管理员申请访问权限。','Contact an administrator to request access.')\" />\n</template>\n",
+  "src/views/ProfileView.vue": "<script setup lang=\"ts\">\nimport { computed, reactive, watch } from 'vue'\nimport { ElMessage } from 'element-plus'\nimport { Clock, Key, Lock, Monitor } from '@element-plus/icons-vue'\nimport { useLabels } from '../composables/useLabels'\nimport { validEmail } from '../domain'\nimport { useAdmin } from '../stores/admin'\n\nconst admin = useAdmin()\nconst { tr, title, date, notify } = useLabels()\nconst draft = reactive({ name:'', email:'', title:'', bio:'' })\n// 用户管理也可更新当前账户。只同步有变化的字段，保留其他字段在标签页中的未保存输入。\nfor (const key of ['name','email','title','bio'] as const) {\n  watch(() => admin.user?.[key], value => { draft[key] = value ?? '' }, { immediate:true })\n}\nfunction save() {\n  if (!draft.name.trim()) return ElMessage.error(tr('请填写显示名称','Enter a display name'))\n  if (!validEmail(draft.email)) return ElMessage.error(tr('邮箱格式无效','Invalid email'))\n  if (!admin.saveProfile(draft)) return ElMessage.error(tr('保存失败，请检查邮箱是否已被使用','Could not save. Check if this email is already in use.'))\n  notify()\n}\n\nconst password = reactive({ current:'', next:'', confirm:'' })\nfunction changePassword() {\n  if (password.current !== '123456') return ElMessage.error(tr('当前密码错误','Incorrect current password'))\n  if (password.next.length < 6) return ElMessage.error(tr('新密码至少需要 6 个字符','Use at least 6 characters for the new password'))\n  if (password.next !== password.confirm) return ElMessage.error(tr('两次输入的新密码不一致','The new passwords do not match'))\n  password.current = password.next = password.confirm = ''\n  admin.log('auth','模拟修改密码','Simulate password change')\n  ElMessage.success(tr('演示修改成功，密码未保存','Demo change successful. No password was stored.'))\n}\n\nconst permissions = computed(() => {\n  const names = new Map([\n    ['dashboard:view',tr('查看概览','View overview')],\n    ['orders:view',tr('查看订单','View orders')],\n    ['orders:create',tr('创建订单','Create orders')],\n    ['orders:approve',tr('确认收款','Approve payments')],\n    ['orders:ship',tr('发货及完成','Ship and complete orders')],\n    ['orders:refund',tr('订单退款','Refund orders')],\n    ['orders:export',tr('导出订单','Export orders')],\n    ['users:view',tr('查看用户','View users')],\n    ['users:manage',tr('管理用户','Manage users')],\n    ['roles:view',tr('查看角色','View roles')],\n    ['roles:manage',tr('管理角色','Manage roles')],\n    ['menus:view',tr('查看菜单','View menus')],\n    ['menus:manage',tr('管理菜单','Manage menus')],\n    ['audit:view',tr('查看审计日志','View audit logs')],\n    ['settings:view',tr('查看设置','View settings')],\n    ['settings:manage',tr('管理设置','Manage settings')]\n  ])\n  for (const page of admin.db.menus) {\n    if (!names.has(page.permission)) names.set(page.permission,tr('访问','Access ') + title(page))\n  }\n  for (const code of admin.role?.permissions ?? []) {\n    if (!names.has(code)) names.set(code,tr('自定义权限','Custom permission') + ' · ' + code)\n  }\n  return [...names].filter(([code]) => admin.can(code))\n})\n</script>\n\n<template>\n  <div class=\"profile-page\">\n    <div class=\"profile-grid\">\n      <section class=\"ops-card profile-card\">\n        <div class=\"profile-heading\">\n          <span class=\"ops-avatar profile-avatar\">{{ admin.user?.name.slice(0,2).toUpperCase() }}</span>\n          <div>\n            <h2 class=\"ops-heading\">{{ tr('个人资料','Profile details') }}</h2>\n            <div class=\"ops-note\">{{ admin.user?.name }}</div>\n          </div>\n        </div>\n        <el-form class=\"profile-form\" label-position=\"top\" @submit.prevent=\"save\">\n          <div class=\"profile-pair\">\n            <el-form-item :label=\"tr('显示名称','Display name')\">\n              <el-input v-model.trim=\"draft.name\" maxlength=\"40\" autocomplete=\"name\" />\n            </el-form-item>\n            <el-form-item :label=\"tr('登录邮箱','Sign-in email')\">\n              <el-input v-model.trim=\"draft.email\" maxlength=\"120\" autocomplete=\"email\" inputmode=\"email\" />\n            </el-form-item>\n          </div>\n          <el-form-item :label=\"tr('职位','Job title')\">\n            <el-input v-model.trim=\"draft.title\" maxlength=\"60\" autocomplete=\"organization-title\" />\n          </el-form-item>\n          <el-form-item :label=\"tr('个人简介','Bio')\">\n            <el-input v-model=\"draft.bio\" type=\"textarea\" :rows=\"3\" maxlength=\"240\" resize=\"vertical\" />\n          </el-form-item>\n          <el-button type=\"primary\" native-type=\"submit\">{{ tr('保存资料','Save profile') }}</el-button>\n        </el-form>\n      </section>\n      <section class=\"ops-card profile-card\">\n        <div class=\"profile-heading\">\n          <el-icon class=\"profile-icon\" :size=\"21\"><Lock /></el-icon>\n          <div>\n            <h2 class=\"ops-heading\">{{ tr('修改密码','Change password') }}</h2>\n            <div class=\"ops-note\">{{ tr('演示密码为 123456，请勿使用真实密码。','Demo password is 123456. Never use a real password.') }}</div>\n          </div>\n        </div>\n        <el-form class=\"profile-form\" label-position=\"top\" @submit.prevent=\"changePassword\">\n          <el-form-item :label=\"tr('当前密码','Current password')\">\n            <el-input v-model=\"password.current\" type=\"password\" show-password autocomplete=\"off\" />\n          </el-form-item>\n          <el-form-item :label=\"tr('新密码','New password')\">\n            <el-input v-model=\"password.next\" type=\"password\" show-password autocomplete=\"off\"\n              :placeholder=\"tr('至少 6 个字符','At least 6 characters')\" />\n          </el-form-item>\n          <el-form-item :label=\"tr('确认新密码','Confirm new password')\">\n            <el-input v-model=\"password.confirm\" type=\"password\" show-password autocomplete=\"off\" />\n          </el-form-item>\n          <el-button type=\"primary\" plain native-type=\"submit\">{{ tr('修改密码','Change password') }}</el-button>\n        </el-form>\n      </section>\n      <section class=\"ops-card profile-card\">\n        <div class=\"profile-heading\">\n          <el-icon class=\"profile-icon\" :size=\"21\"><Key /></el-icon>\n          <div>\n            <h2 class=\"ops-heading\">{{ tr('角色与权限','Role and permissions') }}</h2>\n            <div class=\"ops-note\">{{ title(admin.role) }} · {{ tr(permissions.length + ' 项权限',permissions.length === 1 ? '1 permission' : permissions.length + ' permissions') }}</div>\n          </div>\n        </div>\n        <div class=\"actions\">\n          <el-tag v-for=\"[code,name] in permissions\" :key=\"code\" :title=\"code\" class=\"profile-permission\">{{ name }}</el-tag>\n          <span v-if=\"!permissions.length\" class=\"ops-note\">{{ tr('当前角色尚未分配权限','No permissions assigned') }}</span>\n        </div>\n      </section>\n      <section class=\"ops-card profile-card\">\n        <div class=\"profile-heading\">\n          <el-icon class=\"profile-icon\" :size=\"21\"><Clock /></el-icon>\n          <div>\n            <h2 class=\"ops-heading\">{{ tr('最近登录','Recent sign-ins') }}</h2>\n            <div class=\"ops-note\">{{ tr('本机演示记录','Local demo sessions') }}</div>\n          </div>\n        </div>\n        <ul class=\"profile-sessions\" v-if=\"admin.user?.sessions?.length\">\n          <li class=\"profile-session\" v-for=\"(session,index) in admin.user.sessions\" :key=\"session.time + index\">\n            <span class=\"profile-device\"><el-icon :size=\"17\"><Monitor /></el-icon>{{ session.device }}</span>\n            <time class=\"ops-note\" :datetime=\"session.time\">{{ date(session.time) }}</time>\n          </li>\n        </ul>\n        <div v-else class=\"ops-note\">{{ tr('暂无登录记录','No recent sign-ins') }}</div>\n      </section>\n    </div>\n  </div>\n</template>\n\n<style scoped>\n.profile-page { container-type:inline-size; min-width:0; }\n.profile-grid { display:grid; grid-template-columns:minmax(0,1fr); gap:var(--ops-gutter); }\n@container (min-width: 46rem) {\n  .profile-grid { grid-template-columns:minmax(0,1.15fr) minmax(0,1fr); }\n}\n.profile-card { display:grid; align-items:start; grid-template-columns:minmax(0,1fr); grid-template-rows:auto 1fr; gap:var(--gap); }\n.profile-form { align-self:stretch; display:flex; flex-direction:column; }\n.profile-form > .el-button { align-self:start; margin-top:auto; }\n.profile-heading,.profile-device,.profile-session { display:flex; align-items:center; gap:.7rem; }\n.profile-heading { padding-bottom:.85rem; border-bottom:1px solid var(--line); }\n.profile-avatar,.profile-icon { flex:none; width:42px; height:42px; color:var(--brand); background:var(--tint); }\n.profile-avatar { font-size:1rem; }\n.profile-icon { border-radius:var(--radius); }\n.profile-pair { display:grid; grid-template-columns:repeat(auto-fit,minmax(min(100%,13rem),1fr)); column-gap:.85rem; }\n.profile-permission { max-width:100%; height:auto; white-space:normal; line-height:1.45; border-radius:var(--radius); padding:.25rem .62rem; background:var(--tint); color:var(--brand); font-size:.81rem; }\n.profile-sessions { list-style:none; padding:0; margin:0; }\n.profile-session { justify-content:space-between; flex-wrap:wrap; row-gap:.15rem; font-size:.88rem; }\n.profile-session + .profile-session { padding-top:.85rem; margin-top:.85rem; border-top:1px solid var(--line); }\n</style>\n",
+  "src/views/ServerErrorView.vue": "<script setup lang=\"ts\">\nimport { Connection } from '@element-plus/icons-vue'\nimport { useLabels } from '../composables/useLabels'\nimport ExceptionCard from '../components/ExceptionCard.vue'\nconst { tr } = useLabels()\n</script>\n<template>\n  <ExceptionCard code=\"500\" :icon=\"Connection\" :heading=\"tr('服务器错误','Server error')\"\n    :message=\"tr('暂时无法完成请求，请稍后重试。','We could not complete your request. Please try again later.')\" />\n</template>\n",
 };
