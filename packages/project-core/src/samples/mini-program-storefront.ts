@@ -108,6 +108,10 @@ src/shop.ts 负责商品和本机快照，src/merchandise.ts 派生规格、展�
 验收建议：切换规格后加入购物车，取消勾选一行，选择优惠券，新增地址下单。刷新检查订单和剩余购物车，分别验证取消恢复库存、模拟付款 → 发货 → 收货 → 申请售后。
 
 外观与语言通过 uni 存储，仅在本机保留。小程序内置四款壁纸，H5 还支持本地图片和 HTTPS 图片链接。链接会向图片服务器发出请求，跨域图片需服务器允许匿名读取才能取色。
+
+移动端交互由商品列表、详情和购物车共用外观偏好。列表分类条随滚动吸顶，卡片「＋」打开规格面板，可拖动顶部横条下拉关闭。详情图库在 H5 使用横向吸附滚动，小程序使用 swiper，切换构图不会改变已选规格。ProductOptions 统一价格、库存和数量限制。加购写入成功后，由 StoreShell 和 FlyLayer 播放反馈。切换到减弱动效或开启系统减少动态效果可跳过动画。
+
+可在购物车左滑单行或用键盘选择「删除」，确认后才会移除。回归时可检查短滑回弹、纵向滚动、取消删除和不同规格分别计数，再切换英文和深色重复操作。
 `,
   'src/App.vue': `<script setup lang="ts">
 import { onLaunch, onShow, onHide } from '@dcloudio/uni-app'
@@ -154,6 +158,8 @@ export const prefs = reactive({mode:0, palette:0, style:1, layout:0, surface:1, 
   density:1, motion:0, lang:0, preset:0, crop:0, blur:6, scrim:35, glass:78, image:'', sampled:''})
 const key = 'yk-shop-appearance'
 const systemDark = ref(false)
+const systemReduced = ref(false)
+export const reduced = computed(()=>prefs.motion===2 || systemReduced.value)
 export const failed = ref(false)
 export const tr = (zh:string, en:string) => prefs.lang ? en : zh
 export const dark = computed(() => prefs.mode === 2 ? systemDark.value : prefs.mode === 1)
@@ -163,6 +169,9 @@ export const validImage = (url:string) => /^https:\\/\\/[a-z0-9.-]+(?::\\d+)?(?:
 
 export function restore() {
   // #ifdef H5
+  const motion = matchMedia('(prefers-reduced-motion: reduce)')
+  systemReduced.value = motion.matches
+  motion.addEventListener('change', e => { systemReduced.value = e.matches })
   const media = matchMedia('(prefers-color-scheme: dark)')
   systemDark.value = media.matches
   media.addEventListener('change', e => { systemDark.value = e.matches })
@@ -284,8 +293,13 @@ import { cents, lineKey, price, stock, refreshSale } from './merchandise'
 export function toast(message:string) { uni.showToast({title:message,icon:'none'}) }
 export function put(item:Product,sku=0,qty=1) {
   const key=lineKey(item.id,sku)
-  if ((cart[key]??0)+qty>stock(item,sku)) return toast(tr('已达到库存上限','Stock limit reached'))
-  if (add(key,qty)) toast(tr('已加入购物车','Added to cart'))
+  if ((cart[key]??0)+qty>stock(item,sku)) {
+    toast(tr('已达到库存上限','Stock limit reached'))
+    return false
+  }
+  if (!add(key,qty)) return false
+  toast(tr('已加入购物车','Added to cart'))
+  return true
 }
 export function line(key:string,qty:number):Line | undefined {
   const [id,variant]=key.split('@')
@@ -561,18 +575,80 @@ function change(id:string,status:Status) {
 </template>
 `,
   'src/components/Sheet.vue': `<script setup lang="ts">
-import { onMounted, onUnmounted } from 'vue'
+import { getCurrentInstance, onMounted, onUnmounted, ref, watch } from 'vue'
 import { storage } from '../shop'
-import { tr } from '../appearance'
-defineOptions({ options:{styleIsolation:'shared'} })
-defineProps<{ title:string }>()
-const emit=defineEmits<{ close:[] }>()
+import { prefs, reduced, tr } from '../appearance'
 // #ifdef H5
+import { bindMouseDrag } from '../motion'
+// #endif
+defineOptions({ options:{styleIsolation:'shared'} })
+const props=defineProps<{ title:string; draggable?:boolean; closing?:boolean }>()
+const emit=defineEmits<{ close:[] }>()
+const visible=ref(reduced.value)
+const dragging=ref(false)
+const offset=ref(0)
+let timer:ReturnType<typeof setTimeout>
+let leaving=false
+let origin=0, sample=0, time=0, velocity=0
+onMounted(()=>{
+  if (!visible.value) timer=setTimeout(()=>{visible.value=true},24)
+})
+onUnmounted(()=>clearTimeout(timer))
+function dismiss() {
+  if (leaving) return
+  leaving=true
+  clearTimeout(timer)
+  dragging.value=false
+  visible.value=false
+  if (reduced.value || !props.draggable) emit('close')
+  else timer=setTimeout(()=>emit('close'),prefs.motion===1?160:260)
+}
+// 减弱动效时会同步清空父组件的商品，需等本次插槽渲染完成再关闭。
+watch(()=>props.closing,closing=>{ if (closing) dismiss() },{flush:'post'})
+watch(reduced,instant=>{
+  if (!instant) return
+  clearTimeout(timer)
+  if (leaving) emit('close')
+  else visible.value=true
+},{flush:'post'})
+function start(y:number) {
+  if (!props.draggable || leaving) return
+  origin=sample=y
+  velocity=0
+  time=Date.now()
+  dragging.value=true
+}
+function move(y:number) {
+  if (!dragging.value) return
+  const distance=y-origin
+  offset.value=distance<0?Math.max(-22,distance*.18):distance
+  const now=Date.now()
+  if (now>time) velocity=(y-sample)/(now-time)
+  time=now
+  sample=y
+}
+function release(cancelled=false) {
+  if (!dragging.value) return
+  dragging.value=false
+  const flick=Date.now()-time<90 && velocity>.65 && offset.value>20
+  if (!cancelled && (offset.value>110 || flick)) dismiss()
+  else offset.value=0
+}
+function touch(event:TouchEvent) {
+  if (event.touches.length!==1) return release(true)
+  const y=event.touches[0]!.clientY
+  if (event.type==='touchstart') start(y)
+  else move(y)
+}
+// #ifdef H5
+const vm=getCurrentInstance()!.proxy
+let unbind:(()=>void)|undefined
+let overflow=''
 // uni-button 在 H5 渲染为自定义元素，显式加入弹层的键盘导航顺序。
 let previous:HTMLElement|null
 let dialog:HTMLElement|null
 function keys(event:KeyboardEvent) {
-  if (event.key==='Escape') { emit('close'); return }
+  if (event.key==='Escape') { dismiss(); return }
   if (!dialog) return
   const controls=Array.from(dialog.querySelectorAll<HTMLElement>('uni-button:not([disabled]),input,textarea'))
   const active=document.activeElement
@@ -586,23 +662,36 @@ function keys(event:KeyboardEvent) {
   }
 }
 onMounted(()=>{
+  overflow=document.body.style.overflow
+  document.body.style.overflow='hidden'
   previous=document.activeElement as HTMLElement|null
-  dialog=document.querySelector('.store .sheet')
+  dialog=vm?.$el.querySelector('.sheet')
+  const grip=dialog?.querySelector<HTMLElement>('.sheet-grip')
+  if (grip) unbind=bindMouseDrag(grip,e=>start(e.clientY),e=>move(e.clientY),release)
   dialog?.querySelectorAll('uni-button').forEach(el=>el.setAttribute('tabindex','0'))
   dialog?.querySelector<HTMLElement>('uni-button')?.focus({preventScroll:true})
   document.addEventListener('keydown',keys)
 })
 onUnmounted(()=>{
+  document.body.style.overflow=overflow
+  unbind?.()
   document.removeEventListener('keydown',keys)
   previous?.focus({preventScroll:true})
 })
 // #endif
 </script>
 <template>
-  <view class="shade cover" @click.self="$emit('close')">
-    <view class="sheet" role="dialog" aria-modal="true" :aria-label="title" @click.stop>
+  <view class="shade cover" :class="{dragging,leaving:!visible}">
+    <view class="sheet-backdrop" :style="{opacity:visible?Math.max(.12,1-offset/420):0}"
+      @click="dismiss" @touchmove.stop.prevent @wheel.stop.prevent></view>
+    <view class="sheet" :class="{draggable}" role="dialog" aria-modal="true" :aria-label="title"
+      :style="{transform:visible?'translate3d(0,'+offset+'px,0)':'translate3d(0,115%,0)'}">
+      <view v-if="draggable" class="sheet-grip" aria-hidden="true" @touchstart="touch"
+        @touchmove.stop.prevent="touch" @touchend="release()" @touchcancel="release(true)">
+        <view class="grip-bar"></view>
+      </view>
       <view class="between"><text class="heading">{{ title }}</text>
-        <button class="btn square" :aria-label="tr('关闭','Close')" @click="$emit('close')">×</button>
+        <button class="btn square" :aria-label="tr('关闭','Close')" @click="dismiss">×</button>
       </view>
       <text v-if="storage.failed" class="notice">{{ tr('保存失败，请检查本机空间并重试。','Save failed. Check device storage and retry.') }}</text>
       <scroll-view scroll-y class="sheet-body"><slot/></scroll-view>
@@ -667,13 +756,50 @@ export function buy(key:string,qty:number) {
 }
 `,
   'src/components/StoreShell.vue': `<script setup lang="ts">
-import { computed, ref } from 'vue'
-import { prefs, dark, tokens, tr, wallpaper } from '../appearance'
+import { computed, getCurrentInstance, onMounted, onUnmounted, ref, watch } from 'vue'
+import { prefs, reduced, dark, tokens, tr, wallpaper } from '../appearance'
 import { count, go, back, title } from '../navigation'
 import { storage, restoreShop } from '../shop'
+import FlyLayer from './FlyLayer.vue'
+import { center, type Flight } from '../motion'
 import Preferences from './Preferences.vue'
 defineOptions({ options:{styleIsolation:'shared'} })
-defineProps<{ page:string }>()
+const props=defineProps<{ page:string; flight?:Flight }>()
+const vm=getCurrentInstance()!.proxy
+// #ifdef H5
+// uni-button 是自定义元素。只代理本页面可聚焦的按钮，弹层自行管理焦点与按键。
+let root:HTMLElement|undefined
+function activate(event:KeyboardEvent) {
+  if (event.key!=='Enter' && event.key!==' ') return
+  const button=event.target
+  if (!(button instanceof HTMLElement) || !button.matches('uni-button[tabindex="0"]:not([disabled])') ||
+      button.closest('.sheet') || event.defaultPrevented) return
+  // 打开面板时焦点移至关闭按钮，不能让同一个 Enter 再冒泡到新建的弹层。
+  event.preventDefault()
+  event.stopPropagation()
+  if (!event.repeat) button.click()
+}
+onMounted(()=>{
+  root=vm?.$el
+  root?.addEventListener('keydown',activate)
+})
+onUnmounted(()=>root?.removeEventListener('keydown',activate))
+// #endif
+const route=ref<Flight>()
+const bouncing=ref(false)
+let settle:ReturnType<typeof setTimeout>
+function bounce() {
+  clearTimeout(settle)
+  bouncing.value=true
+  settle=setTimeout(()=>{bouncing.value=false},200)
+}
+watch(()=>props.flight,async flight=>{
+  if (!flight || reduced.value) return
+  const to=flight.to ?? await center(vm,'.tab-cart .icon-cart')
+  if (!reduced.value && to) route.value={from:flight.from,to}
+})
+watch(reduced,value=>{ if (value) bouncing.value=false })
+onUnmounted(()=>clearTimeout(settle))
 const open = ref(false)
 const tabs = computed(() => [
   {id:'index', label:tr('精选','Home')}, {id:'list', label:tr('商品','Catalog')},
@@ -685,10 +811,10 @@ top.value = uni.getMenuButtonBoundingClientRect().bottom + 4
 // #endif
 </script>
 <template>
-  <view class="store" :class="['style-'+prefs.style,'layout-'+prefs.layout,'surface-'+prefs.surface,{dark}]" :style="tokens"
-    :data-motion="prefs.motion===2?'reduced':prefs.motion===1?'subtle':'spring'">
+  <view class="store" :class="['style-'+prefs.style,'layout-'+prefs.layout,'surface-'+prefs.surface,{dark,bouncing}]" :style="tokens"
+    :data-motion="reduced?'reduced':prefs.motion===1?'subtle':'spring'">
     <view v-if="prefs.style===2" class="wall" :class="{heroWall:prefs.crop}" :style="{background:wallpaper,filter:'blur('+prefs.blur+'px)',opacity:1-prefs.scrim/100}"></view>
-    <view class="wrap" :style="{paddingTop:top+'px'}">
+    <view class="wrap" :style="{'--shop-top':top+'px',paddingTop:top+'px'}">
       <view class="shop-header">
         <button v-if="page==='detail'" class="btn square" :aria-label="tr('返回','Back')" @click="back">←</button>
         <view v-else class="mark"><view class="mark-cut"></view></view>
@@ -702,12 +828,13 @@ top.value = uni.getMenuButtonBoundingClientRect().bottom + 4
       <text v-else-if="storage.failed" class="notice">{{ tr('未能保存，请检查本机空间并重试。','Save failed. Check device storage and retry.') }}</text>
       <slot/>
       <view v-if="page!=='detail'" class="tabs">
-        <button v-for="tab in tabs" :key="tab.id" class="btn tab" :class="['tab-'+tab.id,{active:page===tab.id}]" @click="page!==tab.id && go(tab.id)">
+        <button v-for="tab in tabs" :key="tab.id" class="btn tab" tabindex="0" :class="['tab-'+tab.id,{active:page===tab.id}]" @click="page!==tab.id && go(tab.id)">
           <view class="symbol" :class="'icon-'+tab.id"></view>
-          <text>{{ tab.label }}</text><text v-if="tab.id==='cart' && count" class="badge">{{ count>99?'99+':count }}</text>
+          <text>{{ tab.label }}</text><text v-if="tab.id==='cart' && count" class="badge" aria-live="polite">{{ count>99?'99+':count }}</text>
         </button>
       </view>
     </view>
+    <FlyLayer :flight="route" @land="bounce"/>
     <Preferences v-if="open" :top="top" @close="open=false"/>
   </view>
 </template>
@@ -727,16 +854,32 @@ defineProps<{ productId:string; sku?:number }>()
   'src/components/Catalog.vue': `<script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import { tr } from '../appearance'
-import { products, money } from '../shop'
+import { products, money, type Product } from '../shop'
 import { categories, category, sales, price, original, stock, flash, countdown } from '../merchandise'
-import { put } from '../commerce'
+import type { Flight } from '../motion'
+import Sheet from './Sheet.vue'
+import ProductOptions from './ProductOptions.vue'
 import { loading, error, load, detail, go, nameOf, description } from '../navigation'
 import ProductArt from './ProductArt.vue'
 defineOptions({ options:{styleIsolation:'shared'} })
 const props=defineProps<{ home?:boolean; category?:string }>()
+defineEmits<{added:[flight:Flight]}>()
+const chosen=ref<Product>()
+const closing=ref(false)
+function closeOptions() {
+  chosen.value=undefined
+  closing.value=false
+}
+function inStock(item:Product) {
+  return [0,1,2,3].some(sku=>stock(item,sku)>0)
+}
 const query=ref('')
 const tab=ref('')
 watch(()=>props.category,value=>{tab.value=value??''},{immediate:true})
+const indicator=computed(()=>({
+  width:100/categories.value.length+'%',
+  transform:'translateX('+100*Math.max(0,categories.value.findIndex(c=>c.id===tab.value))+'%)',
+}))
 const sort=ref(0)
 const sorts=computed(()=>[tr('综合','Default'),tr('销量','Sales'),tr('价格 ↑','Price ↑'),tr('价格 ↓','Price ↓')])
 const found=computed(()=>{
@@ -778,15 +921,16 @@ void load()
     <button v-if="home" class="btn brand more" @click="go('list')">{{ tr('查看全部','View all') }}　→</button>
     <text v-else class="secondary">{{ found.length }} {{ tr('件商品','items') }}</text>
   </view>
-  <view v-if="!home" class="filters">
+  <template v-if="!home">
     <input v-model="query" class="search panel" confirm-type="search" :placeholder="tr('搜索名称或描述','Search by name or description')" />
-    <view class="choices">
-      <button v-for="c in categories" :key="c.id" class="btn pill" :class="{picked:tab===c.id}" :aria-pressed="tab===c.id" @click="tab=c.id">{{ c.label }}</button>
+    <view class="category-strip">
+      <view class="category-indicator" :style="indicator" aria-hidden="true"></view>
+      <button v-for="c in categories" :key="c.id" class="btn category" tabindex="0" :class="{brand:tab===c.id}" :aria-pressed="tab===c.id" @click="tab=c.id">{{ c.label }}</button>
     </view>
-    <view class="choices sorting">
+    <view class="choices sorting filters">
       <button v-for="(label,i) in sorts" :key="label" class="btn sort" :class="{brand:sort===i}" :aria-pressed="sort===i" @click="sort=i">{{ label }}</button>
     </view>
-  </view>
+  </template>
   <view v-if="loading" class="empty">{{ tr('正在加载…','Loading…') }}</view>
   <view v-else-if="error" class="empty">{{ tr('商品加载失败','Could not load products') }}<button class="btn brand" @click="load">{{ tr('重试','Retry') }}</button></view>
   <view v-else-if="!found.length" class="empty panel">{{ tr('暂无匹配商品','No matching products') }}
@@ -805,95 +949,68 @@ void load()
         <view class="inline"><text class="price">{{ money(price(item)) }}</text>
           <text v-if="original(item)>price(item)" class="was">{{ money(original(item)) }}</text>
         </view>
-        <button class="btn plus" :disabled="!stock(item,0)" :aria-label="tr('加入购物车 ','Add to cart ')+nameOf(item)" @click="put(item)">{{ stock(item,0)?'＋':'–' }}</button>
+        <button class="btn plus" :disabled="!inStock(item)" aria-haspopup="dialog" tabindex="0" :aria-label="tr('加入购物车 ','Add to cart ')+nameOf(item)" @click="chosen=item">{{ inStock(item)?'＋':'–' }}</button>
       </view>
     </view>
   </view>
+  <Sheet v-if="chosen" draggable :closing="closing" :title="tr('选择规格','Choose options')" @close="closeOptions">
+    <ProductOptions :item="chosen" sheet @added="$emit('added',$event)" @done="closing=true"/>
+  </Sheet>
 </template>
 `,
   'src/pages/index/index.vue': `<script setup lang="ts">
+import { ref } from 'vue'
+import type { Flight } from '../../motion'
 import StoreShell from '../../components/StoreShell.vue'
 import Catalog from '../../components/Catalog.vue'
+const flight=ref<Flight>()
 </script>
-<template><StoreShell page="index"><Catalog home/></StoreShell></template>
+<template><StoreShell :flight="flight" page="index"><Catalog @added="flight=$event" home/></StoreShell></template>
 `,
   'src/pages/list/index.vue': `<script setup lang="ts">
 import { ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
+import type { Flight } from '../../motion'
 import StoreShell from '../../components/StoreShell.vue'
 import Catalog from '../../components/Catalog.vue'
 const category=ref('')
 onLoad(query=>{category.value=String(query?.category??'')})
+const flight=ref<Flight>()
 </script>
-<template><StoreShell page="list"><Catalog :category="category"/></StoreShell></template>
+<template><StoreShell :flight="flight" page="list"><Catalog @added="flight=$event" :category="category"/></StoreShell></template>
 `,
   'src/pages/detail/index.vue': `<script setup lang="ts">
-import { computed, ref, watch } from 'vue'
+import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
+import type { Flight } from '../../motion'
 import StoreShell from '../../components/StoreShell.vue'
-import ProductArt from '../../components/ProductArt.vue'
-import Stepper from '../../components/Stepper.vue'
-import { products, money } from '../../shop'
-import { features, skuLabel, price, stock, lineKey, original, sales } from '../../merchandise'
-import { put } from '../../commerce'
-import { load, loading, error, count, nameOf, description, go, buy } from '../../navigation'
+import ProductGallery from '../../components/ProductGallery.vue'
+import ProductOptions from '../../components/ProductOptions.vue'
+import { products } from '../../shop'
+import { features, lineKey } from '../../merchandise'
+import { load, loading, error } from '../../navigation'
 import { tr } from '../../appearance'
 const id=ref('')
 const item=computed(()=>products.find(p=>p.id===id.value))
 const info=computed(()=>item.value && features(item.value))
-const color=ref(0)
-const size=ref(0)
-const sku=computed(()=>color.value*2+size.value)
-const qty=ref(1)
-const remaining=computed(()=>item.value?stock(item.value,sku.value):0)
-watch(remaining,n=>{qty.value=Math.min(qty.value,n)||1})
+const sku=ref(0)
 onLoad(query=>{ id.value=String(query?.id??''); void load() })
+const flight=ref<Flight>()
 </script>
 <template>
-  <StoreShell page="detail">
+  <StoreShell :flight="flight" page="detail">
     <view v-if="loading" class="empty">{{ tr('正在加载…','Loading…') }}</view>
     <view v-else-if="error" class="empty">{{ tr('商品加载失败','Could not load products') }}<button class="btn brand" @click="load">{{ tr('重试','Retry') }}</button></view>
     <view v-else-if="item && info" class="stack">
       <view class="panel detail">
-        <ProductArt :product-id="item.id" :sku="sku"/>
-        <view class="detail-copy">
-          <view class="stack tight">
-            <view class="between"><text class="heading">{{ nameOf(item) }}</text><text class="secondary">{{ tr('已售 ','Sold ') }}{{ sales(item) }}</text></view>
-            <text class="secondary">{{ description(item) }}</text>
-            <view class="inline"><text class="heading brand">{{ money(price(item,sku)) }}</text>
-              <text v-if="original(item,sku)>price(item,sku)" class="was">{{ money(original(item,sku)) }}</text>
-            </view>
-          </view>
-          <view class="stack tight">
-            <text class="label">{{ tr('颜色','Color') }}</text>
-            <view class="choices">
-              <button v-for="(option,i) in info.colors" :key="option" class="btn pill" :class="{picked:i===color}" :aria-pressed="i===color" @click="color=i">{{ option }}</button>
-            </view>
-          </view>
-          <view class="stack tight">
-            <text class="label">{{ tr('规格','Size') }}</text>
-            <view class="choices">
-              <button v-for="(option,i) in info.sizes" :key="option" class="btn pill" :class="{picked:i===size}" :aria-pressed="i===size" @click="size=i">{{ option }}</button>
-            </view>
-          </view>
-          <view class="between">
-            <view><text class="label">{{ skuLabel(item,sku) }}</text>
-              <text class="secondary">{{ remaining?tr('库存 ','In stock: ')+remaining:tr('已售罄','Sold out') }}</text>
-            </view>
-            <Stepper :max="remaining" :qty="qty" @change="qty=$event"/>
-          </view>
-          <view class="choices">
-            <button class="btn soft" :disabled="!remaining" @click="put(item,sku,qty)">{{ tr('加入购物车','Add to cart') }}</button>
-            <button class="btn primary" :disabled="!remaining" @click="buy(lineKey(item.id,sku),qty)">{{ tr('立即购买','Buy now') }}</button>
-          </view>
-          <button class="btn brand" @click="go('cart')">{{ tr('查看购物车','View cart') }} ({{ count }})　→</button>
-        </view>
+        <ProductGallery :product-id="item.id" :sku="sku"/>
+        <ProductOptions :item="item" @change="sku=$event" @added="flight=$event"/>
       </view>
       <view class="panel block stack">
         <text class="heading">{{ tr('商品亮点','Highlights') }}</text>
         <view class="inline"><text v-for="point in info.highlights" :key="point" class="tag">{{ point }}</text></view>
         <view class="between ruled"><text class="secondary">{{ tr('材质','Material') }}</text>{{ info.material }}</view>
-        <view class="between ruled"><text class="secondary">{{ tr('尺寸 / 容量','Size / capacity') }}</text>{{ info.sizes[size] }}</view>
+        <view class="between ruled"><text class="secondary">{{ tr('尺寸 / 容量','Size / capacity') }}</text>{{ info.sizes[sku%2] }}</view>
         <view class="between ruled"><text class="secondary">{{ tr('商品编号','SKU') }}</text>{{ lineKey(item.id,sku) }}</view>
       </view>
       <view class="panel block stack">
@@ -914,17 +1031,16 @@ onLoad(query=>{ id.value=String(query?.id??''); void load() })
 import { computed, ref } from 'vue'
 import { onLoad } from '@dcloudio/uni-app'
 import StoreShell from '../../components/StoreShell.vue'
-import ProductArt from '../../components/ProductArt.vue'
+import CartRow from '../../components/CartRow.vue'
 import AddressBook from '../../components/AddressBook.vue'
 import LineItems from '../../components/LineItems.vue'
 import Receipt from '../../components/Receipt.vue'
-import Stepper from '../../components/Stepper.vue'
-import { cart, state, commit, quantity, money } from '../../shop'
-import { rows, selected, toggle, quote, line, available, placeOrder, toast } from '../../commerce'
-import { skuLabel, stock } from '../../merchandise'
-import { load, loading, error, count, detail, nameOf, go, back } from '../../navigation'
+import { cart, state, commit, money } from '../../shop'
+import { rows, selected, quote, line, available, placeOrder, toast } from '../../commerce'
+import { load, loading, error, count, go, back } from '../../navigation'
 import { tr } from '../../appearance'
 
+const activeRow=ref('')
 const checkout=ref(false)
 const direct=ref('')
 const qty=ref(1)
@@ -962,7 +1078,7 @@ function chooseAddress(id:string) { addressId.value=id; choosing.value=false }
 function toTop() { uni.pageScrollTo({scrollTop:0,duration:0}) }
 function toggleAll() { commit({unchecked:all.value?rows.value.map(l=>l.key):[]}) }
 function submit() {
-  if (!checkout.value) { checkout.value=true; toTop(); return }
+  if (!checkout.value) { activeRow.value=''; checkout.value=true; toTop(); return }
   if (busy.value || !ready.value) return
   if (!address.value) { choosing.value=true; toTop(); return }
   busy.value=true
@@ -995,29 +1111,8 @@ function leave() {
       <AddressBook v-else-if="choosing" choosing :current="address?.id" @choose="chooseAddress"/>
       <template v-else>
         <template v-if="!checkout">
-          <view v-for="l in rows" :key="l.key" class="panel block stack">
-            <view class="basket-item">
-              <button class="btn check-label" role="checkbox" :aria-label="nameOf(l.item)+' '+skuLabel(l.item,l.sku)" :aria-checked="!state.unchecked.includes(l.key)" @click="toggle(l.key)">
-                <text class="tick" :class="{checked:!state.unchecked.includes(l.key)}">{{ state.unchecked.includes(l.key)?'':'✓' }}</text>
-              </button>
-              <button class="btn thumb" :aria-label="nameOf(l.item)" @click="detail(l.item.id)"><ProductArt :product-id="l.item.id" :sku="l.sku"/></button>
-              <view class="summary stack tight">
-                <text class="item-name">{{ nameOf(l.item) }}</text>
-                <text class="secondary">{{ skuLabel(l.item,l.sku) }}</text>
-                <text class="price">{{ money(l.price) }}</text>
-              </view>
-            </view>
-            <view class="between ruled">
-              <button class="btn small" @click="quantity(l.key,0)">{{ tr('删除','Delete') }}</button>
-              <text class="secondary">{{ tr('库存 ','Stock ')+stock(l.item,l.sku) }}</text>
-              <Stepper :qty="l.qty" :max="stock(l.item,l.sku)" @change="quantity(l.key,$event)"/>
-            </view>
-            <text v-if="!available(l)" class="notice">{{ tr('库存不足，请调整数量或移除商品。','Insufficient stock. Change quantity or remove item.') }}</text>
-          </view>
-          <view v-for="key in missing" :key="key" class="between panel block">
-            <text>{{ key }} · {{ tr('已下架','Unavailable') }}</text>
-            <button class="btn brand" @click="quantity(key,0)">{{ tr('删除','Delete') }}</button>
-          </view>
+          <CartRow v-for="l in rows" :key="l.key" :row-key="l.key" :line="l" :active="activeRow===l.key" @activate="activeRow=$event"/>
+          <CartRow v-for="key in missing" :key="key" :row-key="key" :active="activeRow===key" @activate="activeRow=$event"/>
         </template>
         <template v-else-if="items.length">
           <button class="btn panel block address" @click="choosing=true;toTop()">
@@ -1335,11 +1430,18 @@ onBeforeUnmount(() => {
   </view>
 </template>
 `,
-  'src/store.css': `.store {
+  'src/store.css': `page,.store { -webkit-tap-highlight-color:transparent; -webkit-text-size-adjust:100% }
+/* #ifdef H5 */
+a { touch-action:manipulation; user-select:none; -webkit-user-select:none }
+/* #endif */
+button,[role="button"],.btn,.tab,.pill,.menu-trigger,.menu-item {
+  touch-action:manipulation; user-select:none; -webkit-user-select:none
+}
+.store {
   --paper:#f8f9fd; --ink:#1b1b39; --muted:#61637a; --solid:#fff; --line:rgba(39,33,80,.12);
   --panel:var(--solid); --shadow:0 7px 20px -12px rgba(27,23,67,.23);
-  --ease:cubic-bezier(0.22,1,0.36,1); --motion:var(--speed) var(--ease);
-  min-height:100vh; position:relative; font:calc(16px * var(--unit))/1.5 system-ui,-apple-system,'PingFang SC',sans-serif;
+  --ease:cubic-bezier(0.22,1,0.36,1); --motion:var(--speed) var(--ease); --press:140ms cubic-bezier(0.23,1,0.32,1);
+  min-height:100vh; min-height:100dvh; position:relative; font:calc(16px * var(--unit))/1.5 system-ui,-apple-system,'PingFang SC',sans-serif;
   color:var(--ink); background:var(--paper); overflow-wrap:anywhere;
 }
 .dark { --paper:#0b0f1a; --ink:#f3f3ff; --muted:#abb3c8; --solid:#161c2e; --line:rgba(190,204,238,.18) }
@@ -1348,10 +1450,10 @@ onBeforeUnmount(() => {
 .surface-0 { --shadow:none }
 .wall { position:fixed; inset:-25px; pointer-events:none }
 .heroWall { bottom:auto; height:540px; mask-image:linear-gradient(black 24%,transparent) }
-.wrap { position:relative; max-width:var(--max); margin:auto; padding:0 var(--space) calc(100px + env(safe-area-inset-bottom)); box-sizing:border-box }
-.btn { display:flex; align-items:center; justify-content:center; margin:0; border:none; padding:0; min-height:42px; line-height:1.4; font:inherit; color:inherit; background:transparent; border-radius:var(--radius); cursor:pointer; transition:transform var(--motion),background-color var(--motion) }
+.wrap { position:relative; max-width:var(--max); margin:auto; padding:0 var(--space) calc(100px + env(safe-area-inset-bottom, 0px)); box-sizing:border-box }
+.btn { display:flex; align-items:center; justify-content:center; margin:0; border:none; padding:0; min-height:42px; line-height:1.4; font:inherit; color:inherit; background:transparent; border-radius:var(--radius); cursor:pointer; transition:transform var(--press),background-color var(--motion) }
 .btn::after { border:0 }
-.btn:active { transform:scale(.96) }
+.btn:active,.btn.button-hover,.menu-trigger:active,.menu-item:active { transform:scale(.97) }
 .btn:focus-visible,.menu-trigger:focus-visible,.search:focus-within { outline:2px solid var(--brand); outline-offset:2px }
 .shop-header,.section,.buy-row,.pref-row,.basket-item,.stepper { display:flex; align-items:center; gap:10px }
 .shop-header { min-height:74px; gap:8px }
@@ -1366,7 +1468,7 @@ onBeforeUnmount(() => {
 .paint { width:17px; height:16px; border:2px solid currentColor; border-radius:50% 50% 35% 50%; transform:rotate(-24deg); position:relative }
 .paint::before { content:''; position:absolute; width:3px; height:3px; border-radius:50%; background:currentColor; top:5px; left:2px; box-shadow:5px -3px currentColor,10px 0 currentColor }
 .paint::after { content:''; position:absolute; width:8px; height:6px; border:2px solid currentColor; border-bottom:0; border-right:0; border-radius:7px 0 0; background:var(--solid); bottom:-2px; right:-2px }
-.tabs { display:flex; position:fixed; z-index:3; bottom:0; left:0; right:0; justify-content:center; background:var(--solid); border-top:1px solid var(--line); padding:9px 0 calc(8px + env(safe-area-inset-bottom)) }
+.tabs { display:flex; position:fixed; z-index:3; bottom:0; left:0; right:0; justify-content:center; background:var(--solid); border-top:1px solid var(--line); padding:9px 0 calc(8px + env(safe-area-inset-bottom, 0px)) }
 .tab { flex:1; max-width:180px; color:var(--muted); font-size:.75em; gap:5px; flex-direction:column; position:relative; padding:5px 0 0 }
 .active,.brand,.price,.eyebrow { color:var(--brand); font-weight:650 }
 .badge { position:absolute; top:0; left:55%; font-size:11px; color:white; background:var(--brand); min-width:17px; line-height:17px; border-radius:12px }
@@ -1430,6 +1532,9 @@ onBeforeUnmount(() => {
 .detail-copy { display:flex; flex-direction:column; gap:var(--space); margin-top:var(--space) }
 .detail-copy,.empty { padding:1.4em }
 .detail-copy { margin:0 }
+@media(max-width:719px) {
+  .detail-copy { padding-top:0; gap:calc(var(--space) * .64) }
+}
 .empty { text-align:center }
 .basket-item { flex-wrap:wrap }
 .thumb { flex:none; width:74px; border-radius:var(--radius) }
@@ -1459,9 +1564,9 @@ onBeforeUnmount(() => {
 
 }
 .shade { position:fixed; inset:0; z-index:10; background:rgba(14,13,33,.34); display:flex; justify-content:flex-end }
-.drawer { width:400px; max-width:100%; height:100vh; background:var(--solid); animation:arrive var(--motion); overscroll-behavior:contain }
+.drawer { width:400px; max-width:100%; height:100vh; height:100dvh; background:var(--solid); animation:arrive var(--motion); overscroll-behavior:contain }
 @keyframes arrive { from { transform:translateX(100%) } to { transform:translateX(0) } }
-.pref-body { padding:18px 22px calc(36px + env(safe-area-inset-bottom)); font-size:.91em }
+.pref-body { padding:18px 22px calc(36px + env(safe-area-inset-bottom, 0px)); font-size:.91em }
 .pref-row { justify-content:space-between }
 .close { flex:none }
 .control { margin-top:23px }
@@ -1496,8 +1601,8 @@ onBeforeUnmount(() => {
 .menu-dismiss { position:fixed; inset:0; z-index:1 }
 .menu-trigger,.menu-item { display:flex; align-items:center; justify-content:space-between; cursor:pointer; padding:0 14px }
 .menu-trigger,.menu-list { background:var(--panel); border:1px solid var(--line); border-radius:var(--radius); z-index:2 }
-.menu-trigger { position:relative; min-height:44px; transition:border-color var(--duration) var(--ease) }
-.menu-trigger:hover,.expanded .menu-trigger { border-color:var(--brand) }
+.menu-trigger { position:relative; min-height:44px; transition:transform var(--press),border-color var(--duration) var(--ease) }
+.expanded .menu-trigger { border-color:var(--brand) }
 .menu-chevron,.menu-check { flex:none; width:7px; height:7px; border:solid currentColor; border-width:0 2px 2px 0; transform:translateY(-2px) rotate(45deg) }
 .menu-chevron { color:var(--muted); transition:transform var(--duration) var(--ease) }
 .expanded .menu-chevron { color:var(--brand); transform:translateY(2px) rotate(225deg) }
@@ -1510,9 +1615,13 @@ onBeforeUnmount(() => {
 .above .menu-list { top:auto; bottom:calc(100% + 6px); transform-origin:bottom; transform:translateY(5px) scale(.98) }
 .expanded .menu-list { visibility:visible; opacity:1; pointer-events:auto; transform:none; transition-delay:0s }
 .surface-2 .menu-list,.style-2 .menu-list { backdrop-filter:blur(20px) }
-.menu-item { height:44px; border-radius:calc(var(--radius) * .7) }
+.menu-item { transition:transform var(--press); height:44px; border-radius:calc(var(--radius) * .7) }
 .menu-item.selected { color:var(--brand); font-weight:650; background:var(--tint) }
-.menu-item.highlighted:not(.selected),.menu-item:hover { background:var(--glow) }
+.menu-item.highlighted:not(.selected) { background:var(--glow) }
+@media (hover: hover) and (pointer: fine) {
+  .menu-trigger:hover { border-color:var(--brand) }
+  .menu-item:hover { background:var(--glow) }
+}
 .pref-row .search { margin:0 }
 .upload { margin:8px 0 }
 /* 商品入口、价格与限时活动 */
@@ -1522,7 +1631,7 @@ onBeforeUnmount(() => {
 .between { justify-content:space-between }
 .inline { gap:6px }
 .btn[disabled] { opacity:.65; cursor:default; color:var(--muted); background:var(--tint); box-shadow:none }
-.btn[disabled]:active { transform:none }
+.btn[disabled]:active,.btn[disabled].button-hover { transform:none }
 .quick-grid { justify-content:space-around }
 .shortcut,.entry { flex:1; flex-direction:column; gap:6px; font-weight:600; font-size:.82em; padding:4px 0 }
 .shortcut-icon { width:44px; height:44px; display:flex; align-items:center; justify-content:center; border-radius:16px; background:linear-gradient(135deg,var(--panel),var(--tint)); color:var(--brand); border:1px solid var(--line); box-shadow:var(--shadow) }
@@ -1582,12 +1691,52 @@ onBeforeUnmount(() => {
 .member .eyebrow { margin-bottom:0 }
 .entries { gap:6px }
 .entry { min-width:58px; padding:12px 3px; background:var(--tint); font-size:.79em }
-.cover { align-items:flex-end; justify-content:center; z-index:12 }
-.sheet { width:100%; max-width:560px; box-sizing:border-box; padding:var(--space) var(--space) calc(16px + env(safe-area-inset-bottom)); border-radius:22px 22px 0 0; background:var(--solid); animation:rise var(--motion) }
-.sheet-body { max-height:60vh; overscroll-behavior:contain }
+.cover { background:transparent; align-items:flex-end; justify-content:center; z-index:12 }
+.sheet { width:100%; max-width:560px; box-sizing:border-box; padding:var(--space) var(--space) calc(16px + env(safe-area-inset-bottom, 0px)); border-radius:22px 22px 0 0; background:var(--solid); position:relative; transition:transform var(--motion) }
+.sheet-body { max-height:60vh; max-height:min(70dvh,calc(100dvh - 154px - env(safe-area-inset-bottom, 0px))); overscroll-behavior:contain }
 .form { padding:12px 4px 4px }
 .form .search { margin:0; flex:none }
-@keyframes rise { from { transform:translateY(100%) } to { transform:translateY(0) } }
+.sheet-backdrop { position:absolute; inset:0; background:rgba(14,13,33,.42); transition:opacity var(--motion) }
+.cover.dragging .sheet,.cover.dragging .sheet-backdrop { transition:none }
+.cover.leaving .sheet { pointer-events:none }
+.sheet.draggable { padding-top:0 }
+.sheet-grip { display:flex; height:38px; align-items:center; justify-content:center; cursor:grab; touch-action:none }
+.grip-bar { width:42px; height:5px; border-radius:8px; background:var(--muted); opacity:.36 }
+.sku-options { padding:10px 4px 5px }
+.sku-header { display:flex; align-items:center; gap:14px }
+.sku-title { flex:1 }
+.sku-number { display:inline-block; font-variant-numeric:tabular-nums; transition:transform var(--motion),opacity var(--motion) }
+.sku-refresh { transform:translateY(3px); opacity:.62; transition:none }
+.view-cart { gap:6px }
+.cart-count { display:inline-block; font-variant-numeric:tabular-nums }
+.category-strip {
+  position:sticky; top:var(--shop-top,0px); z-index:2; display:flex; padding:4px 0;
+  background:var(--solid); border:1px solid var(--line); border-radius:var(--radius); box-shadow:var(--shadow)
+}
+.category { flex:1; min-width:0; font-size:.9em; font-weight:650 }
+.category-indicator { position:absolute; left:0; top:4px; bottom:4px; pointer-events:none; transition:transform var(--motion) }
+.category-indicator::before { content:''; position:absolute; inset:0 4px; background:var(--tint); border-radius:calc(var(--radius) * .8) }
+.category-indicator::after { content:''; position:absolute; bottom:0; left:34%; width:32%; height:3px; background:var(--brand); border-radius:4px }
+.fly-layer { position:fixed; inset:0; overflow:hidden; z-index:20; pointer-events:none }
+.fly-dot { position:absolute; animation:fly-cart 320ms linear both }
+.fly-core {
+  width:16px; height:16px; box-sizing:border-box; border-radius:50%; background:var(--brand);
+  border:2px solid var(--solid); box-shadow:0 3px 12px var(--brand);
+  animation:fly-arc 160ms cubic-bezier(.33333,.66667,.66667,1) 2 alternate both
+}
+@keyframes fly-cart {
+  from { transform:translate3d(0,0,0) }
+  to { transform:translate3d(var(--dx),var(--dy),0) }
+}
+@keyframes fly-arc {
+  from { transform:translate3d(0,0,0) }
+  to { transform:translate3d(0,var(--lift),0) }
+}
+.bouncing .badge,.bouncing .cart-count { animation:cart-bounce 180ms var(--ease) }
+@keyframes cart-bounce {
+  0%,100% { transform:scale(1) }
+  45% { transform:scale(1.25) }
+}
 @media(max-width:380px) {
   .deal { gap:8px; padding:10px; grid-template-columns:auto minmax(0,1fr) 48px; font-size:.9em }
   .deal-copy { padding-left:8px }
@@ -1605,10 +1754,459 @@ onBeforeUnmount(() => {
   .sheet { border-radius:22px; margin-bottom:6vh }
   .detail-copy { padding:1.6em }
 }
-@media(prefers-reduced-motion:reduce) {
-  .store { --motion:0ms linear }
-  .select-menu { --duration:0ms }
-  .btn:active { transform:none }
+@media (pointer: coarse) {
+  .search,.search.note,input,textarea { font-size:16px }
 }
+.store[data-motion="reduced"] { --motion:0ms linear; --press:0ms linear }
+[data-motion="reduced"] .btn:active,[data-motion="reduced"] .btn.button-hover,
+[data-motion="reduced"] .menu-trigger:active,[data-motion="reduced"] .menu-item:active { transform:none; opacity:.78 }
+[data-motion="reduced"] .fly-layer { display:none }
+[data-motion="reduced"] .badge,[data-motion="reduced"] .cart-count { animation:none }
+[data-motion="reduced"] .sku-refresh { transform:none; opacity:1 }
+@media (prefers-reduced-motion: reduce) {
+  .store { --motion:0ms linear; --press:0ms linear }
+  .select-menu { --duration:0ms }
+  .btn:active,.btn.button-hover,.menu-trigger:active,.menu-item:active { transform:none; opacity:.78 }
+  .fly-layer { display:none }
+  .bouncing .badge,.bouncing .cart-count { animation:none }
+  .sku-refresh { transform:none; opacity:1 }
+}
+`,
+  'src/components/CartRow.vue': `<script setup lang="ts">
+import { computed, nextTick, onMounted, onUnmounted, ref, watch } from 'vue'
+import { state, quantity, money, type Line } from '../shop'
+import { toggle, available } from '../commerce'
+import { skuLabel, stock } from '../merchandise'
+import { detail, nameOf } from '../navigation'
+import { tr } from '../appearance'
+import ProductArt from './ProductArt.vue'
+import Stepper from './Stepper.vue'
+
+// #ifdef H5
+import { bindMouseDrag } from '../motion'
+// #endif
+defineOptions({ options:{styleIsolation:'shared'} })
+const props=defineProps<{ rowKey:string; line?:Line; active:boolean }>()
+const emit=defineEmits<{ activate:[key:string] }>()
+const label=computed(()=>props.line ? nameOf(props.line.item)+' '+skuLabel(props.line.item,props.line.sku)
+  : props.rowKey+' · '+tr('已下架','Unavailable'))
+const checked=computed(()=>!state.unchecked.includes(props.rowKey))
+const open=ref(false)
+const confirming=ref(false)
+watch(()=>props.active,active=>{
+  if (!active) { open.value=false; confirming.value=false }
+})
+
+// 横向位移达到阈值后才接管手势。纵向移动始终交由页面滚动。
+const width=96
+const drag=ref<number|null>(null)
+const offset=computed(()=>drag.value??(open.value?-width:0))
+type Point={ clientX:number; clientY:number }
+let start:Point|undefined
+let moved=false
+function begin(point:Point) {
+  moved=false
+  start=point
+  if (!props.active) emit('activate',props.rowKey)
+}
+function move(point:Point) {
+  if (!start) return
+  const dx=point.clientX-start.clientX
+  const dy=point.clientY-start.clientY
+  if (!moved) {
+    if (Math.max(Math.abs(dx),Math.abs(dy))<8) return
+    if (Math.abs(dx)<=Math.abs(dy)) { start=undefined; return }
+    moved=true
+  }
+  drag.value=Math.max(-width,Math.min(0,dx-(open.value?width:0)))
+}
+function finish(cancelled=false) {
+  if (drag.value!==null && !cancelled) open.value=drag.value < -width/2
+  drag.value=null
+  start=undefined
+}
+function touchStart(event:TouchEvent) {
+  if (event.touches.length===1) begin(event.touches[0]!)
+  else finish(true)
+}
+function touchMove(event:TouchEvent) {
+  if (event.touches.length===1) move(event.touches[0]!)
+  else finish(true)
+}
+
+// H5 的鼠标拖动和触屏使用同一方向锁，拖动后拦截浏览器合成的点击。
+// #ifdef H5
+let track:HTMLElement|null
+let row:HTMLElement|null
+let unbind:(()=>void)|undefined
+function escape(event:KeyboardEvent) {
+  if (event.key==='Escape' && (confirming.value || open.value)) cancel()
+}
+function blockClick(event:MouseEvent) {
+  if (moved && event.detail) { event.preventDefault(); event.stopImmediatePropagation() }
+}
+onMounted(()=>{
+  track=document.getElementById('track-'+props.rowKey)
+  row=track?.closest('.cart-row')??null
+  row?.addEventListener('keydown',escape)
+  if (track) unbind=bindMouseDrag(track,begin,move,finish)
+  track?.addEventListener('click',blockClick,true)
+})
+onUnmounted(()=>{
+  unbind?.()
+  row?.removeEventListener('keydown',escape)
+  track?.removeEventListener('click',blockClick,true)
+})
+// #endif
+
+function ask() {
+  emit('activate',props.rowKey)
+  confirming.value=true
+  // #ifdef H5
+  nextTick(()=>document.getElementById('confirm-'+props.rowKey)?.focus({preventScroll:true}))
+  // #endif
+}
+function cancel() {
+  confirming.value=false
+  open.value=false
+  emit('activate','')
+  // #ifdef H5
+  nextTick(()=>document.getElementById('delete-'+props.rowKey)?.focus({preventScroll:true}))
+  // #endif
+}
+function remove() {
+  if (confirming.value && quantity(props.rowKey,0)) emit('activate','')
+}
+</script>
+<template>
+  <view class="panel cart-row">
+    <view :id="'track-'+rowKey" class="cart-track block stack" :class="{dragging:drag!==null,masked:confirming}"
+      :style="{transform:'translate3d('+offset+'px,0,0)'}"
+      @touchstart="touchStart" @touchmove="touchMove" @touchend="finish()" @touchcancel="finish(true)">
+      <view v-if="line" class="basket-item">
+        <button class="btn check-label" role="checkbox" :aria-label="label" :aria-checked="checked" @click="toggle(rowKey)">
+          <text class="tick" :class="{checked}">{{ checked?'✓':'' }}</text>
+        </button>
+        <button class="btn thumb" :aria-label="nameOf(line.item)" @click="detail(line.item.id)"><ProductArt :product-id="line.item.id" :sku="line.sku"/></button>
+        <view class="summary stack tight">
+          <text class="item-name">{{ nameOf(line.item) }}</text>
+          <text class="secondary">{{ skuLabel(line.item,line.sku) }}</text>
+          <text class="price">{{ money(line.price) }}</text>
+        </view>
+      </view>
+      <view class="between" :class="{ruled:!!line}">
+        <text v-if="!line">{{ label }}</text>
+        <button :id="'delete-'+rowKey" class="btn small cart-delete" role="button" :tabindex="open?-1:0"
+          :aria-hidden="open" :aria-label="tr('删除 ','Delete ')+label" @click="ask">{{ tr('删除','Delete') }}</button>
+        <template v-if="line">
+          <text class="secondary">{{ tr('库存 ','Stock ')+stock(line.item,line.sku) }}</text>
+          <Stepper :qty="line.qty" :max="stock(line.item,line.sku)" @change="quantity(rowKey,$event)"/>
+        </template>
+      </view>
+      <text v-if="line && !available(line)" class="notice">{{ tr('库存不足，请调整数量或移除商品。','Insufficient stock. Change quantity or remove item.') }}</text>
+      <button class="btn swipe-delete" role="button" :style="{width:width+'px'}" :tabindex="open?0:-1"
+        :aria-hidden="!open" :aria-label="tr('删除 ','Delete ')+label" @click="ask">{{ tr('删除','Delete') }}</button>
+    </view>
+    <view v-if="confirming" class="cart-prompt stack tight" role="group" :aria-label="label">
+      <text class="label">{{ label }}</text>
+      <view class="inline">
+        <button class="btn small" role="button" tabindex="0" @click="cancel">{{ tr('取消','Cancel') }}</button>
+        <button :id="'confirm-'+rowKey" class="btn small cart-confirm" role="button" tabindex="0"
+          :aria-label="tr('确认删除 ','Confirm delete ')+label" @click="remove">{{ tr('确认删除','Confirm delete') }}</button>
+      </view>
+    </view>
+  </view>
+</template>
+<style>
+.cart-row { display:grid; grid-template-columns:minmax(0,1fr) }
+.cart-track,.cart-prompt { grid-area:1/1 }
+.cart-track { position:relative; touch-action:pan-y pinch-zoom; transition:transform var(--motion) }
+.cart-track.dragging { transition:none; cursor:grabbing }
+.cart-track.masked { visibility:hidden }
+.swipe-delete,.cart-confirm { background:#b4233d; color:white; font-weight:650 }
+.swipe-delete { position:absolute; left:100%; top:0; height:100%; border-radius:0 }
+.swipe-delete:focus-visible { outline:2px solid white; outline-offset:-5px }
+.cart-prompt { align-items:center; justify-content:center; padding:12px; text-align:center }
+</style>
+`,
+  'src/components/FlyLayer.vue': `<script setup lang="ts">
+import { onUnmounted, ref, watch } from 'vue'
+import { reduced } from '../appearance'
+import type { Flight, Point } from '../motion'
+defineOptions({ options:{styleIsolation:'shared'} })
+const props=defineProps<{ flight?:Flight }>()
+const emit=defineEmits<{ land:[] }>()
+const dots=ref<{id:number; style:Record<string,string>}[]>([])
+let serial=0
+const timers=new Map<number,ReturnType<typeof setTimeout>>()
+function clear() {
+  timers.forEach(timer=>clearTimeout(timer))
+  timers.clear()
+  dots.value=[]
+}
+function land(id:number) {
+  if (!timers.has(id)) return
+  clearTimeout(timers.get(id))
+  timers.delete(id)
+  dots.value=dots.value.filter(dot=>dot.id!==id)
+  if (!reduced.value) emit('land')
+}
+function launch(from:Point,to:Point) {
+  const id=++serial
+  const dx=to.x-from.x, dy=to.y-from.y
+  // 外层匀速移动，内层沿竖轴做两段反向的二次缓动，叠加为抛物线。
+  const arc=Math.min(114,from.y*.7,54+Math.abs(dx)*.22)
+  dots.value.push({id,style:{
+    left:from.x-8+'px',top:from.y-8+'px','--dx':dx+'px','--dy':dy+'px','--lift':-arc+'px',
+  }})
+  // 部分小程序切到后台可能丢失 animationend。
+  timers.set(id,setTimeout(()=>land(id),420))
+}
+watch(()=>props.flight,f=>{ if (f?.to && !reduced.value) launch(f.from,f.to) })
+watch(reduced,value=>{ if (value) clear() })
+onUnmounted(clear)
+</script>
+<template>
+  <view v-if="dots.length" class="fly-layer" aria-hidden="true">
+    <view v-for="dot in dots" :key="dot.id" class="fly-dot" :style="dot.style" @animationend="land(dot.id)">
+      <view class="fly-core"></view>
+    </view>
+  </view>
+</template>
+`,
+  'src/components/ProductGallery.vue': `<script setup lang="ts">
+import { computed, ref, onMounted, onUnmounted, shallowRef, watch, type ComponentPublicInstance } from 'vue'
+import { reduced, tr } from '../appearance'
+import ProductArt from './ProductArt.vue'
+defineOptions({ options:{styleIsolation:'shared'} })
+defineProps<{ productId:string; sku:number }>()
+const labels=computed(()=>[tr('商品全图','Full view'),tr('局部细节','Close-up'),tr('配色对比','Color comparison')])
+const current=ref(0)
+
+// #ifdef H5
+const track=shallowRef<ComponentPublicInstance | HTMLElement>()
+// uni-view 的组件事件与原生滚动事件不同，直接监听实际吸附容器。
+let viewport:HTMLElement|undefined
+onMounted(()=>{
+  viewport=track.value instanceof HTMLElement ? track.value : track.value?.$el
+  viewport?.addEventListener('scroll',readSlide,{passive:true})
+})
+onUnmounted(()=>viewport?.removeEventListener('scroll',readSlide))
+function readSlide(event:Event) {
+  const el=event.currentTarget as HTMLElement
+  if (!el.clientWidth) return
+  // iOS 边缘回弹时 scrollLeft 可能越界。
+  current.value=Math.max(0,Math.min(labels.value.length-1,Math.round(el.scrollLeft/el.clientWidth)))
+}
+watch(reduced,instant=>{ if (instant) show(current.value) })
+// #endif
+function show(index:number) {
+  // #ifdef H5
+  const el=viewport
+  if (el) {
+    const left=index*el.clientWidth
+    if (reduced.value || !el.scrollTo) el.scrollLeft=left
+    else el.scrollTo({left,behavior:'smooth'})
+  }
+  // #endif
+  // #ifndef H5
+  current.value=index
+  // #endif
+}
+</script>
+<template>
+  <view class="gallery">
+    <view class="gallery-stage">
+      <!-- #ifdef H5 -->
+      <view ref="track" class="gallery-track">
+        <view v-for="(label,i) in labels" :key="i" class="gallery-frame" :class="'gallery-view-'+i" role="img" :aria-label="label">
+          <ProductArt :product-id="productId" :sku="sku"/>
+          <view v-if="i===2" class="gallery-alt"><ProductArt :product-id="productId" :sku="(sku+2)%4"/></view>
+        </view>
+      </view>
+      <!-- #endif -->
+      <!-- #ifndef H5 -->
+      <swiper class="gallery-swiper" :current="current" :duration="reduced?0:260" @change="current=$event.detail.current">
+        <swiper-item v-for="(label,i) in labels" :key="i">
+          <view class="gallery-frame" :class="'gallery-view-'+i" role="img" :aria-label="label">
+            <ProductArt :product-id="productId" :sku="sku"/>
+            <view v-if="i===2" class="gallery-alt"><ProductArt :product-id="productId" :sku="(sku+2)%4"/></view>
+          </view>
+        </swiper-item>
+      </swiper>
+      <!-- #endif -->
+    </view>
+    <view class="gallery-dots">
+      <button v-for="(label,i) in labels" :key="i" class="btn gallery-dot" :class="{active:current===i}"
+        :aria-label="label" :aria-pressed="current===i" tabindex="0" @click="show(i)">
+        <view class="gallery-mark"></view>
+      </button>
+    </view>
+  </view>
+</template>
+<style>
+.gallery { min-width:0; width:100% }
+.gallery-stage { position:relative; aspect-ratio:1.16; overflow:hidden }
+.gallery-track,.gallery-swiper { position:absolute; inset:0; width:100%; height:100% }
+/* #ifdef H5 */
+.gallery-track {
+  display:flex; overflow-x:auto; overflow-y:hidden; overscroll-behavior-x:contain;
+  scroll-snap-type:x mandatory; scrollbar-width:none;
+}
+.gallery-track::-webkit-scrollbar { display:none }
+/* #endif */
+.gallery-frame { position:relative; width:100%; height:100%; flex:none; overflow:hidden; scroll-snap-align:center }
+.gallery-view-1 .art { transform:scale(1.84) rotate(-9deg) }
+.gallery-view-2 { background:linear-gradient(145deg,var(--glow),var(--paper) 58%,var(--tint)) }
+.gallery-view-2 .art { background:none; transform:translate(-17%,5%) scale(.76); z-index:1 }
+.gallery-alt { position:absolute; inset:0 }
+.gallery-alt .art { transform:translate(19%,-6%) scale(.71); z-index:0 }
+.gallery-dots { display:flex; justify-content:center; align-items:center }
+.gallery-dot { width:36px; min-height:38px; flex:none }
+.gallery-mark { height:7px; width:7px; border-radius:7px; background:var(--muted); opacity:.4;
+  transition:width var(--motion),opacity var(--motion),background-color var(--motion) }
+.gallery-dot.active .gallery-mark { width:24px; opacity:1; background:var(--brand) }
+</style>
+`,
+  'src/components/ProductOptions.vue': `<script setup lang="ts">
+import { computed, getCurrentInstance, onUnmounted, ref, watch } from 'vue'
+import { reduced, tr } from '../appearance'
+import { cart, money, type Product } from '../shop'
+import { features, skuLabel, price, stock, lineKey, original, sales } from '../merchandise'
+import { put } from '../commerce'
+import { count, nameOf, description, go, buy } from '../navigation'
+import { center, type Flight } from '../motion'
+import ProductArt from './ProductArt.vue'
+import Stepper from './Stepper.vue'
+defineOptions({ options:{styleIsolation:'shared'} })
+const props=defineProps<{item:Product; sheet?:boolean}>()
+const emit=defineEmits<{change:[sku:number]; added:[flight:Flight]; done:[]}>()
+const vm=getCurrentInstance()!.proxy
+const info=computed(()=>features(props.item))
+const color=ref(0)
+const size=ref(0)
+const sku=computed(()=>color.value*2+size.value)
+const qty=ref(1)
+const remaining=computed(()=>stock(props.item,sku.value))
+const key=computed(()=>lineKey(props.item.id,sku.value))
+// 立即购买独立结算，只有加购需要扣除购物车中同款同规格的数量。
+const capacity=computed(()=>Math.max(0,remaining.value-(cart[key.value]??0)))
+const limit=computed(()=>props.sheet?capacity.value:remaining.value)
+watch(limit,n=>{qty.value=Math.min(qty.value,n)||1})
+// 微信端普通节点的 key 不会触发重新挂载，用短暂的起始态重播数字过渡。
+const refreshing=ref(false)
+let refreshTimer:ReturnType<typeof setTimeout>
+watch(sku,value=>{
+  emit('change',value)
+  if (reduced.value) return
+  refreshing.value=true
+  clearTimeout(refreshTimer)
+  refreshTimer=setTimeout(()=>{refreshing.value=false},32)
+})
+onUnmounted(()=>clearTimeout(refreshTimer))
+const done=ref(false)
+async function add() {
+  if (done.value || !put(props.item,sku.value,qty.value)) return
+  if (props.sheet) {
+    done.value=true
+    emit('done')
+  }
+  if (reduced.value) return
+  const [from,to]=await Promise.all([
+    center(vm,'.add-cart'),props.sheet?undefined:center(vm,'.cart-count'),
+  ])
+  if (from && (props.sheet || to) && !reduced.value) emit('added',{from,to})
+}
+</script>
+<template>
+  <view :class="sheet?'stack sku-options':'detail-copy'">
+    <view class="sku-header">
+      <view v-if="sheet" class="thumb"><ProductArt :product-id="item.id" :sku="sku"/></view>
+      <view class="stack tight sku-title">
+        <view class="between"><text class="heading">{{ nameOf(item) }}</text>
+          <text v-if="!sheet" class="secondary">{{ tr('已售 ','Sold ') }}{{ sales(item) }}</text>
+        </view>
+        <text v-if="!sheet" class="secondary">{{ description(item) }}</text>
+        <view class="inline" aria-live="polite">
+          <text class="heading brand sku-number" :class="{'sku-refresh':refreshing}">{{ money(price(item,sku)) }}</text>
+          <text v-if="original(item,sku)>price(item,sku)" class="was">{{ money(original(item,sku)) }}</text>
+        </view>
+      </view>
+    </view>
+    <view class="stack tight">
+      <text class="label">{{ tr('颜色','Color') }}</text>
+      <view class="choices">
+        <button v-for="(option,i) in info.colors" :key="option" class="btn pill" tabindex="0" :class="{picked:i===color}" :aria-pressed="i===color" @click="color=i">{{ option }}</button>
+      </view>
+    </view>
+    <view class="stack tight">
+      <text class="label">{{ tr('规格','Size') }}</text>
+      <view class="choices">
+        <button v-for="(option,i) in info.sizes" :key="option" class="btn pill" tabindex="0" :class="{picked:i===size}" :aria-pressed="i===size" @click="size=i">{{ option }}</button>
+      </view>
+    </view>
+    <view class="between">
+      <view aria-live="polite"><text class="label">{{ skuLabel(item,sku) }}</text>
+        <text class="secondary sku-number" :class="{'sku-refresh':refreshing}">{{ remaining?tr('库存 ','In stock: ')+remaining:tr('已售罄','Sold out') }}</text>
+      </view>
+      <Stepper :max="limit" :qty="qty" @change="qty=$event"/>
+    </view>
+    <view class="choices">
+      <button class="btn add-cart" tabindex="0" :class="sheet?'primary submit':'soft'" :disabled="done || qty>capacity" @click="add">
+        {{ remaining && qty>capacity && !done?tr('超出可加购数量','Cart limit reached'):tr('加入购物车','Add to cart') }}
+      </button>
+      <button v-if="!sheet" class="btn primary" tabindex="0" :disabled="!remaining" @click="buy(key,qty)">{{ tr('立即购买','Buy now') }}</button>
+    </view>
+    <button v-if="!sheet" class="btn brand view-cart" tabindex="0" @click="go('cart')">
+      {{ tr('查看购物车','View cart') }} <text class="cart-count" aria-live="polite">({{ count }})</text> →
+    </button>
+  </view>
+</template>
+`,
+  'src/motion.ts': `import type { ComponentPublicInstance } from 'vue'
+
+export interface Point { x:number; y:number }
+export interface Flight { from:Point; to?:Point }
+
+// 小程序查询不能跨自定义组件，起点与终点分别由拥有节点的组件测量。
+export function center(vm:ComponentPublicInstance|null,selector:string):Promise<Point|undefined> {
+  if (!uni.createSelectorQuery) return Promise.resolve(undefined)
+  return new Promise(resolve=>{
+    uni.createSelectorQuery().in(vm).select(selector).boundingClientRect(rect=>{
+      if (!rect || Array.isArray(rect) || rect.left==null || rect.top==null || !rect.width || !rect.height) {
+        resolve(undefined)
+        return
+      }
+      resolve({x:rect.left+rect.width/2,y:rect.top+rect.height/2})
+    }).exec()
+  })
+}
+
+// #ifdef H5
+// 鼠标拖出控件后继续跟踪，窗口失焦、指针取消、组件卸载时统一解除监听。
+export function bindMouseDrag(element:HTMLElement,begin:(e:PointerEvent)=>void,
+  move:(e:PointerEvent)=>void,finish:(cancelled:boolean)=>void) {
+  function down(event:PointerEvent) {
+    if (event.pointerType!=='mouse' || event.button!==0) return
+    begin(event)
+    window.addEventListener('pointermove',move)
+    window.addEventListener('pointerup',end)
+    window.addEventListener('pointercancel',end)
+    window.addEventListener('blur',end)
+  }
+  function end(event?:Event) {
+    window.removeEventListener('pointermove',move)
+    window.removeEventListener('pointerup',end)
+    window.removeEventListener('pointercancel',end)
+    window.removeEventListener('blur',end)
+    if (event) finish(event.type!=='pointerup')
+  }
+  element.addEventListener('pointerdown',down)
+  return ()=>{
+    element.removeEventListener('pointerdown',down)
+    end()
+  }
+}
+// #endif
 `,
 };

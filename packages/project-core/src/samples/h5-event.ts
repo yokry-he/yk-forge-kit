@@ -108,38 +108,150 @@ export function money(cents: number) {
   'src/components/FestSheet.vue': String.raw`<script setup lang="ts">
 import { onBeforeUnmount, onMounted, ref, useId, watch } from 'vue'
 import { useAppearance } from '../composables/useAppearance'
+import { useReducedMotion } from '../composables/useReducedMotion'
 import { storageError } from '../festival'
 
 const props = defineProps<{ title: string; screen?: string | number }>()
 const emit = defineEmits<{ close: [] }>()
-const { tr } = useAppearance()
+const { tr, state } = useAppearance()
+const reduced = useReducedMotion()
 const id = useId()
 const dialog = ref<HTMLDialogElement>()
+const body = ref<HTMLElement>()
 const heading = ref<HTMLElement>()
+let drag: { id: number; origin: number; y: number; time: number; velocity: number } | undefined
+let slide: Animation | undefined
+let closing = false
+
 function reset() {
-  dialog.value?.scrollTo(0, 0)
+  body.value?.scrollTo(0, 0)
   heading.value?.focus({ preventScroll: true })
 }
+function settle(from: string, dismiss = false) {
+  const sheet = dialog.value!
+  sheet.style.removeProperty('transform')
+  closing = dismiss
+  if (reduced.value) {
+    if (dismiss) emit('close')
+    return
+  }
+  slide = sheet.animate(
+    [{ transform: from }, { transform: dismiss ? 'translateY(100%)' : 'translateY(0)' }],
+    {
+      duration: state.value.motion === 'subtle' ? 170 : dismiss ? 230 : 400,
+      easing: 'cubic-bezier(0.32, 0.72, 0, 1)',
+      fill: dismiss ? 'forwards' : 'none',
+    },
+  )
+  slide.onfinish = () => {
+    slide = undefined
+    if (dismiss) emit('close')
+  }
+}
+
+// 只从手柄接管指针，正文保留原生滚动、输入焦点与文本选择。
+function begin(event: PointerEvent) {
+  if (!event.isPrimary || event.button !== 0 || drag || closing) return
+  const handle = event.currentTarget as HTMLElement
+  handle.setPointerCapture(event.pointerId)
+  slide?.cancel()
+  drag = { id: event.pointerId, origin: event.clientY, y: event.clientY, time: event.timeStamp, velocity: 0 }
+}
+function move(event: PointerEvent) {
+  if (!drag || event.pointerId !== drag.id) return
+  const dt = event.timeStamp - drag.time
+  if (dt > 0) {
+    drag.velocity = (event.clientY - drag.y) / dt
+    drag.y = event.clientY
+    drag.time = event.timeStamp
+  }
+  if (reduced.value) return
+  const dy = event.clientY - drag.origin
+  const offset = dy >= 0 ? dy : -Math.min(24, Math.sqrt(-dy) * 2)
+  dialog.value!.style.transform = 'translate3d(0,' + offset + 'px,0)'
+}
+function release(event: PointerEvent) {
+  if (!drag || event.pointerId !== drag.id) return
+  const sheet = dialog.value!
+  const distance = event.clientY - drag.origin
+  // 停住后松手不算甩动。系统中断或丢失捕获时始终回位。
+  const flick = distance > 32 && event.timeStamp - drag.time < 90 && drag.velocity > .8
+  const dismiss = event.type === 'pointerup' && (distance > sheet.offsetHeight * .27 || flick)
+  drag = undefined
+  settle(sheet.style.transform || 'none', dismiss)
+}
+watch(reduced, value => {
+  if (!value) return
+  slide?.cancel()
+  dialog.value?.style.removeProperty('transform')
+  if (closing) emit('close')
+})
 onMounted(() => {
   dialog.value?.showModal()
   reset()
+  settle('translateY(100%)')
 })
 watch(() => props.screen, reset, { flush: 'post' })
-onBeforeUnmount(() => dialog.value?.close())
+onBeforeUnmount(() => {
+  slide?.cancel()
+  dialog.value?.close()
+})
 </script>
 
 <template>
   <dialog ref="dialog" class="fest-sheet" :aria-labelledby="id" @cancel.prevent="emit('close')" @click.self="emit('close')">
-    <div class="fest-sheet-body">
-      <header class="fest-sheet-head drawer-head">
-        <h2 :id="id" ref="heading" class="fest-sub" tabindex="-1">{{ title }}</h2>
-        <button type="button" class="icon-btn" :aria-label="tr('关闭', 'Close')" @click="emit('close')">×</button>
-      </header>
+    <div class="fest-handle" aria-hidden="true" @pointerdown.prevent="begin" @pointermove="move"
+      @pointerup="release" @pointercancel="release" @lostpointercapture="release"></div>
+    <header class="fest-sheet-head drawer-head">
+      <h2 :id="id" ref="heading" class="fest-sub" tabindex="-1">{{ title }}</h2>
+      <button type="button" class="icon-btn" :aria-label="tr('关闭', 'Close')" @click="emit('close')">×</button>
+    </header>
+    <div ref="body" class="fest-sheet-body">
       <p v-if="storageError" role="alert" class="fest-error">{{ tr('本地存储异常，记录可能丢失。', 'Local storage issue. Changes may be lost.') }}</p>
       <slot />
     </div>
   </dialog>
 </template>
+
+<style scoped>
+.fest-sheet[open] {
+  --inset: clamp(1rem, 5vw, 1.5rem);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.fest-handle {
+  display: grid;
+  place-items: center;
+  flex: 0 0 30px;
+  touch-action: none;
+  cursor: grab;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.fest-handle:active { cursor: grabbing; }
+.fest-handle::before {
+  content: '';
+  width: 46px;
+  height: 5px;
+  border-radius: 5px;
+  background: color-mix(in srgb, var(--muted) 46%, transparent);
+}
+.fest-sheet-head {
+  flex: none;
+  max-height: 25dvh;
+  overflow-y: auto;
+  margin-inline: 0;
+  padding-top: 4px;
+}
+.fest-sheet-body {
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding-top: 1rem;
+  scroll-padding-block: 1rem;
+}
+</style>
 `,
   'src/components/CodeArt.vue': String.raw`<script setup lang="ts">
 import { computed } from 'vue'
@@ -179,6 +291,7 @@ import TicketFlow from './components/TicketFlow.vue'
 import Invitation from './components/Invitation.vue'
 import { useAppearance, useAppearanceRuntime } from './composables/useAppearance'
 import { activeCount, available, capacity, date, description, festival, official, start, stock, storageError, time, title, venue } from './festival'
+import { sections, useFestivalScroll } from './composables/useFestivalScroll'
 import './style.css'
 import './event.css'
 
@@ -188,14 +301,14 @@ watchEffect(() => { document.title = title.value })
 const programme = ref<InstanceType<typeof Programme>>()
 const tickets = ref<'buy' | 'wallet'>()
 const from = computed(() => stock.value.find(t => t.left)?.price)
-const top = ref<HTMLElement>()
-const scrolled = ref(false)
-const updateScroll = () => { scrolled.value = window.scrollY > 420 }
+const { nav, active, pastHero, reveal } = useFestivalScroll()
+const labels = computed(() => ({
+  home: tr('首页', 'Home'), agenda: tr('日程', 'Agenda'),
+  speakers: tr('嘉宾', 'Speakers'), invite: tr('邀请', 'Invite'),
+}))
 const now = ref(Date.now())
 let timer: number | undefined
 onMounted(() => {
-  updateScroll()
-  window.addEventListener('scroll', updateScroll, { passive: true })
   const target = start?.getTime()
   if (target && target > now.value) {
     timer = window.setInterval(() => {
@@ -206,7 +319,6 @@ onMounted(() => {
 })
 onBeforeUnmount(() => {
   window.clearInterval(timer)
-  window.removeEventListener('scroll', updateScroll)
 })
 const countdown = computed(() => {
   const s = Math.ceil(((start?.getTime() ?? 0) - now.value) / 1000)
@@ -218,13 +330,6 @@ const countdown = computed(() => {
     [s % 60, tr('秒', 'Sec')],
   ] as const
 })
-function reveal(target?: HTMLElement) {
-  target?.focus({ preventScroll: true })
-  const reduced = parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--duration')) === 0
-  const behavior = reduced ? 'instant' : 'smooth'
-  if (target === top.value) window.scrollTo({ top: 0, behavior })
-  else target?.scrollIntoView({ block: 'start', behavior })
-}
 </script>
 
 <template>
@@ -243,8 +348,17 @@ function reveal(target?: HTMLElement) {
         <AppearanceButton />
       </div>
     </header>
-    <main ref="top" class="fest-content" tabindex="-1">
-      <section class="fest-hero">
+    <nav ref="nav" class="fest-nav" :aria-label="tr('活动导航', 'Event sections')">
+      <div class="fest-segments">
+        <span class="fest-indicator" aria-hidden="true" :style="{ transform: 'translateX(' + sections.indexOf(active) * 100 + '%)' }"></span>
+        <button v-for="section in sections" :key="section" class="fest-tab"
+          :aria-current="active === section ? 'location' : undefined"
+          :aria-controls="'fest-' + section" @click="reveal(section)">{{ labels[section] }}</button>
+      </div>
+    </nav>
+    <main class="fest-content">
+      <section id="fest-home" class="fest-hero fest-anchor" tabindex="-1">
+        <div class="fest-glow" aria-hidden="true"></div>
         <div class="fest-copy">
           <div class="fest-kicker fest-edition">{{ tr('设计节', 'Design Fest') }} <span v-if="start">/ &nbsp;{{ start.getFullYear() }}</span></div>
           <h1 class="fest-title">{{ title }}</h1>
@@ -264,10 +378,13 @@ function reveal(target?: HTMLElement) {
             </span>
           </div>
           <div class="fest-actions">
-            <button class="btn btn-primary" @click="reveal(programme?.agenda)">
+            <button class="btn btn-primary fest-hero-buy" :disabled="!available" @click="tickets = 'buy'">
+              {{ available ? tr('立即购票', 'Buy tickets') : tr('已售罄', 'Sold out') }}
+            </button>
+            <button class="btn btn-secondary" @click="reveal('agenda', true)">
               {{ tr('查看日程', 'Agenda') }} ↓
             </button>
-            <button class="btn btn-secondary" @click="reveal(programme?.invite)">
+            <button class="btn btn-primary fest-hero-invite" @click="reveal('invite', true)">
               {{ tr('邀请好友', 'Invite') }} ↗
             </button>
           </div>
@@ -275,17 +392,17 @@ function reveal(target?: HTMLElement) {
         <FestivalArt />
       </section>
 
-      <section class="fest-strip fest-card">
+      <section class="fest-strip fest-card fest-anchor">
         <div v-if="countdown" class="fest-clock" role="timer" :aria-label="tr('距开场', 'Starts in')">
           <span v-for="([value, unit], i) in countdown" :key="unit" class="fest-digit">
             <span v-if="i" aria-hidden="true" class="fest-separator">:</span>
-            <strong class="fest-number">{{ String(value).padStart(2, '0') }}</strong> {{ unit }}
+            <strong :key="value" class="fest-number fest-tick">{{ String(value).padStart(2, '0') }}</strong> {{ unit }}
           </span>
         </div>
         <strong v-else>{{ start ? tr('活动已开场', 'The event has started') : tr('开场倒计时待定', 'Countdown pending') }}</strong>
         <div class="fest-stock">
           <div class="fest-row">
-            <strong>{{ available ? tr('剩余 ', '') + available + tr(' 席', ' seats left') : tr('已售罄', 'Sold out') }}</strong>
+            <strong :key="available" class="fest-tick">{{ available ? tr('剩余 ', '') + available + tr(' 席', ' seats left') : tr('已售罄', 'Sold out') }}</strong>
             <span class="fest-note">{{ tr('共 ', '') + capacity + tr(' 席', ' seats total') }}</span>
           </div>
           <div class="fest-meter"><div class="fest-fill" :style="{ width: available / capacity * 100 + '%' }"></div></div>
@@ -300,24 +417,24 @@ function reveal(target?: HTMLElement) {
       <p v-else class="fest-note">{{ tr('报名链接暂不可用，请联系主办方。', 'Registration unavailable. Contact the organizer.') }}</p>
       <span class="fest-note">{{ tr('设计现场', 'Design Live') }} · {{ title }}</span>
     </footer>
-    <button v-if="scrolled" class="icon-btn fest-up" :aria-label="tr('回到顶部', 'Back to top')" @click="reveal(top)">
-      <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
-    </button>
-    <nav class="fest-dock" :aria-label="tr('活动快捷入口', 'Festival shortcuts')">
+    <nav class="fest-dock" :class="{ 'is-visible': pastHero }" :aria-label="tr('活动快捷入口', 'Festival shortcuts')">
       <div class="fest-dock-inner">
         <button class="fest-shortcut" @click="programme?.openSaved()">
           <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 4q0-1 1-1h10q1 0 1 1v17l-6-4-6 4z"/></svg>
           {{ tr('我的日程', 'My schedule') }}
-          <span v-if="festival.saved.length" class="fest-count">{{ festival.saved.length }}</span>
+          <span v-if="festival.saved.length" :key="festival.saved.length" class="fest-count fest-tick">{{ festival.saved.length }}</span>
         </button>
         <button class="fest-shortcut" @click="tickets = 'wallet'">
           <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M2 5h20v4a3 3 0 0 0 0 6v4H2v-4a3 3 0 0 0 0-6zM15 5v2m0 4v2m0 4v2"/></svg>
           {{ tr('我的票夹', 'My tickets') }}
-          <span v-if="activeCount" class="fest-count">{{ activeCount }}</span>
+          <span v-if="activeCount" :key="activeCount" class="fest-count fest-tick">{{ activeCount }}</span>
         </button>
-        <span v-if="from" class="fest-price">{{ tr('', 'From ') }}<strong class="fest-from">¥{{ from }}</strong>{{ tr(' 起', '') }}</span>
+        <span v-if="from" class="fest-price">{{ tr('', 'From ') }}<strong :key="from" class="fest-from fest-tick">¥{{ from }}</strong>{{ tr(' 起', '') }}</span>
         <button class="btn btn-primary fest-buy" :disabled="!available" @click="tickets = 'buy'">
           {{ available ? tr('立即购票', 'Buy tickets') : tr('已售罄', 'Sold out') }}
+        </button>
+        <button v-if="pastHero" class="icon-btn fest-up" :aria-label="tr('回到顶部', 'Back to top')" @click="reveal('home', true)">
+          <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V4m-7 7 7-7 7 7"/></svg>
         </button>
       </div>
     </nav>
@@ -329,18 +446,17 @@ function reveal(target?: HTMLElement) {
 import { computed, nextTick, ref } from 'vue'
 import { useAppearance } from '../composables/useAppearance'
 import { date, festival, start, time, zone } from '../festival'
+import SpeakerRail from './SpeakerRail.vue'
 import FestSheet from './FestSheet.vue'
 
 const { tr } = useAppearance()
-const agenda = ref<HTMLElement>()
-const invite = ref<HTMLElement>()
 const savedOpen = ref(false)
 const day = ref(1)
 const track = ref('all')
 const speaker = ref<string>()
 const detail = ref<string>()
 const pending = ref<string>()
-defineExpose({ agenda, invite, openSaved: () => { savedOpen.value = true } })
+defineExpose({ openSaved: () => { savedOpen.value = true } })
 
 const tracks = computed(() => ({
   main: tr('主舞台', 'Main Stage'), engineering: tr('工程', 'Engineering'),
@@ -419,9 +535,9 @@ async function discard(id: string) {
 
 <template>
   <div class="fest-program">
-    <section class="fest-stack">
+    <section id="fest-agenda" class="fest-stack fest-anchor" tabindex="-1">
       <div class="fest-row">
-        <h2 ref="agenda" tabindex="-1" class="fest-heading">{{ tr('活动日程', 'Agenda') }}</h2>
+        <h2 class="fest-heading">{{ tr('活动日程', 'Agenda') }}</h2>
         <button class="fest-link" @click="savedOpen = true">{{ tr('我的日程', 'My schedule') }} ({{ saved.length }}) ↗</button>
       </div>
       <div class="fest-days" :class="{ second: day === 2 }">
@@ -431,30 +547,24 @@ async function discard(id: string) {
         <button v-for="(label, id) in filters" :key="id" class="fest-chip" :aria-pressed="track === id" @click="track = id">{{ label }}</button>
       </div>
       <p v-if="start" class="fest-note">{{ tr('当地时间', 'Local time') }} · {{ zone }}</p>
-      <article v-for="s in visible" :key="s.id" class="fest-card fest-session">
-        <button class="fest-open" @click="detail = s.id">
-          <span class="fest-info"><strong class="fest-time">{{ s.slot }}</strong><span class="fest-tag" :data-track="s.track">{{ tracks[s.track] }}</span></span>
-          <strong class="fest-sub">{{ s.title }}</strong>
-          <span class="fest-note">{{ people[s.person].name }} · {{ people[s.person].role }}</span>
-        </button>
-        <button class="icon-btn fest-mark" :aria-pressed="festival.saved.includes(s.id)"
-          :aria-label="(festival.saved.includes(s.id) ? tr('移出日程', 'Remove') : tr('加入日程', 'Save')) + ' · ' + s.title" @click="toggle(s)">
-          <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4q0-1 1-1h12q1 0 1 1v17l-7-5-7 5z"/></svg>
-        </button>
-      </article>
-    </section>
-    <div class="fest-aside">
-      <section class="fest-stack">
-        <h2 class="fest-heading">{{ tr('分享嘉宾', 'Speakers') }}</h2>
-        <div class="fest-speakers">
-          <button v-for="(p, id) in people" :key="id" class="fest-card fest-person" @click="speaker = id">
-            <span class="fest-avatar" :data-person="id" aria-hidden="true">{{ p.initials }}</span>
-            <strong>{{ p.name }}</strong><span class="fest-note">{{ p.role }}</span>
+      <div class="fest-sessions">
+        <article v-for="s in visible" :key="s.id" class="fest-card fest-session">
+          <button class="fest-open" @click="detail = s.id">
+            <span class="fest-info"><strong class="fest-time">{{ s.slot }}</strong><span class="fest-tag" :data-track="s.track">{{ tracks[s.track] }}</span></span>
+            <strong class="fest-sub">{{ s.title }}</strong>
+            <span class="fest-note">{{ people[s.person].name }} · {{ people[s.person].role }}</span>
           </button>
-        </div>
-      </section>
-      <section ref="invite" tabindex="-1" class="fest-stack"><slot /></section>
-    </div>
+          <button class="icon-btn fest-mark" :aria-pressed="festival.saved.includes(s.id)"
+            :aria-label="(festival.saved.includes(s.id) ? tr('移出日程', 'Remove') : tr('加入日程', 'Save')) + ' · ' + s.title" @click="toggle(s)">
+            <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 4q0-1 1-1h12q1 0 1 1v17l-7-5-7 5z"/></svg>
+          </button>
+        </article>
+      </div>
+    </section>
+    <section id="fest-speakers" class="fest-stack fest-anchor" tabindex="-1">
+      <SpeakerRail :people="people" @open="speaker = $event" />
+    </section>
+    <section id="fest-invite" class="fest-stack fest-anchor fest-invite" tabindex="-1"><slot /></section>
   </div>
 
   <FestSheet v-if="savedOpen" :title="tr('我的日程', 'My schedule')" @close="savedOpen = false">
@@ -542,14 +652,14 @@ async function copy() {
       <CodeArt :code="link" />
     </div>
   </div>
-  <div class="fest-row">
+  <div class="fest-row fest-share">
     <input ref="field" class="fest-input" readonly :aria-label="tr('邀请链接', 'Referral link')" :value="link" @focus="field?.select()" />
     <button class="btn btn-primary" @click="copy">{{ tr('复制链接', 'Copy link') }}</button>
   </div>
-  <p v-if="copied !== undefined" role="status" class="fest-note">{{ copied ? tr('链接已复制', 'Link copied') : tr('请手动复制已选链接', 'Copy the selected link manually') }}</p>
-  <div class="fest-card fest-stack">
+  <p v-if="copied !== undefined" role="status" class="fest-note fest-copy-status">{{ copied ? tr('链接已复制', 'Link copied') : tr('请手动复制已选链接', 'Copy the selected link manually') }}</p>
+  <div class="fest-card fest-stack fest-rewards">
     <div class="fest-row">
-      <strong>{{ tr('已邀请 ', 'Invited ') + festival.invites + ' / 5' }}</strong>
+      <strong class="fest-tick" :key="festival.invites">{{ tr('已邀请 ', 'Invited ') + festival.invites + ' / 5' }}</strong>
       <button class="fest-link" :disabled="festival.invites >= 5" @click="festival.invites++">{{ tr('模拟邀请', 'Simulate invite') }} +1</button>
     </div>
     <div class="fest-meter"><div class="fest-fill" :style="{ width: festival.invites * 20 + '%' }"></div></div>
@@ -564,8 +674,9 @@ async function copy() {
 </template>
 `,
   'src/components/TicketFlow.vue': String.raw`<script setup lang="ts">
-import { computed, nextTick, reactive, ref } from 'vue'
+import { computed, nextTick, reactive, ref, watch } from 'vue'
 import { useAppearance } from '../composables/useAppearance'
+import { useReducedMotion } from '../composables/useReducedMotion'
 import { activeCount, date, festival, money, official, start, stock, title, uniqueCode, venue, type Pass, type Tier } from '../festival'
 import FestSheet from './FestSheet.vue'
 import YkSelect from './YkSelect.vue'
@@ -577,6 +688,18 @@ const { tr } = useAppearance()
 const steps = computed(() => [tr('选票', 'Tickets'), tr('参会信息', 'Details'), tr('确认支付', 'Review'), tr('购票成功', 'Success')])
 type Screen = 1 | 2 | 3 | 4 | 'wallet' | 'pass' | 'refund'
 const screen = ref<Screen>(props.initial === 'buy' ? 1 : 'wallet')
+const reduced = useReducedMotion()
+const celebrating = ref(false)
+// 仅在本次出票时播放，离开成功页、开启减弱动效或卸载时提前结束。
+watch([screen, reduced], ([step, quiet], [previous], cleanup) => {
+  if (step !== 4 || previous === 4 || quiet) return
+  celebrating.value = true
+  const timer = window.setTimeout(() => { celebrating.value = false }, 1500)
+  cleanup(() => {
+    window.clearTimeout(timer)
+    celebrating.value = false
+  })
+})
 const heading = computed(() => {
   if (screen.value === 'wallet') return tr('我的票夹', 'My tickets')
   if (screen.value === 'pass') return tr('电子票', 'E-ticket')
@@ -589,6 +712,7 @@ function tier(id: Tier['id']) {
 }
 const choice = computed(() => tier(selected.value))
 const quantity = ref(1)
+const seatUnit = (count: number) => tr('席', count === 1 ? 'seat' : 'seats')
 const limit = computed(() => Math.min(choice.value.left, choice.value.seats === 5 ? 2 : 6))
 function startOrder() {
   const first = stock.value.find(t => t.left)
@@ -706,10 +830,10 @@ function refund() {
         </button>
       </div>
       <div class="fest-row">
-        <strong>{{ tr('数量', 'Quantity') }} · {{ quantity * choice.seats }} {{ tr('席', 'seats') }}</strong>
+        <strong>{{ tr('数量', 'Quantity') }} · <span :key="quantity * choice.seats" class="fest-tick">{{ quantity * choice.seats }}</span> {{ seatUnit(quantity * choice.seats) }}</strong>
         <div class="fest-actions">
           <button class="icon-btn fest-square" :aria-label="tr('减少数量', 'Decrease quantity')" :disabled="quantity <= 1" @click="quantity--">−</button>
-          <output>{{ quantity }}</output>
+          <output><span :key="quantity" class="fest-tick">{{ quantity }}</span></output>
           <button class="icon-btn fest-square" :aria-label="tr('增加数量', 'Increase quantity')" :disabled="quantity >= limit" @click="quantity++">+</button>
         </div>
       </div>
@@ -753,7 +877,7 @@ function refund() {
     </form>
 
     <template v-if="screen === 3">
-      <strong>{{ title }} · {{ choice.name }} × {{ quantity }} · {{ quantity * choice.seats }} {{ tr('席', 'seats') }}</strong>
+      <strong>{{ title }} · {{ choice.name }} × {{ quantity }} · {{ quantity * choice.seats }} {{ seatUnit(quantity * choice.seats) }}</strong>
       <div class="fest-card fest-stack">
         <div v-for="field in visibleFields" :key="field.key" class="fest-row">
           <span class="fest-note">{{ field.label }}</span><strong>{{ guest[field.key] }}</strong>
@@ -794,11 +918,21 @@ function refund() {
       <button class="btn btn-secondary" @click="screen = 'pass'">{{ tr('保留票据', 'Keep ticket') }}</button>
     </template>
     <template v-else-if="current && (screen === 4 || screen === 'pass')">
+      <div v-if="screen === 4" class="fest-success" :class="{ celebrating }" aria-hidden="true">
+        <svg class="fest-checkmark" viewBox="0 0 56 56">
+          <circle cx="28" cy="28" r="27" fill="var(--tint)" />
+          <path class="fest-check-stroke" d="M16 28l8 8 16-17" pathLength="1" fill="none"
+            stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" />
+        </svg>
+        <div v-if="celebrating" class="fest-confetti">
+          <i v-for="n in 14" :key="n" class="fest-spark" :style="{ '--n': n }"></i>
+        </div>
+      </div>
       <p v-if="screen === 4" role="status" class="fest-note">{{ tr('已出票 ', 'Issued ') + quantity + tr(' 张，可在我的票夹查看。', quantity === 1 ? ' pass. View it in My tickets.' : ' passes. View all in My tickets.') }}</p>
       <article class="fest-card fest-pass" :data-tier="current.tier">
         <strong>{{ title }}</strong>
         <span class="fest-note">{{ start ? date() + ' – ' + date(1440) : date() }} · {{ venue }}</span>
-        <span class="fest-badge">{{ tier(current.tier).name }} · {{ tier(current.tier).seats }} {{ tr('席', 'seats') }}</span>
+        <span class="fest-badge">{{ tier(current.tier).name }} · {{ tier(current.tier).seats }} {{ seatUnit(tier(current.tier).seats) }}</span>
         <strong class="fest-sub">{{ current.name }}</strong>
         <CodeArt v-if="current.status !== 'refunded'" :code="current.code" />
         <span class="fest-serial">{{ current.code }}</span>
@@ -813,27 +947,87 @@ function refund() {
     </template>
   </FestSheet>
 </template>
+
+<style scoped>
+.fest-success {
+  position: relative;
+  justify-self: center;
+  color: var(--brand);
+  pointer-events: none;
+}
+.fest-checkmark { display: block; width: 3.5rem; height: 3.5rem; }
+.celebrating .fest-check-stroke {
+  stroke-dasharray: 1;
+  animation: fest-draw calc(var(--duration) * 1.8) var(--ease) both;
+}
+@keyframes fest-draw { from { stroke-dashoffset: 1; } to { stroke-dashoffset: 0; } }
+.fest-confetti { position: absolute; inset: 50%; pointer-events: none; }
+.fest-spark {
+  --angle: calc(var(--n) * 360deg / 14);
+  --reach: 4rem;
+  position: absolute;
+  width: 4px;
+  height: 8px;
+  border-radius: 2px;
+  background: var(--yk-primary);
+  animation: fest-burst calc(var(--duration) * 4) var(--ease) 140ms both;
+}
+.fest-spark:nth-child(even) { --reach: 5.25rem; background: var(--yk-secondary); }
+.fest-spark:nth-child(3n) { background: var(--yk-accent); border-radius: 50%; height: 5px; }
+@keyframes fest-burst {
+  from { transform: rotate(var(--angle)) translateY(-1.5rem); opacity: 0; }
+  15% { opacity: .85; }
+  to { transform: rotate(var(--angle)) translateY(calc(-1 * var(--reach))) rotate(155deg); opacity: 0; }
+}
+</style>
 `,
   'src/event.css': String.raw`@import './appearance.css';
 
-html:has(.fest) {
-  --fest-header: 62px;
-  scroll-padding-block: var(--fest-header) calc(6rem + env(safe-area-inset-bottom));
+html.fest-page {
+  --fest-header: calc(62px + env(safe-area-inset-top, 0px));
+  --fest-nav: 60px;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-text-size-adjust: 100%;
+  scroll-padding-block: calc(var(--fest-header) + var(--fest-nav)) calc(6rem + env(safe-area-inset-bottom, 0px));
+}
+.fest-anchor { scroll-margin-top: 1rem; min-width: 0; }
+.fest-hero { scroll-margin-top: 0; }
+.fest-page :is(button, a, [role="button"], [role="tab"], .fest-chip, .choice, .yk-option) {
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+@media (pointer: coarse) {
+  html.fest-page :is(input, textarea, select, .yk-trigger, .yk-option) { font-size: max(16px, 1rem); }
+}
+/* 共享外观样式也用于桌面样板。仅在此页的触屏环境还原其悬停效果，保留键盘焦点与选中态。 */
+@media not all and (hover: hover) and (pointer: fine) {
+  .fest-page :is(.btn, .swatch) { transform: none; }
+  .fest-page .btn-secondary { box-shadow: none; }
+  .fest-page[data-visual-style='minimal'] .btn-primary { box-shadow: none; }
+  .fest-page .icon-btn { color: inherit; background: transparent; }
+  .fest-page .fest-mark { color: var(--brand); }
+  .fest-page .appearance-btn { background: var(--panel); }
+  .fest-page [data-hint]::after { visibility: hidden; opacity: 0; }
+  .fest-page .choice:not(.is-selected) { color: var(--muted); font-weight: inherit; }
+  .fest-page .yk-trigger[aria-expanded=false] { border-color: var(--line); }
 }
 .fest {
   --gap: clamp(1.75rem, calc(var(--space) * .65), 4rem);
   --pad: clamp(1rem, calc(var(--space) * .34), 1.75rem);
   --tint: color-mix(in srgb, var(--yk-primary) 9%, var(--surface));
-  --dock: calc(5rem + env(safe-area-inset-bottom));
+  --dock: calc(5rem + env(safe-area-inset-bottom, 0px));
   --bar: 0px;
   padding: 0 0 var(--dock) var(--bar);
 }
+/* 给直接叠在壁纸上的正文留出对比度，保留外观面板的遮罩调节。 */
+[data-visual-style='wallpaper'] .fest { background: color-mix(in srgb, var(--paper) 62%, transparent); }
 .fest-bar, .fest-content, .fest-footer {
   width: min(var(--yk-content), 100% - 2 * var(--gutter));
   margin-inline: auto;
 }
 .fest-head {
-  position: sticky; top: 0; z-index: 40; height: var(--fest-header);
+  position: sticky; top: 0; z-index: 40; height: var(--fest-header); padding-top: env(safe-area-inset-top, 0px);
   background: color-mix(in srgb, var(--panel) 82%, transparent);
   -webkit-backdrop-filter: blur(16px) saturate(1.3);
   backdrop-filter: blur(16px) saturate(1.3);
@@ -846,14 +1040,39 @@ html:has(.fest) {
 }
 .fest-row { justify-content: space-between; min-width: 0; }
 .fest-bar { height: 100%; }
+.fest-nav {
+  position: sticky; top: var(--fest-header); z-index: 30;
+  display: grid; place-items: center; height: var(--fest-nav);
+  -webkit-backdrop-filter: blur(16px); backdrop-filter: blur(16px);
+}
+.fest-segments {
+  width: min(30rem, 100% - 2 * var(--gutter));
+  display: grid; grid-template-columns: repeat(4, minmax(0, 1fr));
+  position: relative; border: 1px solid var(--line); border-radius: 99px; padding: 4px;
+  background: color-mix(in srgb, var(--tint) 88%, transparent);
+  box-shadow: var(--shadow);
+}
+.fest-tab {
+  position: relative; min-height: 40px; font-size: min(.9rem, 3.6vw); font-weight: 650;
+  color: var(--muted); border-radius: inherit;
+}
+.fest-tab[aria-current] { color: var(--brand); }
+.fest-indicator {
+  position: absolute; inset: 4px auto 4px 4px; width: calc(25% - 2px);
+  border-radius: inherit; background: var(--surface); box-shadow: 0 2px 8px #16123214;
+  transition: transform var(--duration) cubic-bezier(0.22, 1, 0.36, 1);
+}
 .fest-brand { flex: none; font-size: 1.15rem; font-weight: 750; margin-right: auto; gap: .4rem; }
 .fest-logo { color: var(--yk-primary); width: 2.2rem; height: 2.2rem; flex: none; }
-.fest-bar :is(.fest-lang,.appearance-btn) { width: 34px; height: 34px; }
+.fest-bar :is(.fest-lang,.appearance-btn) { width: 40px; height: 40px; flex: none; }
 .fest-lang { border: 1px solid var(--line); border-radius: var(--radius); font-size: .875rem; font-weight: 500; transition: background-color var(--duration) var(--ease), color var(--duration) var(--ease); }
-.fest-lang:hover { background: var(--tint); color: var(--brand); }
 .fest-link { display: inline-flex; align-items: center; justify-content: center; min-height: 42px; color: var(--brand); font-weight: 650; font-size: .9rem; }
-.fest-link:hover { color: var(--brand); text-decoration: underline; }
 .fest-hero { display: grid; position: relative; align-items: center; padding-block: var(--gap) 1.5rem; }
+.fest-glow {
+  position: absolute; inset: 0 0 auto auto; width: 53%; height: min(100%, 52vw);
+  pointer-events: none;
+  background: radial-gradient(ellipse, color-mix(in srgb, var(--yk-secondary) 14%, transparent), transparent 68%);
+}
 .fest-copy { container-type: inline-size; min-width: 0; }
 .fest-kicker { color: var(--brand); font-size: .8rem; font-weight: 800; letter-spacing: .13em; text-transform: uppercase; }
 .fest-kicker::before { content: ''; width: 1.7rem; height: 2px; background: currentColor; }
@@ -892,7 +1111,7 @@ html:has(.fest) {
 .fest-note, .fest-error { color: var(--muted); font-size: .89rem; margin: 0; font-weight: 450; }
 .fest-error { color: #b12a41; }
 [data-mode='dark'] .fest-error { color: #ffa0ab; }
-.fest-stack, .fest-strip, .fest-aside, .fest-program, .fest-label, .fest-sheet-body, .fest-open, .fest-pass, .fest-tier {
+.fest-stack, .fest-strip, .fest-sessions, .fest-program, .fest-label, .fest-sheet-body, .fest-open, .fest-pass, .fest-tier {
   display: grid;
   grid-template-columns: minmax(0, 1fr);
   gap: 1rem;
@@ -907,8 +1126,10 @@ html:has(.fest) {
 .fest-stock { font-size: .9rem; }
 .fest-meter { height: 6px; border-radius: 1rem; overflow: hidden; background: var(--line); margin-top: .45rem; }
 .fest-fill { height: 100%; background: linear-gradient(90deg,var(--yk-primary),var(--yk-secondary)); transition: width var(--duration) var(--ease); }
-.fest-program, .fest-aside { gap: var(--gap); }
-.fest-program { margin-block: var(--gap); }
+.fest-program { gap: var(--gap); margin-block: var(--gap); }
+.fest-stock, .fest-tick, .fest-count { font-variant-numeric: tabular-nums; }
+.fest-tick { display: inline-block; }
+.fest-share .btn { flex: none; }
 .fest-days {
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -932,7 +1153,6 @@ html:has(.fest) {
 .fest-day { position: relative; white-space: normal; color: var(--muted); }
 .fest-day[aria-pressed=true], .fest-time, .fest-mark { color: var(--brand); }
 .fest-chip { padding: .3rem .8rem; border: 1px solid var(--line); transition: background-color var(--duration) var(--ease); }
-.fest-chip:hover, .fest-square:hover { background: var(--tint); }
 .fest-chip[aria-pressed=true] { background: var(--fill); border-color: var(--fill); color: white; }
 .fest-session { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: start; gap: .4rem; padding: 0; }
 .fest-open, .fest-tier, .fest-person { white-space: normal; text-align: left; transition: transform var(--duration) var(--ease), border-color var(--duration) var(--ease); }
@@ -940,15 +1160,31 @@ html:has(.fest) {
 .fest-session .fest-open { padding: var(--pad) 0 var(--pad) var(--pad); }
 .fest-mark { margin: calc(var(--pad) - .5rem) calc(var(--pad) - .5rem) 0 0; }
 .fest-mark[aria-pressed=true] .fest-glyph { fill: currentColor; }
-.fest-open:hover, .fest-person:hover { color: var(--brand); }
 .fest-time, .fest-totals { font-variant-numeric: tabular-nums; }
 .fest-tag { border-radius: .4rem; font-size: .76rem; padding: .08rem .45rem; font-weight: 650; background: var(--tint); color: var(--brand); }
 .fest-tag[data-track=engineering] { color: #065650; background: #ccfaf1; }
 .fest-tag[data-track=design] { color: #9d3912; background: #ffead8; }
 .fest-tag[data-track=workshop] { color: #953053; background: #ffdeee; }
-.fest-speakers { display: grid; gap: .85rem; grid-template-columns: repeat(2, minmax(0, 1fr)); }
+.fest-speakers {
+  --card: 76%;
+  display: flex; gap: .75rem; position: relative; min-width: 0; overflow-x: auto;
+  overscroll-behavior-x: contain; scrollbar-width: none; padding-block: .4rem 1rem;
+}
+.fest-speakers::-webkit-scrollbar { display: none; }
+.fest-person {
+  flex: 0 0 var(--card); align-content: center;
+  background: linear-gradient(155deg, color-mix(in srgb, var(--yk-primary) 6%, transparent), transparent 60%), var(--panel);
+}
+.fest-person.is-active { border-color: color-mix(in srgb, var(--brand) 50%, var(--line)); }
+.fest-person:focus-visible { outline-offset: -4px; }
+@media (max-width: 39.99rem) {
+  .fest-person:first-child { margin-left: calc((100% - var(--card)) / 2); }
+  .fest-person:last-child { margin-right: calc((100% - var(--card)) / 2); }
+  .fest .fest-hero-invite { display: none; }
+  .fest-dock:not(.is-visible) { transform: translate3d(0, 105%, 0); visibility: hidden; }
+  .fest-dock { transition: transform var(--duration) var(--ease), visibility var(--duration); }
+}
 .fest-person { display: grid; justify-items: center; gap: .25rem; text-align: center; padding-inline: .5rem; }
-.fest-person:hover, .fest-tier:enabled:hover { border-color: var(--brand); transform: translateY(var(--lift)); }
 .fest-avatar {
   display: grid; place-items: center; width: 3.6rem; height: 3.6rem; flex: none; border-radius: 50%;
   color: #15152c; font-weight: 800; font-size: 1.1rem; margin-bottom: .35rem;
@@ -969,14 +1205,13 @@ html:has(.fest) {
 .fest-code { width: 5.44rem; max-width: 100%; height: auto; border-radius: 6px; flex: none; }
 .fest-serial { font: 650 1rem/1.5 ui-monospace, monospace; letter-spacing: .04em; }
 .fest-footer { padding-right: 3rem; display: flex; align-items: center; flex-wrap: wrap; justify-content: space-between; gap: .75rem; padding-block: 1.5rem; border-top: 1px solid var(--line); }
-.fest-up { background: var(--surface); z-index: 2; position: fixed; bottom: calc(var(--dock) + .65rem); right: .65rem; box-shadow: var(--shadow); border: 1px solid var(--line); }
+.fest-page .fest-up { background: var(--surface); border: 1px solid var(--line); }
 .fest-dock {
   position: fixed; inset: auto 0 0 var(--bar); z-index: 3; background: var(--surface); box-shadow: 0 -8px 30px #1513390a;
-  border-top: 1px solid var(--line); padding: .68rem .7rem calc(.68rem + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--line); padding: .68rem .7rem calc(.68rem + env(safe-area-inset-bottom, 0px));
 }
 .fest-dock-inner { width: min(100%, 36rem); margin: auto; display: flex; gap: .7rem; align-items: center; }
 .fest-shortcut { display: grid; justify-items: center; position: relative; font-size: .75rem; gap: .2rem; min-width: 44px; min-height: 46px; white-space: normal; flex-shrink: 1; line-height: 1.3; }
-.fest-shortcut:hover { color: var(--brand); }
 .fest-count { position: absolute; inset: -.3rem -.2rem auto auto; color: white; background: var(--fill); padding-inline: .26rem; font-size: .68rem; border-radius: 1rem; }
 .fest-price { margin-left: auto; text-align: right; font-size: .77rem; line-height: 1.25; }
 .fest-from { color: var(--brand); font-size: 1.3rem; white-space: nowrap; }
@@ -984,14 +1219,12 @@ html:has(.fest) {
 html:has(.fest-sheet[open]) { overflow: hidden; }
 .fest-sheet {
   position: fixed; inset: auto 0 0; margin: 0 auto; padding: 0;
-  width: min(100%, 33rem); max-width: 100%; max-height: 92dvh;
+  width: min(100%, 33rem); max-width: 100%; max-height: calc(100dvh - max(2rem, env(safe-area-inset-top, 0px)));
   background: var(--surface); color: var(--ink); border: 0; border-radius: calc(var(--radius) * 2) calc(var(--radius) * 2) 0 0;
-  overscroll-behavior: contain; scroll-padding-top: 5rem; box-shadow: 0 -10px 64px #13102526;
+  overscroll-behavior: contain; box-shadow: 0 -10px 64px #13102526;
 }
-.fest-sheet[open] { animation: fest-rise var(--duration) var(--ease); }
-@keyframes fest-rise { from { opacity: 0; transform: translateY(2rem); } }
 .fest-sheet::backdrop { background: #0d0e275c; backdrop-filter: blur(4px); }
-.fest-sheet-body { --inset: clamp(1rem,5vw,1.5rem); padding: 0 var(--inset) calc(1.5rem + env(safe-area-inset-bottom)); }
+.fest-sheet-body { --inset: clamp(1rem,5vw,1.5rem); padding: 0 var(--inset) calc(1.5rem + env(safe-area-inset-bottom, 0px)); }
 .fest-sheet-head { padding-block: .65rem; }
 .fest-steps { list-style: none; display: grid; grid-template-columns: repeat(4,minmax(0,1fr)); padding: 0; margin: 0; gap: .35rem; }
 .fest-step { padding-top: .35rem; border-top: 3px solid var(--line); color: var(--muted); font-size: .76rem; }
@@ -1015,14 +1248,16 @@ html:has(.fest-sheet[open]) { overflow: hidden; }
 .fest-pass .fest-code { width: 10.875rem; }
 .fest-badge { background: var(--tier); color: white; border-radius: 1rem; font-weight: 650; font-size: .85rem; padding: .18rem .85rem; }
 @media (max-width: 26rem) {
-  .fest-dock-inner:lang(en) { gap: .45rem; }
+  .fest-dock-inner { gap: .45rem; }
   .fest-shortcut:lang(en) { font-size: .7rem; }
   .fest-dock .fest-buy:lang(en) { font-size: .9rem; padding-inline: .45rem; }
   .fest-price:lang(en) { display: grid; }
 }
 @media (max-width: 23rem) {
-  .fest-dock-inner { gap: .42rem; }
-  .fest { --dock: calc(5.75rem + env(safe-area-inset-bottom)); }
+  .fest-dock-inner { gap: .35rem; }
+  .fest-price { font-size: .7rem; }
+  .fest-from { font-size: 1rem; }
+  .fest { --dock: calc(5.75rem + env(safe-area-inset-bottom, 0px)); }
   .fest-edition { font-size: .66rem; letter-spacing: .04em; }
   .fest-dock .fest-buy { font-size: .86rem; }
   .fest-separator { display: none; }
@@ -1030,6 +1265,8 @@ html:has(.fest-sheet[open]) { overflow: hidden; }
   .fest-day { font-size: .79rem; }
 }
 @media (min-width: 40rem) {
+  .fest .fest-hero-buy { display: none; }
+  .fest-speakers { --card: calc((100% - 1.5rem) / 3); }
   .fest-hero { grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr); gap: 1rem; padding-block: var(--gap); }
   .fest-art { position: static; width: 100%; max-height: none; }
   .fest-edition { width: 100%; font-size: .8rem; letter-spacing: .13em; }
@@ -1038,15 +1275,17 @@ html:has(.fest-sheet[open]) { overflow: hidden; }
   .fest-clock { justify-content: space-around; }
   .fest-dock-inner { gap: 1.5rem; }
   .fest-shortcut { font-size: .84rem; min-width: 4.5rem; }
-  .fest-up { right: 1.5rem; }
 }
 @media (min-width: 54rem) {
-  .fest-program { grid-template-columns: minmax(0, 1.32fr) minmax(0, 1fr); }
-  .fest-aside { gap: 2rem; }
+  .fest-sessions, .fest-invite { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .fest-invite .fest-heading { grid-column: 1 / -1; }
+  .fest-share, .fest-copy-status { grid-column: 1; }
+  .fest-rewards { grid-column: 2; grid-row: 2 / 4; }
+  .fest-day { min-height: 46px; }
   .fest-strip { gap: var(--gap); }
   .fest-clock { font-size: 1rem; }
   .fest-digit { gap: .4rem; }
-  .fest-up { bottom: 1.15rem; z-index: 4; }
+  .fest-up { position: fixed; right: 1.5rem; bottom: calc(1.15rem + env(safe-area-inset-bottom, 0px)); }
   .fest-footer { padding-right: 0; }
 }
 @container countdown (max-width: 30rem) {
@@ -1054,7 +1293,7 @@ html:has(.fest-sheet[open]) { overflow: hidden; }
   .fest-separator { display: none; }
 }
 @media (min-width: 68rem) {
-  html:is([data-layout='rail'], [data-layout='sidebar']):has(.fest) { scroll-padding-top: 0; }
+  html:is([data-layout='rail'], [data-layout='sidebar']).fest-page { --fest-header: 0px; }
   [data-layout='sidebar'] .fest { --bar: 13rem; }
   [data-layout='rail'] .fest { --bar: 72px; }
   :is([data-layout='rail'], [data-layout='sidebar']) .fest { padding-left: var(--bar); }
@@ -1072,6 +1311,41 @@ html:has(.fest-sheet[open]) { overflow: hidden; }
     left: calc(100% + 10px); right: auto; top: 0;
   }
   [data-layout='rail'] .fest-wordmark { display: none; }
+}
+@media (hover: hover) and (pointer: fine) {
+  .fest-tab:hover { color: var(--brand); }
+  .fest-lang:hover { background: var(--tint); color: var(--brand); }
+  .fest-link:hover { color: var(--brand); text-decoration: underline; }
+  .fest-chip:hover, .fest-square:hover { background: var(--tint); }
+  .fest-open:hover, .fest-person:hover { color: var(--brand); }
+  .fest-person:hover, .fest-tier:enabled:hover { border-color: var(--brand); transform: translateY(var(--lift)); }
+  .fest-shortcut:hover { color: var(--brand); }
+}
+
+@keyframes fest-tick {
+  from { opacity: .52; transform: translate3d(0, .24em, 0) rotateX(-24deg); }
+}
+@media (prefers-reduced-motion: no-preference) {
+  html.fest-page:not([data-motion='reduced']) {
+    scroll-snap-type: y proximity;
+  }
+  .fest-page:not([data-motion='reduced']) .fest-anchor { scroll-snap-align: start; }
+  .fest-page:not([data-motion='reduced']) .fest-speakers { scroll-snap-type: x mandatory; }
+  .fest-page:not([data-motion='reduced']) .fest-person {
+    scroll-snap-align: center;
+    scale: .96;
+  }
+  .fest-page:not([data-motion='reduced']) .fest-person.is-active { scale: 1; }
+  .fest-page:not([data-motion='reduced']) .fest-glow { transform: translate3d(0, calc(var(--travel, 0px) * .12), 0); }
+  .fest-page:not([data-motion='reduced']) .fest-art { transform: translate3d(0, calc(var(--travel, 0px) * -.045), 0); }
+  .fest-page:not([data-motion='reduced']) .fest-tick { animation: fest-tick var(--duration) var(--ease); }
+  html.fest-page:not([data-motion='reduced']) :is(button, a, [role="button"], [role="tab"], .choice, .yk-option) {
+    transition: transform 140ms cubic-bezier(0.23, 1, 0.32, 1), scale var(--duration) var(--ease),
+      color var(--duration) var(--ease), background-color var(--duration) var(--ease), border-color var(--duration) var(--ease);
+  }
+  html.fest-page:not([data-motion='reduced']) :is(button, a, [role="button"], [role="tab"], .choice, .yk-option):not(:disabled):active {
+    transform: scale(0.97);
+  }
 }
 `,
   'src/components/FestivalArt.vue': `<script setup lang="ts">
@@ -1125,5 +1399,187 @@ const ridges = Array.from({ length: 36 }, (_, i) => {
 公开活动信息写在 src/template-config.json，请勿填入凭证。开始时间须含 ISO 时区，页面自动换算访客当地时间。演示议程在 src/components/Programme.vue，活动文案和票种在 src/festival.ts，自定义标题与简介保持原文。
 
 模拟支付和核销仅供体验，请使用示例姓名。按活动名称和开始时间区分本机记录，localStorage 中保存姓名、电子票、收藏与邀请进度。联系方式和发票资料不写入存储。清除站点数据会重置记录，库存仅限当前浏览器演示，不支持并发交易。图码仅供展示。正式报名链接须为不含账号密码的 HTTP(S) 地址。外观和语言偏好保存在当前浏览器。
+
+分区导航会跟随页面滚动，嘉宾卡片可横滑或用箭头切换。手机上可从首屏或滚动后出现的底栏购票，下拉弹层顶部手柄、点击关闭按钮或按 Escape 可退出。外观中的“减弱”或系统减弱动态效果会关闭视差、滚动吸附、数字跳动与庆祝动画，保留手动导航和关闭操作。
+`,
+  "index.html": "<!doctype html>\n<html lang=\"zh-CN\"><head><meta charset=\"UTF-8\" /><meta name=\"viewport\" content=\"width=device-width, initial-scale=1.0, viewport-fit=cover\" /><title>demo-h5-event</title></head><body><div id=\"app\"></div><script type=\"module\" src=\"/src/main.ts\"></script></body></html>\n",
+  "src/components/SpeakerRail.vue": String.raw`<script setup lang="ts">
+import { onBeforeUnmount, onMounted, ref } from 'vue'
+import { useAppearance } from '../composables/useAppearance'
+import { useReducedMotion } from '../composables/useReducedMotion'
+
+defineProps<{ people: Record<string, { name: string; initials: string; role: string }> }>()
+defineEmits<{ open: [id: string] }>()
+const { tr } = useAppearance()
+const reduced = useReducedMotion()
+const rail = ref<HTMLElement>()
+const active = ref(0)
+const atStart = ref(true)
+const atEnd = ref(false)
+let frame = 0
+let observer: ResizeObserver
+
+// 用未缩放的布局宽度测距，避免按压和切换焦点时反复改变吸附目标。
+function update() {
+  frame = 0
+  const el = rail.value
+  if (!el) return
+  const center = el.scrollLeft + el.clientWidth / 2
+  let distance = Infinity
+  let nearest = 0
+  Array.from(el.children).forEach((card, i) => {
+    if (!(card instanceof HTMLElement)) return
+    const delta = Math.abs(card.offsetLeft + card.offsetWidth / 2 - center)
+    if (delta < distance) {
+      distance = delta
+      nearest = i
+    }
+  })
+  active.value = nearest
+  atStart.value = el.scrollLeft < 1
+  atEnd.value = el.scrollLeft + el.clientWidth >= el.scrollWidth - 1
+}
+function schedule() {
+  if (!frame) frame = requestAnimationFrame(update)
+}
+function move(step: number) {
+  const el = rail.value
+  const card = el?.children[active.value + step]
+  if (!el || !(card instanceof HTMLElement)) return
+  el.scrollTo({ left: card.offsetLeft + (card.offsetWidth - el.clientWidth) / 2,
+    behavior: reduced.value ? 'instant' : 'smooth' })
+}
+onMounted(() => {
+  observer = new ResizeObserver(schedule)
+  if (rail.value) observer.observe(rail.value)
+  update()
+})
+onBeforeUnmount(() => {
+  observer.disconnect()
+  cancelAnimationFrame(frame)
+})
+</script>
+
+<template>
+  <div class="fest-row">
+    <h2 id="fest-guest-title" class="fest-heading">{{ tr('分享嘉宾', 'Speakers') }}</h2>
+    <div class="fest-actions">
+      <button v-for="step in [-1, 1]" :key="step" class="icon-btn fest-square"
+        :disabled="step < 0 ? atStart : atEnd"
+        :aria-label="step < 0 ? tr('上一位嘉宾', 'Previous speaker') : tr('下一位嘉宾', 'Next speaker')"
+        @click="move(step)">
+        <svg class="fest-glyph" viewBox="0 0 24 24" aria-hidden="true">
+          <path :d="step < 0 ? 'M15 6l-6 6 6 6' : 'M9 6l6 6-6 6'"/>
+        </svg>
+      </button>
+    </div>
+  </div>
+  <div ref="rail" class="fest-speakers" role="group" aria-labelledby="fest-guest-title" @scroll.passive="schedule">
+    <button v-for="(p, id, i) in people" :key="id" class="fest-card fest-person"
+      :class="{ 'is-active': i === active }" @click="$emit('open', id)">
+      <span class="fest-avatar" :data-person="id" aria-hidden="true">{{ p.initials }}</span>
+      <strong>{{ p.name }}</strong><span class="fest-note">{{ p.role }}</span>
+    </button>
+  </div>
+</template>
+`,
+  "src/composables/useFestivalScroll.ts": String.raw`import { onBeforeUnmount, onMounted, ref, watch } from 'vue'
+import { useReducedMotion } from './useReducedMotion'
+
+export const sections = ['home', 'agenda', 'speakers', 'invite'] as const
+type Section = typeof sections[number]
+
+export function useFestivalScroll() {
+  const reduced = useReducedMotion()
+  const active = ref<Section>('home')
+  const pastHero = ref(false)
+  const nav = ref<HTMLElement>()
+  const root = document.documentElement
+  const target = (section: Section) => document.getElementById('fest-' + section)
+  let frame = 0
+  let observer: ResizeObserver
+
+  function update() {
+    frame = 0
+    const hero = target('home')
+    if (!hero || !nav.value) return
+    const edge = nav.value.getBoundingClientRect().bottom
+    const bounds = hero.getBoundingClientRect()
+    const atEnd = window.scrollY + window.innerHeight >= root.scrollHeight - 2
+    // 最后一节可能不足一屏，滚到底部时仍应命中邀请区。
+    let current: Section = 'home'
+    for (const section of sections) {
+      const element = target(section)
+      if (element && element.getBoundingClientRect().top <= edge + 32) current = section
+    }
+    active.value = atEnd ? 'invite' : current
+    pastHero.value = bounds.bottom <= edge + 24 || atEnd
+    if (reduced.value) hero.style.removeProperty('--travel')
+    else {
+      // 将视差限制在首屏前 350px，后续滚动不再扩大位移。
+      const travel = Math.min(350, Math.max(0, window.scrollY))
+      hero.style.setProperty('--travel', travel + 'px')
+    }
+  }
+
+  function schedule() {
+    if (!frame) frame = requestAnimationFrame(update)
+  }
+
+  function reveal(section: Section, focus = false) {
+    const element = target(section)
+    if (focus) element?.focus({ preventScroll: true })
+    const behavior = reduced.value ? 'instant' : 'smooth'
+    if (section === 'home') window.scrollTo({ top: 0, behavior })
+    else element?.scrollIntoView({ block: 'start', behavior })
+  }
+
+  watch(reduced, schedule)
+  onMounted(() => {
+    root.classList.add('fest-page')
+    observer = new ResizeObserver(schedule)
+    for (const section of sections) {
+      const element = target(section)
+      if (element) observer.observe(element)
+    }
+    window.addEventListener('scroll', schedule, { passive: true })
+    window.addEventListener('resize', schedule)
+    update()
+  })
+  onBeforeUnmount(() => {
+    root.classList.remove('fest-page')
+    observer.disconnect()
+    window.removeEventListener('scroll', schedule)
+    window.removeEventListener('resize', schedule)
+    cancelAnimationFrame(frame)
+  })
+  return { active, pastHero, nav, reveal }
+}
+`,
+  "src/composables/useReducedMotion.ts": String.raw`import { inject, onBeforeUnmount, provide, readonly, ref, type InjectionKey, type Ref } from 'vue'
+
+const motionKey: InjectionKey<Readonly<Ref<boolean>>> = Symbol('festival-motion')
+
+export function useReducedMotion(): Readonly<Ref<boolean>> {
+  const inherited = inject(motionKey, null)
+  if (inherited) return inherited
+
+  // 以共享外观写入的根属性为准，让滚动、弹层和庆祝动画与 CSS 使用同一判定。
+  const root = document.documentElement
+  const media = matchMedia('(prefers-reduced-motion: reduce)')
+  const matches = () => media.matches || root.dataset.motion === 'reduced'
+  const reduced = ref(matches())
+  const update = () => { reduced.value = matches() }
+  const observer = new MutationObserver(update)
+  observer.observe(root, { attributeFilter: ['data-motion'] })
+  media.addEventListener('change', update)
+  onBeforeUnmount(() => {
+    observer.disconnect()
+    media.removeEventListener('change', update)
+  })
+  const preference = readonly(reduced)
+  provide(motionKey, preference)
+  return preference
+}
 `,
 };
