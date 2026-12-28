@@ -5,7 +5,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "vue-web",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
+    "templateVersion": "b29-a52a4a369d9c12056197a1915a8f1a8f05e2219fc98e663244be4fcc9b34e6d6",
     "fileMapDigest": "fe5b54b171e39db02576d8b4a26c859af0284f63aaee4de4267117866ca3f086",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -18,7 +18,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "theme"
     ],
-    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
+    "templateVersion": "b29-a52a4a369d9c12056197a1915a8f1a8f05e2219fc98e663244be4fcc9b34e6d6",
     "fileMapDigest": "872c8fc454c9751f8cf3c28548540df12e2a1fe9d03c582c584773a612dd0f81",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -31,7 +31,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "router"
     ],
-    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
+    "templateVersion": "b29-a52a4a369d9c12056197a1915a8f1a8f05e2219fc98e663244be4fcc9b34e6d6",
     "fileMapDigest": "7d2efbcc3dcfa03c2a15fdf8b693ffd52dbd576f58c599be84d0bf21524e3522",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -45,7 +45,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "theme",
       "router"
     ],
-    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
+    "templateVersion": "b29-a52a4a369d9c12056197a1915a8f1a8f05e2219fc98e663244be4fcc9b34e6d6",
     "fileMapDigest": "146a8526b06df8c44aec1304e79bf58e4d00d494717d8efcaae3d52a18ab25f5",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -58,7 +58,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "pinia"
     ],
-    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
+    "templateVersion": "b29-a52a4a369d9c12056197a1915a8f1a8f05e2219fc98e663244be4fcc9b34e6d6",
     "fileMapDigest": "6a00c8aa94c8f2b1699fe9b7985c8e1311eda15ac4620158a363e8b7c17bc117",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -72,7 +72,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "theme",
       "pinia"
     ],
-    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
+    "templateVersion": "b29-a52a4a369d9c12056197a1915a8f1a8f05e2219fc98e663244be4fcc9b34e6d6",
     "fileMapDigest": "de31e113a978cf0b6e303bc6b8628ac05969e9d9851128ee9bba12ea6e63a444",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -86,7 +86,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "router",
       "pinia"
     ],
-    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
+    "templateVersion": "b29-a52a4a369d9c12056197a1915a8f1a8f05e2219fc98e663244be4fcc9b34e6d6",
     "fileMapDigest": "1b81abefed8109e72601269e13f1a105db1263ea1017739438415ad7719305bf",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -101,7 +101,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "router",
       "pinia"
     ],
-    "templateVersion": "b29-784f7ffa2c18b80c4a5009418ac4a8607ee1fd5de739503d7eadfd737f92bbec",
+    "templateVersion": "b29-a52a4a369d9c12056197a1915a8f1a8f05e2219fc98e663244be4fcc9b34e6d6",
     "fileMapDigest": "fadc2820335b0512d085d4228cd5e6109c98e7c57592b6ad895e1e3eb83afa00",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -112,8 +112,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "vue-web",
     "sampleId": "h5-event",
     "features": [],
-    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
-    "fileMapDigest": "65b99d64548ef3faa762651ba24abf76f4d4679f964f87fb4888614d389db1f8",
+    "templateVersion": "b29-c8f75d87f453625090cb2ddd7f119fb56765cdeface40c68d10609c141f15ae2",
+    "fileMapDigest": "c5692a65408d71cae19291e3337251f861fc4561a9a44854720c8b99963fc669",
     "groups": [
       {
         "name": "app",
@@ -193,8 +193,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "theme"
     ],
-    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
-    "fileMapDigest": "aaedb8dd0b7d7a509ef27b605318bfa03e5f8b320002b22dad40b44436b9d3b7",
+    "templateVersion": "b29-c8f75d87f453625090cb2ddd7f119fb56765cdeface40c68d10609c141f15ae2",
+    "fileMapDigest": "65bf33245f593cc4103e950850b6986f67306a5b93551149b6d68d6076f0220a",
     "groups": [
       {
         "name": "app",
@@ -274,8 +274,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "router"
     ],
-    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
-    "fileMapDigest": "c818b5bedf6b609c7cd2329488b21ad85134e20d783d12e9753ce9e6fa3d9504",
+    "templateVersion": "b29-c8f75d87f453625090cb2ddd7f119fb56765cdeface40c68d10609c141f15ae2",
+    "fileMapDigest": "cf589f8cc45c9cf471b9dd7730148e42663941c112ab6d7e46abc051a297f1f9",
     "groups": [
       {
         "name": "app",
@@ -356,8 +356,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "theme",
       "router"
     ],
-    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
-    "fileMapDigest": "d4d67876269d937da08303aa489d99b60f0366fd3181f9a7234db755b1adc796",
+    "templateVersion": "b29-c8f75d87f453625090cb2ddd7f119fb56765cdeface40c68d10609c141f15ae2",
+    "fileMapDigest": "5c4e519de7e1f81ebb2c43f8eb8adc6b1ee737612db9f5a660e533b198109704",
     "groups": [
       {
         "name": "app",
@@ -437,8 +437,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "features": [
       "pinia"
     ],
-    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
-    "fileMapDigest": "7c4edffaf3e6881d9ffad35e7e4fd989bbfc16a4e4b67e6c8205f3215ad0ee58",
+    "templateVersion": "b29-c8f75d87f453625090cb2ddd7f119fb56765cdeface40c68d10609c141f15ae2",
+    "fileMapDigest": "929958529f7277a04df5dd8cdde8218b5f2449a8777de2492aab9efb03cf3b50",
     "groups": [
       {
         "name": "app",
@@ -519,8 +519,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "theme",
       "pinia"
     ],
-    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
-    "fileMapDigest": "97eb327c903d4cd9375ec32acdfba1202dfc3fd6b1359363ad22be8842e69eb2",
+    "templateVersion": "b29-c8f75d87f453625090cb2ddd7f119fb56765cdeface40c68d10609c141f15ae2",
+    "fileMapDigest": "0ab2e67589e7cb335a6596dbd2859ab24594781f335bea766ad10346b5c359d0",
     "groups": [
       {
         "name": "app",
@@ -601,8 +601,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "router",
       "pinia"
     ],
-    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
-    "fileMapDigest": "3c8e47267841c90e7a843c3861645d61c19968026dc873f1002d220de5b84080",
+    "templateVersion": "b29-c8f75d87f453625090cb2ddd7f119fb56765cdeface40c68d10609c141f15ae2",
+    "fileMapDigest": "ccd0c1b7cf69cc8b857ca59ddf3cae9ad1b83b1cbb7c1562f4d7d8fe42347e9e",
     "groups": [
       {
         "name": "app",
@@ -684,8 +684,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
       "router",
       "pinia"
     ],
-    "templateVersion": "b29-2f1ddbd5d3f7a9734c91f4dfc0de38835c1008049ce604487adb567a769ad301",
-    "fileMapDigest": "d1ced1066004eb941923a5687aa9c0ff8fba9f70903e442f4d737cc5b2c1d2bb",
+    "templateVersion": "b29-c8f75d87f453625090cb2ddd7f119fb56765cdeface40c68d10609c141f15ae2",
+    "fileMapDigest": "b24987c2a1c91ac43e4e09aedf83bbf758615e2f869f38a2049a7194268360df",
     "groups": [
       {
         "name": "app",
@@ -763,7 +763,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "vue-admin",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-14bbde1ff2400ae322ab2f976c55182561b51a4fb99ca550c9db3105bbc0dc85",
+    "templateVersion": "b29-46e85113ee76fd5969b15ac094d5465660313a9c3eb2d279aecfb7bc3e9a0cc6",
     "fileMapDigest": "760f35a65a1492ad7bcd691d9a10d67d6d3b8039738fafff357bd60646b7f41c",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -774,8 +774,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "vue-admin",
     "sampleId": "operations-dashboard",
     "features": [],
-    "templateVersion": "b29-4c3deed3ca9bc30ecaaed959cc880af925fe7127ec69f140932cfa460a10ef28",
-    "fileMapDigest": "a5ada5e61f92418c6e902410befc1d73946f41a65e80de4eddbd53a19eac1801",
+    "templateVersion": "b29-ef9fefda65efd4a32f5b01be3536cc7ab6696b9bcebb94601c2b1314b5697764",
+    "fileMapDigest": "514f0159423299fcb6b0c1521926d3cf1ea3bd606376768ca0a2fdfaacb3865f",
     "groups": [
       {
         "name": "api",
@@ -888,7 +888,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "nuxt-site",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-e0ee7323f97bca33d30236d0c74f2ac741ed3deaa712e6e22b8b7a1df9043b67",
+    "templateVersion": "b29-754ae9af78832b700f8fca95bf5e0110887da48e3d4a24b7b9c91fc2ba02502f",
     "fileMapDigest": "bad7d7ada47398a9b00920c2310aea4cd83430bf854bcb13e1e86080397e05b4",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -899,8 +899,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "nuxt-site",
     "sampleId": "company-site",
     "features": [],
-    "templateVersion": "b29-4f32087f95aa1cfc516c20c1720546b780f7bdb0cb317a8ab1e3634f622a78a7",
-    "fileMapDigest": "add5270e5d07e2f94c9a932bf2bd0f6163cf7ada92a4825df40d1350d7199e0f",
+    "templateVersion": "b29-ef5152a61a4cdc9c8bfe9a02f5fa3aea5a61e649cbc3021591c8762b9bd59910",
+    "fileMapDigest": "1c252ba8fc6dc917e2044f147f1fcc004a9cd7c6ef89f636b598245906ad78e0",
     "groups": [
       {
         "name": "app",
@@ -996,8 +996,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "nuxt-site",
     "sampleId": "editorial-blog",
     "features": [],
-    "templateVersion": "b29-9cf8356f448df96d43801c54ed581928a6a8de3282b14413b5892f515eb80625",
-    "fileMapDigest": "e05228ddd97534cff09e502432d8f97b76acb5952aa8c2056732418272654734",
+    "templateVersion": "b29-86e959cd3effb97c4d613e81f404ad64f67a8f67d5ab70ac9fb795adb0186176",
+    "fileMapDigest": "f5abcb7f260b056504a875d02a35b487e262244957d96bb4f7aa75acd6849b71",
     "groups": [
       {
         "name": "app",
@@ -1092,7 +1092,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "uniapp",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-ef3e4e757dfacd1781eff6914fd3f62b4a23fdde2f245b284eab2b9078e89d71",
+    "templateVersion": "b29-e792282aa73f20fe080210fe5238ea1787aae32a98cc6c3303a39f3c26e45a52",
     "fileMapDigest": "0ad6c08d34dc1a321fc550e5eed9d73bb3c09af4a81622cf0df2b1fe48512bf7",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -1103,8 +1103,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "uniapp",
     "sampleId": "mini-program-storefront",
     "features": [],
-    "templateVersion": "b29-235806c9bd67e2c0f8a89af26f6758afd005668a77faf050bbfdbf6ba8c7cc2a",
-    "fileMapDigest": "819255b65ba7b79d1b57aa1c3159e9bc2caecc8ad5ecd2eb9165407737ec4ee8",
+    "templateVersion": "b29-77cfb4043aa97fecea08b41073295efce93c375628a5a4174fba8bcaa9732696",
+    "fileMapDigest": "9cca15f09f72e6b00dbecce4faa6997faa0d958cedf4d9e832cc9387f465301b",
     "groups": [
       {
         "name": "api",
@@ -1162,12 +1162,12 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
               },
               {
                 "file": "src/manifest.json",
-                "line": 39,
+                "line": 40,
                 "column": 14
               },
               {
                 "file": "src/pages.json",
-                "line": 30,
+                "line": 21,
                 "column": 31
               },
               {
@@ -1231,7 +1231,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
         ]
       }
     ],
-    "schemaDigest": "4443c3e19d1e1cb9eb1a9bc73ded9def5c28fcfdeeac1673d1fa8fbfe6febb22",
+    "schemaDigest": "f67da22e4339fafce36086eaad953d36c619c183aa84461dd08b4fc4a62c1ed7",
     "scannerVersion": "b29-json-v1",
     "skippedFiles": 1
   },
@@ -1239,7 +1239,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "tauri-desktop",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-1d76d408bf29249e1ce6cd70a9ef6125cf8847a217c0c4896779911f4a7b1a83",
+    "templateVersion": "b29-d8aa8b793b76bd40788058fede53e9090180d2ff9279e9ef0d9d1180920b878c",
     "fileMapDigest": "8916ca0e7cfddb7c2c4a3fe1efd00901de6eb5957323e119ce7b31b4d245751d",
     "groups": [],
     "schemaDigest": "4f53cda18c2baa0c0354bb5f9a3ecbe5ed12ab4d8e11ba873c2f11161202b945",
@@ -1250,8 +1250,8 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "tauri-desktop",
     "sampleId": "desktop-utility",
     "features": [],
-    "templateVersion": "b29-3ac63267b49f1bbddaf4d4ed3cfb79833fe1a192878137426f9595da87ca319d",
-    "fileMapDigest": "db0f297a187f89f1cc7ca5f6ce7d9090a87b93bd6c8a08ef4d0c798ac8d44fa8",
+    "templateVersion": "b29-c2cfca434351656aa1eba57d066cee12cb6c071667368b480de7808469355cad",
+    "fileMapDigest": "d78317583d335522cffe1cf73b022a39582e80d821424f8f0e4c3c13c85c241c",
     "groups": [
       {
         "name": "app",
@@ -1367,7 +1367,7 @@ export const bundledTemplateDescriptors: TemplateDescriptor[] = [
     "templateId": "var-fixture",
     "sampleId": null,
     "features": [],
-    "templateVersion": "b29-672d4d029826c5c8e0c151b58a34776bc96751ed382ba2ab112edfc9924a7a2c",
+    "templateVersion": "b29-dd877b32a49afc7f3567f53fadebcdbe0b62041aca7bc71bc9f3278c4f97199c",
     "fileMapDigest": "620cbdd2b7863aba13c38d7a5ffc80023429fe131fa1420683e919ba3a0ee71f",
     "groups": [
       {

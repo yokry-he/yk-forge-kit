@@ -61,12 +61,15 @@ export function composeProjectSample(base: Record<string, string>, options: Proj
     files['src/manifest.json'] = structuredConfig(base['src/manifest.json']!, value => {
       value.name = token('app.name');
       (value['mp-weixin'] as Record<string, unknown>).appid = token('weapp.appId');
+      (value['mp-weixin'] as Record<string, unknown>).darkmode = true;
       (value.h5 as Record<string, unknown>).title = token('app.name');
     });
     files['src/pages.json'] = structuredConfig(base['src/pages.json']!, value => {
-      (value.globalStyle as Record<string, unknown>).navigationBarTitleText = token('app.name');
-      const tabs = (value.tabBar as { list: { text: string }[] }).list;
-      tabs[1]!.text = '商品'; tabs[2]!.text = '购物车';
+      // 自绘导航与页面共享语言、主题和购物车数量，基础模板的原生 tabBar 保持独立。
+      Object.assign(value.globalStyle as object, { navigationBarTitleText: token('app.name'), navigationStyle: 'custom' });
+      const pages = value.pages as { path: string }[];
+      value.pages = [...pages.map(({ path }) => ({ path })), { path: 'pages/cart/index' }];
+      delete value.tabBar;
     });
   }
   if (options.sampleId === 'desktop-utility') {
