@@ -249,6 +249,20 @@ describe('技术栈推荐和主机准备', () => {
     expect(steps[0]!.get('pre').isVisible()).toBe(false);
     expect(executeHostSetup).not.toHaveBeenCalled();
   });
+  it('展开的安装命令使用可横向滚动的命令块，并保留键盘焦点', async () => {
+    vi.mocked(planHostSetup).mockResolvedValue(plan);
+    const wrapper = await render('', document.body);
+    await button(wrapper, '一键准备环境').trigger('click');
+    await button(wrapper, '预览安装计划').trigger('click'); await flushPromises();
+    const step = wrapper.findAll('.setup-step')[0]!;
+    await step.get('button').trigger('click');
+    const pre = step.get('pre');
+    expect(pre.classes()).toContain('setup-command');
+    expect(pre.attributes('tabindex')).toBe('0');
+    // 折叠动画依赖的 overflow: hidden 只保留在外层 setup-clip 上。
+    expect(step.get('.setup-clip').element.contains(pre.element)).toBe(true);
+    expect(pre.element.parentElement?.classList.contains('setup-clip')).toBe(true);
+  });
   it('更换镜像后必须重新预览和确认，按签发计划执行并补齐日志、重新预检', async () => {
     vi.mocked(planHostSetup).mockImplementation(async (_, __, mirror) => ({ ...plan, mirror, steps: [...plan.steps] }));
     vi.mocked(executeHostSetup).mockResolvedValue(setup);

@@ -120,7 +120,7 @@ watch(jobId, id => void poll(id), { immediate: true });
             <div v-show="expandedSteps.has(step.id)" :id="disclosureId + '-' + step.id"
               class="setup-body" :inert="!expandedSteps.has(step.id)">
               <div class="setup-clip">
-                <pre class="deploy-preview" tabindex="0" :aria-label="label(step.id, step.summary)">{{ step.command }}</pre>
+                <pre class="deploy-preview setup-command" tabindex="0" :aria-label="label(step.id, step.summary)">{{ step.command }}</pre>
               </div>
             </div>
           </Transition>
@@ -166,7 +166,7 @@ watch(jobId, id => void poll(id), { immediate: true });
   border: 1px solid var(--border-subtle); border-radius: var(--radius); font-size: .875rem;
 }
 .setup-commands { display: grid; gap: .875rem; margin: 0; padding-left: 1.5rem; grid-template-columns: minmax(0, 1fr); }
-.setup-step { font-size: .8125rem; line-height: 1.7; }
+.setup-step { min-width: 0; font-size: .8125rem; line-height: 1.7; }
 .setup-summary {
   justify-content: flex-start; width: 100%; height: auto; min-height: 2.5rem;
   white-space: normal; text-align: left; color: var(--ink-primary);
@@ -178,7 +178,12 @@ watch(jobId, id => void poll(id), { immediate: true });
 }
 .setup-summary[aria-expanded="true"] .setup-chevron { transform: rotate(45deg); }
 .setup-body { display: grid; grid-template-rows: 1fr; grid-template-columns: minmax(0, 1fr); }
-.setup-clip { min-height: 0; overflow: hidden; }
+.setup-clip { min-width: 0; min-height: 0; overflow: hidden; }
+/* 长命令保持单行，在命令块内部横向滚动，而不是在右侧被裁切。 */
+.setup-command {
+  max-width: 100%; min-width: 0; overflow-x: auto; white-space: pre; overflow-wrap: normal; word-break: normal;
+  scrollbar-width: thin; scrollbar-color: var(--border-strong) transparent;
+}
 .setup-expand-enter-active, .setup-expand-leave-active {
   transition: grid-template-rows var(--dur-base) var(--ease-spring), opacity var(--dur-fast) var(--ease-out);
 }
