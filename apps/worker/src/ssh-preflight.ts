@@ -1,0 +1,34 @@
+import { DeployBasePathSchema, DeployModeSchema, DeployPreflightSchema, type DeployPreflight } from '@forgekit/contracts';
+import { SshDeployError } from './ssh-command';
+import { shellQuote } from './ssh-release';
+
+// 只输出固定标记，工具版本、目录和 Docker 诊断信息均不回传。
+export function preflightCommand(path: string, mode: string) {
+  const base = shellQuote(DeployBasePathSchema.parse(path));
+  const selected = DeployModeSchema.parse(mode);
+  return `set -u
+export PATH="$PATH:/usr/local/bin:/usr/sbin:/sbin"
+base=${base}
+for tool in tar flock timeout df awk mv; do
+  command -v "$tool" >/dev/null 2>&1 || { echo preflight_tools; break; }
+done
+[ -d "$base" ] && [ -w "$base" ] && [ ! -L "$base" ] || echo preflight_path
+df -Pk "$base" 2>/dev/null | awk 'NR==2 && $4>=${selected === 'static' ? 102400 : 524288} {ok=1} END {exit !ok}' || echo preflight_disk
+${selected === 'static' ? '' : `python3 -I -c 'import sys; sys.exit(sys.version_info < (3,8))' >/dev/null 2>&1 || echo preflight_tools
+timeout 6s docker info >/dev/null 2>&1 || echo preflight_docker
+${selected === 'compose' ? `timeout 4s docker compose version --short 2>/dev/null | awk -F. '{sub(/^v/,"",$1); if ($1+0>2 || ($1+0==2 && $2+0>=30)) ok=1} END {exit !ok}' || echo preflight_compose` : ''}
+prefix="$base/.forgekit-nginx"
+[ -w "$prefix" ] && [ -w "$prefix/sites" ] && [ -f "$prefix/nginx.pid" ] && [ ! -L "$prefix/sites" ] && [ ! -L "$prefix" ] &&
+  python3 -I -c 'import os,sys; pid=int(open(sys.argv[1]).read()); pid>1 or sys.exit(1); os.kill(pid,0)' "$prefix/nginx.pid" >/dev/null 2>&1 &&
+  timeout 4s nginx -p "$prefix/" -c nginx.conf -t >/dev/null 2>&1 || echo preflight_nginx`}
+echo FK_CHECKED`;
+}
+
+export function parsePreflight(output: string): DeployPreflight {
+  const errors = output.trim().split('\n');
+  if (errors.pop() === 'FK_CHECKED') {
+    const result = DeployPreflightSchema.safeParse({ ok: !errors.length, errors });
+    if (result.success) return result.data;
+  }
+  throw new SshDeployError('deploy_remote_result_invalid');
+}

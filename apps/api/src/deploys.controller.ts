@@ -22,6 +22,17 @@ export class DeploysController {
   @Patch('deploy-targets/:targetId') updateTarget(@Param('id') pid: string, @Param('targetId') tid: string, @Body() body: unknown, @Req() req: ProjectAuthRequest) {
     return this.deploys.saveTarget(id(pid), id(tid), parseBuildInput(DeployTargetUpdateSchema, body), requireProjectAuth(req));
   }
+  @Header('Cache-Control', 'no-store')
+  @Post('deploy-targets/:targetId/preflight') @HttpCode(200)
+  preflight(@Param('id') pid: string, @Param('targetId') tid: string, @Body() body: unknown, @Req() req: ProjectAuthRequest) {
+    parseBuildInput(EmptyDeployRequestSchema, body ?? {});
+    return this.deploys.preflight(id(pid), id(tid), requireProjectAuth(req));
+  }
+  @Header('Cache-Control', 'no-store')
+  @Get('deploy-targets/:targetId/releases')
+  releases(@Param('id') pid: string, @Param('targetId') tid: string, @Req() req: ProjectAuthRequest) {
+    return this.deploys.releases(id(pid), id(tid), requireProjectAuth(req));
+  }
   @Delete('deploy-targets/:targetId') @HttpCode(204)
   removeTarget(@Param('id') pid: string, @Param('targetId') tid: string, @Req() req: ProjectAuthRequest) {
     return this.deploys.removeTarget(id(pid), id(tid), requireProjectAuth(req));

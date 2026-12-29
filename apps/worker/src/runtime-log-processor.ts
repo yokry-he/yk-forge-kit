@@ -36,22 +36,32 @@ export class RuntimeLogProcessor {
     const timer = setTimeout(() => abort.abort(), Math.max(1, row.expiresAt.getTime() - Date.now()));
     let monitor: ReturnType<typeof setTimeout> | undefined, monitoring: Promise<void> | undefined;
     let resolved: ResolvedVariables = { values: {}, secrets: [] };
+    const authorizedTarget = async () => {
+      const target = await this.targets.target(row.projectId, row.deployTargetId);
+      if (!target || target.disabledAt || !target.currentReleaseId || target.projectId !== row.projectId || target.id !== row.deployTargetId) return;
+      if (row.input.source === 'container') {
+        if (row.domainId !== null || row.input.deployTargetId !== target.id || !['container', 'compose'].includes(target.mode)) return;
+      } else {
+        if (!row.domainId || row.input.domainId !== row.domainId) return;
+        const domain = await this.domains.get(row.domainId);
+        if (!domain || domain.projectId !== row.projectId || domain.deployTargetId !== target.id ||
+            domain.status === 'revoked' || !domain.claimedHostname) return;
+      }
+      return target;
+    };
     const check = async () => {
       try {
         const current = await this.sessions.get(sessionId);
-        const domain = await this.domains.get(row.domainId);
-        const target = await this.targets.target(row.projectId, row.deployTargetId);
         if (!current || current.status !== 'running' || current.leaseUntil.getTime() <= Date.now() ||
-          !domain || domain.status === 'revoked' || !domain.claimedHostname || !target || target.disabledAt) abort.abort();
+          !await authorizedTarget()) abort.abort();
       } catch { abort.abort(); }
       if (!abort.signal.aborted) monitor = setTimeout(schedule, 500);
     };
     const schedule = () => { monitoring = check(); };
     try {
       if (this.stopping) abort.abort();
-      const target = await this.targets.target(row.projectId, row.deployTargetId), domain = await this.domains.get(row.domainId);
-      if (!target || target.disabledAt || !target.currentReleaseId || !domain || domain.projectId !== row.projectId ||
-        domain.deployTargetId !== target.id || domain.status === 'revoked' || !domain.claimedHostname) throw new Error('runtime_target_unavailable');
+      const target = await authorizedTarget();
+      if (!target) throw new Error('runtime_target_unavailable');
       resolved = await this.variables(row.projectId);
       const redact = (line: string) => redactBuildLog(line, [...resolved.secrets, target.encryptedPrivateKey ?? '', process.env.FORGEKIT_DEPLOY_ENCRYPTION_KEY ?? '']);
       const logs = new CappedBuildLogs({ write: async (_stream, content) => { await this.sessions.append(sessionId, content); } }, limits.bytes, redact);

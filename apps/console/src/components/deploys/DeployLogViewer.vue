@@ -3,6 +3,8 @@ import { computed, nextTick, ref, toRef, watch } from 'vue';
 import type { Deployment, BuildLogChunk, DeployStreamEnd } from '@forgekit/contracts';
 import { useDeployLogStream } from '../../composables/useDeployLogStream';
 
+import { useI18n } from '../../i18n/useI18n';
+const { t, locale } = useI18n();
 const props = defineProps<{ projectId: string; deploymentId: string }>();
 const emit = defineEmits<{
   status: [deployment: Deployment];
@@ -51,57 +53,26 @@ watch(end, (e) => {
   if (e) emit('end', e);
 });
 
-const stateText = computed(() => {
-  switch (state.value) {
-    case 'connecting':
-      return '连接中…';
-    case 'connected':
-      return '已连接';
-    case 'reconnecting':
-      return '重新连接中…';
-    case 'ended':
-      return '已结束';
-    case 'error':
-      return '连接错误';
-    case 'closed':
-      return '已关闭';
-    default:
-      return '';
-  }
-});
-
-const reconnectLabel = computed(() => {
-  if (state.value === 'ended') return '刷新日志';
-  if (state.value === 'error' || state.value === 'closed') return '重新连接';
-  return '刷新日志';
-});
+const stateText = computed(() => t('deploy.stream.' + state.value));
+const reconnectLabel = computed(() => t(state.value === 'error' || state.value === 'closed' ? 'deploy.stream.reconnect' : 'deploy.stream.refresh'));
 
 function streamLabel(stream: BuildLogChunk['stream']): string {
-  switch (stream) {
-    case 'stdout':
-      return '标准输出';
-    case 'stderr':
-      return '标准错误';
-    case 'system':
-      return '系统';
-    default:
-      return stream;
-  }
+  return t('deploy.stream.' + stream);
 }
 
 function formatTime(ts: string): string {
-  return new Date(ts).toLocaleString('zh-CN', { hour12: false });
+  return new Date(ts).toLocaleString(locale.value, { hour12: false });
 }
 </script>
 
 <template>
-  <section class="build-log-viewer" aria-label="部署日志">
+  <section class="build-log-viewer" :aria-label="t('deploy.logs')">
     <div class="build-log-toolbar">
       <span class="build-log-status" role="status">{{ stateText }}</span>
       <span v-if="error" class="build-log-error" role="alert">{{ error }}</span>
       <label class="build-log-autoscroll">
         <input v-model="autoScroll" type="checkbox" />
-        自动滚动
+        {{ t('deploy.runtime.auto') }}
       </label>
       <button
         type="button"
@@ -113,14 +84,14 @@ function formatTime(ts: string): string {
       </button>
     </div>
 
-    <div v-if="truncated" class="build-log-truncated" role="status">仅显示最近日志</div>
+    <div v-if="truncated" class="build-log-truncated" role="status">{{ t('deploy.stream.truncated') }}</div>
 
     <div
       ref="logContainer"
       class="build-log-container"
       tabindex="0"
       role="region"
-      aria-label="部署日志内容"
+      :aria-label="t('deploy.stream.content')"
     >
       <pre v-if="chunks.length > 0" class="build-log-list"><span
         v-for="chunk in chunks" :key="chunk.seq"
@@ -128,7 +99,7 @@ function formatTime(ts: string): string {
         :title="`${streamLabel(chunk.stream)} · ${formatTime(chunk.ts)}`"
         role="group" :aria-label="streamLabel(chunk.stream)"
       >{{ chunk.content }}</span></pre>
-      <p v-else class="build-log-empty">暂无日志。</p>
+      <p v-else class="build-log-empty">{{ t('deploy.stream.empty') }}</p>
     </div>
   </section>
 </template>

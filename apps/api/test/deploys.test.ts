@@ -24,7 +24,9 @@ const job: DeploymentRow = { id: randomUUID(), projectId, buildId, deployTargetI
 const save = vi.spyOn(DeployRepository.prototype, 'saveTarget'), getTarget = vi.spyOn(DeployRepository.prototype, 'target');
 const listTargets = vi.spyOn(DeployRepository.prototype, 'listTargets'), remove = vi.spyOn(DeployRepository.prototype, 'removeTarget');
 const create = vi.spyOn(DeployRepository.prototype, 'create'), get = vi.spyOn(DeployRepository.prototype, 'get'), transition = vi.spyOn(DeployRepository.prototype, 'transition');
-const enqueue = vi.fn(), requireConfigured = vi.fn(), consume = vi.fn();
+const auditPreflight = vi.spyOn(DeployRepository.prototype, 'auditPreflight');
+const retained = vi.spyOn(DeployRepository.prototype, 'retained');
+const preflight = vi.fn(), enqueue = vi.fn(), requireConfigured = vi.fn(), consume = vi.fn();
 @Module({ controllers: [DeploysController], providers: [DeploysService, ProjectApiGuard,
   { provide: DatabaseService, useValue: { db: {} } },
   { provide: ProjectsService, useValue: {
@@ -33,7 +35,7 @@ const enqueue = vi.fn(), requireConfigured = vi.fn(), consume = vi.fn();
       if (id !== projectId || auth.subject === 'outsider') throw new NotFoundException();
       if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
     },
-  } }, { provide: DeployQueueService, useValue: { enqueue, requireConfigured } },
+  } }, { provide: DeployQueueService, useValue: { enqueue, requireConfigured, preflight } },
   { provide: InvitationRateLimiter, useValue: { consume } },
   { provide: AuthService, useValue: { authenticate: async (header?: string) => {
     const subject = header?.replace('Bearer ', ''); if (!subject) throw new UnauthorizedException(); return { issuer: 'https://issuer.example', subject };
@@ -98,5 +100,46 @@ describe('B12 authorized deploy APIs', () => {
     expect(create).toHaveBeenLastCalledWith({ projectId, buildId, deployTargetId: targetId, actor: actorId, rollbackOf: job.id });
     expect((await request(`/deployments/${job.id}/rollback`, 'POST', { command: 'injection' })).status).toBe(400);
     create.mockRejectedValueOnce(new DeployConflictError()); expect((await request('/deployments', 'POST', { buildId, deployTargetId: targetId })).status).toBe(409);
+  });
+});
+
+describe('V1 多栈部署', () => {
+  it('校验模式与配置，目标响应只返回公开配置', async () => {
+    const path = '/deploy-targets/' + targetId;
+    for (const value of [{ mode: 'shell' }, { mode: 'compose', config: { composeFile: '../../etc/passwd' } },
+      { mode: 'container', config: { healthPath: '/health;id' } }, { mode: 'compose', config: { imageRef: 'nginx' } }]) {
+      expect((await request(path, 'PATCH', { ...input, ...value })).status).toBe(400);
+    }
+    getTarget.mockResolvedValueOnce({ ...target, mode: 'container', config: null });
+    const result = await request(path, 'PATCH', { ...input, mode: 'container', config: { imageRef: 'demo:1' } });
+    expect(result.status).toBe(200);
+    expect(save.mock.calls[0]?.[3]).toMatchObject({ mode: 'container', config: { imageRef: 'demo:1', healthPath: '/health' } });
+    const body = await result.json();
+    expect(body).toMatchObject({ mode: 'container' });
+    expect(body).not.toHaveProperty('encryptedPrivateKey');
+  });
+  it('预检复用发布权限和限流，审计后只将标识发送到队列', async () => {
+    const path = '/deploy-targets/' + targetId + '/preflight';
+    auditPreflight.mockResolvedValue(undefined);
+    preflight.mockResolvedValue({ ok: false, errors: ['preflight_disk'] });
+    expect((await request(path, 'POST', {}, 'viewer')).status).toBe(403);
+    expect((await request(path, 'POST', { host: 'example.org' })).status).toBe(400);
+    expect(preflight).not.toHaveBeenCalled();
+    const response = await request(path, 'POST', {}, 'editor');
+    expect(response.status).toBe(200);
+    expect(await response.json()).toEqual({ ok: false, errors: ['preflight_disk'] });
+    expect(consume).toHaveBeenCalledWith('deploy-write', 'https://issuer.example', 'editor');
+    expect(auditPreflight).toHaveBeenCalledWith(projectId, targetId, actorId);
+    expect(preflight).toHaveBeenCalledWith(projectId, targetId);
+  });
+  it('保留版本按项目和目标隔离，允许只读成员查看', async () => {
+    const path = '/deploy-targets/' + targetId + '/releases';
+    retained.mockResolvedValue([{ ...job, retained: true, status: 'succeeded' }]);
+    getTarget.mockResolvedValueOnce(null);
+    expect((await request(path)).status).toBe(404);
+    expect(retained).not.toHaveBeenCalled();
+    expect(await (await request(path, 'GET', undefined, 'viewer')).json()).toMatchObject([{ id: job.id }]);
+    expect(getTarget).toHaveBeenCalledWith(projectId, targetId);
+    expect(retained).toHaveBeenCalledWith(targetId);
   });
 });

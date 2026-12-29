@@ -1,9 +1,11 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount, watch } from 'vue';
 import { EnvironmentNameSchema, type Build } from '@forgekit/contracts';
+import { useI18n } from '../../i18n/useI18n';
 import { triggerBuild } from '../../api/builds';
 import { ProjectApiError } from '../../api/projects';
 
+const { t } = useI18n();
 const props = defineProps<{
   projectId: string;
   canRun: boolean;
@@ -80,7 +82,7 @@ async function submitBuild(): Promise<void> {
         autocomplete="off"
       />
       <p class="build-trigger-form__hint">
-        请输入来源键。当前 Docker Runner 仅支持与项目模板匹配的 template:vue-web、template:vue-admin、template:uniapp 或 template:nuxt-site；尚不支持 Git 或源码快照。
+        {{ t('builds.deploySourceHint') }}
       </p>
     </div>
 

@@ -1,11 +1,11 @@
 import { workerErrorDetails } from './diagnostics';
 import { isAbsolute } from 'node:path';
 import { Queue, Worker } from 'bullmq';
-import { DEPLOY_JOB_NAME, DEPLOY_QUEUE_NAME, type DeployJobPayload } from '@forgekit/contracts';
+import { DEPLOY_JOB_NAME, DEPLOY_QUEUE_NAME, PREFLIGHT_JOB_NAME, type PreflightJob, type DeployJobPayload } from '@forgekit/contracts';
 import { LocalFsArtifactStore } from '@forgekit/artifact-store';
 import { BuildRepository, EnvironmentVariableRepository, DeployConflictError, DeployLogRepository, DeployRepository, deployEncryptionKey, type DatabaseClient } from '@forgekit/db';
 import { DeployProcessor } from './deploy-processor';
-import { SshStaticDeployer } from './ssh-deployer';
+import { SshDeployer } from './ssh-deployer';
 import type { resolveWorkerConfig } from './config';
 
 export async function startDeployWorker(client: DatabaseClient, config: ReturnType<typeof resolveWorkerConfig>,
@@ -16,10 +16,16 @@ export async function startDeployWorker(client: DatabaseClient, config: ReturnTy
   if (!artifactDir || !isAbsolute(artifactDir)) throw new Error('deploy_artifact_dir_required');
   const jobs = new DeployRepository(client.db);
   const processor = new DeployProcessor(jobs, new BuildRepository(client.db), new DeployLogRepository(client.db),
-    new SshStaticDeployer(new LocalFsArtifactStore(artifactDir), key),
+    new SshDeployer(new LocalFsArtifactStore(artifactDir), key),
     (projectId, environmentId) => new EnvironmentVariableRepository(client.db).resolve(projectId, environmentId));
   const queue = new Queue<DeployJobPayload>(DEPLOY_QUEUE_NAME, { connection: { ...config.connection, maxRetriesPerRequest: 1 } });
-  const worker = new Worker<DeployJobPayload>(DEPLOY_QUEUE_NAME, job => processor.process(job.data, job.id), {
+  const worker = new Worker<DeployJobPayload | PreflightJob>(DEPLOY_QUEUE_NAME, async job => {
+    if (job.name === PREFLIGHT_JOB_NAME) {
+      if (Date.now() - job.timestamp > 30000) throw new Error('preflight_expired');
+      return processor.preflight(job.data);
+    }
+    return processor.process(job.data, job.id);
+  }, {
     connection: { ...config.connection, maxRetriesPerRequest: null }, concurrency: config.concurrency, autorun: false, maxStalledCount: 1,
   });
   worker.on('error', error => log({ event: 'deploy_worker_error', ...workerErrorDetails(error) })); queue.on('error', error => log({ event: 'deploy_queue_error', ...workerErrorDetails(error) }));

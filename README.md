@@ -62,3 +62,5 @@ YKForgeKit is a planned developer platform for project creation, composable asse
 **Documentation status:** Simplified Chinese is currently the source of truth. English documentation will be added as the architecture stabilizes; core user-facing guides will be bilingual before public release. See the Chinese [documentation policy](docs/zh-CN/documentation.md).
 
 B12 自有 Linux 主机静态 SSH 发布、主机公钥固定、密钥加密、部署日志和手动回滚见 [中文指南](./docs/zh-CN/ssh-deploy.md)；Docker sshd 集成使用独立 CI，无云凭据。
+
+V1-2 复用 SSH 目标，支持单容器、Docker Compose、同域前后端分流和按版本回滚。参见[京东云 LAVM 与 Linux 多技术栈部署指南](./docs/zh-CN/multistack-deploy.md)。

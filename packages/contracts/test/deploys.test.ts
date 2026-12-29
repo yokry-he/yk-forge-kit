@@ -1,3 +1,4 @@
+import { DeployConfigSchema } from '../src/deploy-config';
 import { describe, expect, it } from 'vitest';
 import { DeployTargetUpdateSchema, SshHostSchema, SshUserSchema, DeployBasePathSchema } from '../src/deploys';
 describe('B12 target validation', () => {
@@ -14,4 +15,13 @@ describe('B12 target validation', () => {
       expect(DeployTargetUpdateSchema.safeParse({ ...target, ...extra }).success).toBe(false);
     }
   });
+});
+
+it('校验多栈配置，对路径、命令选项、镜像引用和资源预算使用白名单', () => {
+  expect(DeployConfigSchema.parse({ imageRef: 'registry.example.org:5000/team/api:1.0' })).toMatchObject({ healthPath: '/health', proxyPrefix: '/api' });
+  for (const bad of [{ healthPath: '//evil' }, { healthTimeout: 0 }, { healthRetries: 21 }, { proxyPrefix: '/api;return' },
+    { composeFile: '../compose.yaml' }, { staticDir: '/etc' }, { frontendService: 'app' }, { service: '--file' },
+    { imageRef: '-t' }, { imageRef: 'user:password@host' }, { containerPort: 65536 }, { command: 'id' }]) {
+    expect(DeployConfigSchema.safeParse(bad).success).toBe(false);
+  }
 });

@@ -1,6 +1,6 @@
-import { DeployTargetSchema, DeploymentSchema, DeployLogEventSchema, BuildStreamTicketSchema,
+import { DeployPreflightSchema, DeployTargetSchema, DeploymentSchema, DeployLogEventSchema, BuildStreamTicketSchema,
   DeployTargetCreateSchema, DeployTargetUpdateSchema, type DeployTargetCreate, type DeployTargetUpdate } from '@forgekit/contracts';
-import { projectRequest } from './projects';
+import { apiRequest, projectRequest } from './projects';
 const path = (projectId: string) => '/' + encodeURIComponent(projectId);
 const json = (method: string, input: unknown) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
 export function listDeployTargets(projectId: string) {
@@ -13,6 +13,15 @@ export function saveDeployTarget(projectId: string, targetId: string | undefined
 }
 export function removeDeployTarget(projectId: string, targetId: string) {
   return projectRequest<void>(path(projectId) + '/deploy-targets/' + encodeURIComponent(targetId), { method: 'DELETE' });
+}
+export function preflightDeployTarget(projectId: string, targetId: string) {
+  // 队列最长等待 30 秒，另留 Redis 建连和 HTTP 传输时间。
+  return apiRequest<unknown>('/projects' + path(projectId) + '/deploy-targets/' + encodeURIComponent(targetId) + '/preflight', json('POST', {}), 40000)
+    .then(value => DeployPreflightSchema.parse(value));
+}
+export function listDeployReleases(projectId: string, targetId: string) {
+  return projectRequest<unknown>(path(projectId) + '/deploy-targets/' + encodeURIComponent(targetId) + '/releases')
+    .then(value => DeploymentSchema.array().parse(value));
 }
 export function listDeployments(projectId: string) {
   return projectRequest<unknown>(path(projectId) + '/deployments').then(value => DeploymentSchema.array().parse(value));

@@ -7,12 +7,36 @@ import { setTimeout as delay } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { RuntimeLogInputSchema } from '@forgekit/contracts';
 import { encryptDeployKey, type DeployTargetRow } from '@forgekit/db';
-import { runtimeLogPath, runtimeLogCommand, runtimeLogProgram, SshRuntimeLogHost } from '../src/runtime-log-ssh';
+import { containerLogCommand, containerLogProgram, runtimeLogPath, runtimeLogCommand, runtimeLogProgram, SshRuntimeLogHost } from '../src/runtime-log-ssh';
 import * as command from '../src/ssh-command';
 const actual = command.streamingCommand;
 afterEach(() => vi.restoreAllMocks());
 const id = randomUUID();
 describe('allowlisted log command', () => {
+  it.each(['container', 'compose'] as const)('仅按当前版本构造 %s 命令，隐藏历史环境值和失败输出', async mode => {
+    const target = { id, projectId: id, basePath: '/srv/site', currentReleaseId: id, mode } as DeployTargetRow;
+    const input = RuntimeLogInputSchema.parse({ source: 'container', deployTargetId: id, lines: 27, keyword: '$(id)' });
+    expect(containerLogCommand(target, input)).not.toContain('$(id)');
+    for (const override of [{ currentReleaseId: null }, { currentReleaseId: '$(id)' }, { mode: 'static' as const }, { id: randomUUID() }]) {
+      expect(() => containerLogCommand({ ...target, ...override }, input)).toThrow();
+    }
+    expect(() => containerLogCommand(target, { ...input, lines: 1001 })).toThrow();
+    const work = await mkdtemp(join(process.cwd(), '.runtime-fixture-'));
+    try {
+      await mkdir(join(work, 'releases', id), { recursive: true });
+      await mkdir(join(work, 'environments', id), { recursive: true });
+      await writeFile(join(work, 'environments', id, '.env'), 'TOKEN=old=secret\nEMPTY=\n');
+      const docker = join(work, 'docker');
+      await writeFile(docker, '#!/bin/sh\necho "$@"\necho "中文 old=secret"\nprintf partial\n', { mode: 0o700 });
+      const execute = () => execFileSync('python3', ['-I', '-u', '-c', containerLogProgram, work, '27', id, mode],
+        { encoding: 'utf8', env: { PATH: work + ':' + process.env.PATH } });
+      const cmd = mode === 'compose' ? `compose --env-file /dev/null -p fk-${id} -f .forgekit-compose.json logs --tail 27 --no-color --no-log-prefix` :
+        `logs --tail 27 fk-${id}`;
+      expect(execute()).toBe(cmd + '\n中文 [REDACTED]\n');
+      await writeFile(docker, '#!/bin/sh\necho "sensitive diagnostic"\nexit 1\n');
+      expect(execute).toThrow(expect.objectContaining({ stdout: '', stderr: '' }));
+    } finally { await rm(work, { recursive: true, force: true }); }
+  });
   it('derives only known Caddy paths and rejects injection into every remote operand', () => {
     expect(runtimeLogPath('/srv/site', id, 'caddy-access')).toBe(`/srv/site/.forgekit-caddy/logs/${id}/access.jsonl`);
     expect(runtimeLogPath('/srv/site', id, 'caddy-error')).toContain('/error.jsonl');

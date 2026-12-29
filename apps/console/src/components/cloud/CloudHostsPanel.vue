@@ -2,6 +2,7 @@
 import { computed, onBeforeUnmount, reactive, ref } from 'vue';
 import { ElButton, ElDialog, ElInput, ElInputNumber, ElOption, ElPopconfirm, ElSelect, ElTag } from 'element-plus';
 import 'element-plus/theme-chalk/el-button.css';
+import '../deploys/deploy-tables.css';
 import 'element-plus/theme-chalk/el-input.css';
 import 'element-plus/theme-chalk/el-input-number.css';
 import 'element-plus/theme-chalk/el-dialog.css';
@@ -28,6 +29,8 @@ const accounts = ref<CloudAccount[]>([]);
 const selectedAccountId = ref('');
 const region = ref('');
 const instances = ref<CloudInstance[]>([]);
+const instanceState = ref<'idle' | 'loading' | 'loaded'>('idle');
+const loadingFirewall = ref(false);
 const firewall = ref<CloudFirewallRule[]>([]);
 const busy = ref(false);
 const error = ref('');
@@ -44,6 +47,12 @@ const selectedAccount = computed(() => accounts.value.find((account) => account.
 const selectedProvider = computed(() => providers.value.find((provider) => provider.id === selectedAccount.value?.provider) ?? null);
 const jdcloudProvider = computed(() => providers.value.find((provider) => provider.id === 'jdcloud-lavm') ?? null);
 const regionOptions = computed(() => selectedProvider.value?.regions ?? []);
+
+function statusLabel(status: string) {
+  const key = 'cloud.state.' + status.trim().toLowerCase();
+  const label = t(key);
+  return label === key ? t('cloud.state.unknown') : label;
+}
 
 function failure(reason: unknown): void {
   error.value = reason instanceof ProjectApiError ? reason.message : t('cloud.error');
@@ -66,6 +75,11 @@ function selectAccount(id: string): void {
   selectedAccountId.value = id;
   const account = accounts.value.find((item) => item.id === id);
   region.value = account?.defaultRegion ?? '';
+  resetInstances();
+}
+
+function resetInstances() {
+  instanceState.value = 'idle';
   instances.value = [];
   firewall.value = [];
   firewallInstance.value = null;
@@ -87,8 +101,8 @@ async function saveAccount(): Promise<void> {
     if (gen !== generation) return;
     accountForm.name = ''; accountForm.accessKey = ''; accountForm.secretKey = ''; accountForm.defaultRegion = '';
     addVisible.value = false;
-    selectedAccountId.value = account.id; region.value = account.defaultRegion;
     await refresh();
+    if (gen === generation) selectAccount(account.id);
   } catch (reason) { if (gen === generation) failure(reason); }
   finally { if (gen === generation) busy.value = false; }
 }
@@ -116,10 +130,12 @@ async function deleteAccount(accountId: string): Promise<void> {
 async function loadInstances(): Promise<void> {
   if (!selectedAccount.value || busy.value) return;
   const gen = generation; busy.value = true; error.value = '';
+  resetInstances();
+  instanceState.value = 'loading';
   try {
     const result = await listCloudInstances(props.projectId, selectedAccount.value.id, region.value || selectedAccount.value.defaultRegion);
-    if (gen === generation) instances.value = result.instances;
-  } catch (reason) { if (gen === generation) failure(reason); }
+    if (gen === generation) { instances.value = result.instances; instanceState.value = 'loaded'; }
+  } catch (reason) { if (gen === generation) { instanceState.value = 'idle'; failure(reason); } }
   finally { if (gen === generation) busy.value = false; }
 }
 
@@ -161,12 +177,13 @@ async function openFirewall(instance: CloudInstance): Promise<void> {
 async function loadFirewall(): Promise<void> {
   if (!selectedAccount.value || !firewallInstance.value) return;
   const gen = generation; busy.value = true; error.value = '';
+  loadingFirewall.value = true;
   try {
     const result = await listCloudFirewall(props.projectId, selectedAccount.value.id, firewallInstance.value.instanceId,
       region.value || selectedAccount.value.defaultRegion);
     if (gen === generation) firewall.value = result.rules;
   } catch (reason) { if (gen === generation) failure(reason); }
-  finally { if (gen === generation) busy.value = false; }
+  finally { if (gen === generation) { busy.value = false; loadingFirewall.value = false; } }
 }
 
 async function openPorts(ports: Array<{ protocol: 'TCP' | 'UDP'; port: string; remark?: string }>): Promise<void> {
@@ -192,7 +209,7 @@ onBeforeUnmount(() => { ++generation; });
 </script>
 
 <template>
-  <section class="panel cloud-panel" aria-label="云主机">
+  <section class="panel cloud-panel" :aria-label="t('cloud.section')">
     <h2>{{ t('cloud.section') }}</h2>
     <p>{{ t('cloud.intro') }}</p>
     <p v-if="error" role="alert">{{ error }}</p>
@@ -200,7 +217,7 @@ onBeforeUnmount(() => { ++generation; });
     <div class="cloud-providers">
       <h3>{{ t('cloud.providers') }}</h3>
       <article v-for="provider in providers" :key="provider.id" class="cloud-row" :data-provider="provider.id">
-        <div>
+        <div class="cloud-description">
           <strong>{{ provider.name }}</strong>
           <small>{{ provider.description }}</small>
         </div>
@@ -214,30 +231,32 @@ onBeforeUnmount(() => { ++generation; });
       <h3>{{ t('cloud.accounts') }}</h3>
       <ElButton v-if="canManage" :disabled="busy" @click="addVisible = true">{{ t('cloud.addAccount') }}</ElButton>
       <p v-if="!accounts.length">{{ t('cloud.noCloud') }}</p>
-      <div v-for="account in accounts" :key="account.id" class="cloud-row" :class="{ 'is-selected': account.id === selectedAccountId }">
-        <button type="button" class="cloud-select" @click="selectAccount(account.id)">
+      <div v-for="account in accounts" :key="account.id" class="cloud-row cloud-account" :class="{ 'is-selected': account.id === selectedAccountId }">
+        <button type="button" class="cloud-select" :aria-pressed="account.id === selectedAccountId" :disabled="busy" @click="selectAccount(account.id)">
           <strong>{{ account.name }}</strong>
           <small>{{ account.provider }} · {{ account.defaultRegion }} · <code>{{ account.maskedCredentials.accessKeyId }}</code></small>
         </button>
-        <template v-if="canManage">
-          <ElButton :disabled="busy" @click="validateAccount(account.id)">{{ t('cloud.validate') }}</ElButton>
+        <div v-if="canManage" class="deploy-toolbar">
+          <ElButton class="deploy-button" :disabled="busy" @click="validateAccount(account.id)">{{ t('cloud.validate') }}</ElButton>
           <ElPopconfirm :title="t('cloud.deleteConfirm')" :confirm-button-text="t('cloud.delete')" :cancel-button-text="t('cloud.cancel')" @confirm="deleteAccount(account.id)">
-            <template #reference><ElButton type="danger" :disabled="busy">{{ t('cloud.delete') }}</ElButton></template>
+            <template #reference><ElButton class="deploy-button" type="danger" plain :disabled="busy">{{ t('cloud.delete') }}</ElButton></template>
           </ElPopconfirm>
-        </template>
+        </div>
       </div>
 
       <div v-if="addVisible && canManage" class="cloud-form">
-        <label>{{ t('cloud.accountName') }}<ElInput v-model="accountForm.name" aria-label="账号名称" :disabled="busy" /></label>
+        <label>{{ t('cloud.accountName') }}<ElInput v-model="accountForm.name" :aria-label="t('cloud.accountName')" :disabled="busy" /></label>
         <label>{{ t('cloud.accessKey') }}<ElInput v-model="accountForm.accessKey" aria-label="Access Key" :disabled="busy" autocomplete="off" /></label>
         <label>{{ t('cloud.secretKey') }}<ElInput v-model="accountForm.secretKey" aria-label="Secret Key" type="password" :disabled="busy" autocomplete="off" /></label>
         <label>{{ t('cloud.defaultRegion') }}
-          <ElSelect v-model="accountForm.defaultRegion" aria-label="默认地域" :placeholder="t('cloud.region')" :disabled="busy">
+          <ElSelect v-model="accountForm.defaultRegion" :aria-label="t('cloud.defaultRegion')" :placeholder="t('cloud.region')" :disabled="busy">
             <ElOption v-for="r in (jdcloudProvider?.regions ?? [])" :key="r.id" :label="`${r.id} · ${r.name}`" :value="r.id" />
           </ElSelect>
         </label>
-        <ElButton type="primary" :loading="busy" @click="saveAccount">{{ t('cloud.saveAccount') }}</ElButton>
-        <ElButton :disabled="busy" @click="addVisible = false">{{ t('cloud.cancel') }}</ElButton>
+        <div class="deploy-toolbar">
+          <ElButton class="deploy-button" type="primary" :loading="busy" @click="saveAccount">{{ t('cloud.saveAccount') }}</ElButton>
+          <ElButton class="deploy-button" :disabled="busy" @click="addVisible = false">{{ t('cloud.cancel') }}</ElButton>
+        </div>
       </div>
     </div>
 
@@ -245,29 +264,43 @@ onBeforeUnmount(() => { ++generation; });
       <div class="cloud-instances">
         <h3>{{ t('cloud.instances') }}</h3>
         <div class="cloud-toolbar">
-          <label>{{ t('cloud.region') }}
-            <ElSelect v-model="region" aria-label="地域" :placeholder="t('cloud.region')" :disabled="busy">
+          <label class="cloud-region">{{ t('cloud.region') }}
+            <ElSelect v-model="region" :aria-label="t('cloud.region')" @change="resetInstances" :placeholder="t('cloud.region')" :disabled="busy">
               <ElOption v-for="r in regionOptions" :key="r.id" :label="`${r.id} · ${r.name}`" :value="r.id" />
             </ElSelect>
           </label>
           <ElButton :disabled="busy || !region" :loading="busy" @click="loadInstances">{{ t('cloud.loadInstances') }}</ElButton>
         </div>
-        <p v-if="!instances.length">{{ t('cloud.noInstances') }}</p>
-        <table v-else class="cloud-table" aria-label="云实例">
-          <thead><tr><th>{{ t('cloud.instanceName') }}</th><th>{{ t('cloud.instanceId') }}</th><th>{{ t('cloud.status') }}</th><th>{{ t('cloud.publicIp') }}</th><th></th></tr></thead>
-          <tbody>
-            <tr v-for="instance in instances" :key="instance.instanceId">
-              <td>{{ instance.name }}</td>
-              <td><code>{{ instance.instanceId }}</code></td>
-              <td><ElTag>{{ instance.status }}</ElTag></td>
-              <td>{{ instance.publicIp || t('cloud.noPublicIp') }}</td>
-              <td>
-                <ElButton v-if="canManage" :disabled="busy" @click="openImport(instance)">{{ t('cloud.import') }}</ElButton>
-                <ElButton :disabled="busy" @click="openFirewall(instance)">{{ t('cloud.firewall') }}</ElButton>
-              </td>
-            </tr>
-          </tbody>
-        </table>
+        <p v-if="instanceState === 'loading'" role="status">{{ t('cloud.loadingInstances') }}</p>
+        <p v-else-if="instanceState === 'idle'">{{ t('cloud.waitingInstances') }}</p>
+        <p v-else-if="!instances.length">{{ t('cloud.noInstances') }}</p>
+        <div v-else class="deploy-table-scroll" tabindex="0">
+          <table class="deploy-table" :aria-label="t('cloud.instances')">
+            <thead><tr>
+              <th class="deploy-cell deploy-cell--head">{{ t('cloud.instanceName') }}</th>
+              <th class="deploy-cell deploy-cell--head">{{ t('cloud.instanceId') }}</th>
+              <th class="deploy-cell deploy-cell--head deploy-cell--status">{{ t('cloud.status') }}</th>
+              <th class="deploy-cell deploy-cell--head">{{ t('cloud.publicIp') }}</th>
+              <th class="deploy-cell deploy-cell--head deploy-cell--actions">{{ t('cloud.actions') }}</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="instance in instances" :key="instance.instanceId">
+                <td class="deploy-cell">{{ instance.name }}</td>
+                <td class="deploy-cell"><code>{{ instance.instanceId }}</code></td>
+                <td class="deploy-cell deploy-cell--status">
+                  <ElTag :title="instance.status" :type="instance.status.toLowerCase() === 'running' ? 'success' : 'info'">{{ statusLabel(instance.status) }}</ElTag>
+                </td>
+                <td class="deploy-cell">{{ instance.publicIp || t('cloud.noPublicIp') }}</td>
+                <td class="deploy-cell deploy-cell--actions">
+                  <div class="deploy-action-group">
+                    <ElButton v-if="canManage" class="deploy-button" :disabled="busy" @click="openImport(instance)">{{ t('cloud.import') }}</ElButton>
+                    <ElButton class="deploy-button" :disabled="busy" @click="openFirewall(instance)">{{ t('cloud.firewall') }}</ElButton>
+                  </div>
+                </td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
 
       <div v-if="firewallInstance" class="cloud-firewall">
@@ -275,30 +308,41 @@ onBeforeUnmount(() => { ++generation; });
         <div class="cloud-toolbar">
           <ElButton v-if="canManage" :disabled="busy" @click="openPorts([{ protocol: 'TCP', port: '80' }])">{{ t('cloud.open80') }}</ElButton>
           <ElButton v-if="canManage" :disabled="busy" @click="openPorts([{ protocol: 'TCP', port: '443', remark: 'https' }])">{{ t('cloud.open443') }}</ElButton>
-          <ElInput v-if="canManage" v-model="customPort" aria-label="自定义端口" :placeholder="t('cloud.customPort')" :disabled="busy" />
+          <ElInput v-if="canManage" v-model="customPort" :aria-label="t('cloud.customPort')" :placeholder="t('cloud.customPort')" :disabled="busy" />
           <ElButton v-if="canManage" :disabled="busy" @click="openCustomPort">{{ t('cloud.openCustom') }}</ElButton>
         </div>
-        <p v-if="!firewall.length">{{ t('cloud.firewallEmpty') }}</p>
-        <table v-else class="cloud-table" aria-label="防火墙规则">
-          <thead><tr><th>{{ t('cloud.ruleProtocol') }}</th><th>{{ t('cloud.rulePort') }}</th><th>{{ t('cloud.ruleSource') }}</th><th>{{ t('cloud.remark') }}</th></tr></thead>
-          <tbody>
-            <tr v-for="rule in firewall" :key="rule.ruleId">
-              <td>{{ rule.protocol }}</td><td>{{ rule.portRange }}</td><td>{{ rule.sourceAddress || '—' }}</td><td>{{ rule.remark || '—' }}</td>
-            </tr>
-          </tbody>
-        </table>
+        <p v-if="loadingFirewall" role="status">{{ t('cloud.loadingRules') }}</p>
+        <p v-else-if="!firewall.length">{{ t('cloud.firewallEmpty') }}</p>
+        <div v-else class="deploy-table-scroll" tabindex="0">
+          <table class="deploy-table" :aria-label="t('cloud.firewall')">
+            <thead><tr>
+              <th class="deploy-cell deploy-cell--head">{{ t('cloud.ruleProtocol') }}</th>
+              <th class="deploy-cell deploy-cell--head deploy-cell--number">{{ t('cloud.rulePort') }}</th>
+              <th class="deploy-cell deploy-cell--head">{{ t('cloud.ruleSource') }}</th>
+              <th class="deploy-cell deploy-cell--head">{{ t('cloud.remark') }}</th>
+            </tr></thead>
+            <tbody>
+              <tr v-for="rule in firewall" :key="rule.ruleId">
+                <td class="deploy-cell">{{ rule.protocol }}</td>
+                <td class="deploy-cell deploy-cell--number">{{ rule.portRange }}</td>
+                <td class="deploy-cell">{{ rule.sourceAddress || '—' }}</td>
+                <td class="deploy-cell">{{ rule.remark || '—' }}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
       </div>
     </template>
 
     <ElDialog v-model="importVisible" :title="t('cloud.importTitle')" :width="'min(560px, 92vw)'">
-      <label>{{ t('cloud.instanceName') }}<ElInput v-model="importForm.name" aria-label="名称" :disabled="busy" /></label>
-      <label>{{ t('cloud.host') }}<ElInput v-model="importForm.host" aria-label="主机" :disabled="busy" :placeholder="importing?.publicIp ?? ''" /></label>
-      <label>{{ t('cloud.port') }}<ElInputNumber v-model="importForm.port" aria-label="SSH 端口" :min="1" :max="65535" :disabled="busy" /></label>
-      <label>{{ t('cloud.username') }}<ElInput v-model="importForm.username" aria-label="SSH 用户" :disabled="busy" /></label>
-      <label>{{ t('cloud.hostKey') }}<ElInput v-model="importForm.hostKey" aria-label="主机公钥" type="textarea" :disabled="busy" /></label>
-      <label>{{ t('cloud.basePath') }}<ElInput v-model="importForm.basePath" aria-label="部署基础目录" :disabled="busy" /></label>
-      <label>{{ t('cloud.retention') }}<ElInputNumber v-model="importForm.retention" aria-label="保留版本数" :min="1" :max="50" :disabled="busy" /></label>
-      <label>{{ t('cloud.privateKey') }}<ElInput v-model="importForm.privateKey" aria-label="SSH 私钥" type="textarea" :rows="4" autocomplete="off" :disabled="busy" /></label>
+      <label>{{ t('cloud.instanceName') }}<ElInput v-model="importForm.name" :aria-label="t('deploy.name')" :disabled="busy" /></label>
+      <label>{{ t('cloud.host') }}<ElInput v-model="importForm.host" :aria-label="t('cloud.host')" :disabled="busy" :placeholder="importing?.publicIp ?? ''" /></label>
+      <label>{{ t('cloud.port') }}<ElInputNumber v-model="importForm.port" :aria-label="t('cloud.port')" :min="1" :max="65535" :disabled="busy" /></label>
+      <label>{{ t('cloud.username') }}<ElInput v-model="importForm.username" :aria-label="t('cloud.username')" :disabled="busy" /></label>
+      <label>{{ t('cloud.hostKey') }}<ElInput v-model="importForm.hostKey" :aria-label="t('cloud.hostKey')" type="textarea" :disabled="busy" /></label>
+      <label>{{ t('cloud.basePath') }}<ElInput v-model="importForm.basePath" :aria-label="t('cloud.basePath')" :disabled="busy" /></label>
+      <label>{{ t('cloud.retention') }}<ElInputNumber v-model="importForm.retention" :aria-label="t('cloud.retention')" :min="1" :max="50" :disabled="busy" /></label>
+      <label>{{ t('cloud.privateKey') }}<ElInput v-model="importForm.privateKey" :aria-label="t('deploy.key')" type="textarea" :rows="4" autocomplete="off" :disabled="busy" /></label>
       <template #footer>
         <ElButton :disabled="busy" @click="importVisible = false">{{ t('cloud.cancel') }}</ElButton>
         <ElButton type="primary" :loading="busy" @click="submitImport">{{ t('cloud.importConfirm') }}</ElButton>
@@ -311,21 +355,18 @@ onBeforeUnmount(() => { ++generation; });
 .cloud-panel { --el-color-primary: var(--brand); }
 .cloud-panel h3 { margin: 1.5rem 0 .75rem; font-size: .875rem; }
 .cloud-row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; border-top: 1px solid var(--line, var(--border-subtle)); padding: .8rem 0; }
-.cloud-row > div, .cloud-row > button.cloud-select { flex: 1; min-width: 200px; }
+.cloud-description, .cloud-select { flex: 1 1 19rem; min-width: 0; overflow-wrap: anywhere; }
+.cloud-account { padding: .875rem; margin-top: .75rem; border: 1px solid var(--border-subtle); border-radius: var(--radius); }
 .cloud-row strong, .cloud-row small { display: block; }
 .cloud-row small { color: var(--ink-secondary); font-size: .75rem; margin-top: .25rem; overflow-wrap: anywhere; }
 .cloud-row code { font-family: var(--font-mono); font-size: .6875rem; }
 .cloud-select { text-align: left; border: 0; background: transparent; color: inherit; padding: 0; }
-.cloud-row.is-selected { background: var(--primary-soft); border-radius: var(--radius); }
+.cloud-account.is-selected { background: var(--primary-soft); border-color: var(--primary-ring); }
 .cloud-form { display: grid; gap: .75rem; max-width: 560px; margin-top: .75rem; border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: .9rem; }
 .cloud-form label { font-size: .75rem; color: var(--ink-secondary); }
 .cloud-form :deep(.el-input), .cloud-form :deep(.el-select) { margin-top: .3rem; }
 .cloud-toolbar { display: flex; align-items: flex-end; gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem; }
-.cloud-toolbar label { font-size: .75rem; color: var(--ink-secondary); }
-.cloud-toolbar .el-select { min-width: 240px; }
-.cloud-table { width: 100%; border-collapse: collapse; font-size: .8125rem; }
-.cloud-table th, .cloud-table td { text-align: left; padding: .6rem .4rem; border-bottom: 1px solid var(--border-subtle); overflow-wrap: anywhere; }
-.cloud-table th { color: var(--ink-secondary); font-weight: 600; }
+.cloud-region { display: grid; gap: .375rem; width: min(20rem, 100%); min-width: 0; font-size: .75rem; color: var(--ink-secondary); }
 .cloud-coming { margin-top: 1rem; font-size: .75rem; color: var(--ink-secondary); }
 :deep(.el-dialog) { --el-bg-color: var(--bg-surface); --el-text-color-primary: var(--ink-primary); --el-text-color-regular: var(--ink-secondary); }
 :deep(.el-dialog label) { display: block; margin: .9rem 0 .3rem; font-size: .75rem; color: var(--ink-secondary); }

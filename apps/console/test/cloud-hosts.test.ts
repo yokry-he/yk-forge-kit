@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { useI18n } from '../src/i18n/useI18n';
 import CloudHostsPanel from '../src/components/cloud/CloudHostsPanel.vue';
 import { initTheme } from '../src/theme/useTheme';
 import { listCloudAccounts, listCloudFirewall, listCloudInstances, listCloudProviders, ensureCloudFirewall } from '../src/api/cloud';
@@ -98,4 +99,19 @@ describe('CloudHostsPanel', () => {
     await flushPromises();
     expect(ensureCloudFirewall).toHaveBeenCalledWith(id, id, 'i-abc', 'cn-north-1', [{ protocol: 'TCP', port: '80' }]);
   });
+});
+
+it('本地化实例状态和操作列标题，并为厂商新增状态提供回退', async () => {
+  const statuses = ['running', 'STOPPED', 'starting', 'stopping', 'rebooting', 'unrecognized'];
+  vi.mocked(listCloudInstances).mockResolvedValue({ instances: statuses.map(status => ({ ...instances[0]!, instanceId: status, status })) });
+  const wrapper = await render();
+  await wrapper.get('.cloud-select').trigger('click');
+  await wrapper.findAll('button').find(item => item.text() === '加载实例')!.trigger('click');
+  await flushPromises();
+  const labels = () => wrapper.findAll('tbody .deploy-cell--status').map(item => item.text());
+  expect(labels()).toEqual(['运行中', '已停止', '启动中', '停止中', '重启中', '未知']);
+  expect(wrapper.get('thead .deploy-cell--actions').text()).toBe('操作');
+  useI18n().setLocale('en'); await flushPromises();
+  expect(labels()).toEqual(['Running', 'Stopped', 'Starting', 'Stopping', 'Rebooting', 'Unknown']);
+  expect(wrapper.get('thead .deploy-cell--actions').text()).toBe('Actions');
 });

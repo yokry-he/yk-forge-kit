@@ -1,3 +1,4 @@
+import { deploySettings } from './deploy-config';
 import { z } from 'zod';
 import { BuildIdSchema, BuildLogContentSchema, BuildLogStreamSchema, DeploymentSchema } from './builds';
 
@@ -18,6 +19,7 @@ export const SshHostKeySchema = z.string().max(8192).regex(/^(ssh-ed25519|ecdsa-
 export const DeployBasePathSchema = z.string().max(255).regex(/^\/(?:srv|home|var\/www)\/[a-zA-Z0-9_-]+(?:\/[a-zA-Z0-9_-]+)*$/);
 export const SshPrivateKeySchema = z.string().max(32768).regex(/^-----BEGIN (?:(?:OPENSSH|RSA|EC) )?PRIVATE KEY-----[\s\S]+-----END (?:(?:OPENSSH|RSA|EC) )?PRIVATE KEY-----\s*$/);
 const targetFields = {
+  ...deploySettings,
   name: z.string().trim().min(1).max(150), host: SshHostSchema, port: z.number().int().min(1).max(65535).default(22),
   username: SshUserSchema, hostKey: SshHostKeySchema, basePath: DeployBasePathSchema,
   retention: z.number().int().min(1).max(50).default(5),
@@ -35,7 +37,10 @@ export const DeployLogEventSchema = z.strictObject({ deploymentId: BuildIdSchema
   stream: BuildLogStreamSchema, content: BuildLogContentSchema, ts: z.iso.datetime() });
 export type DeployLogEvent = z.infer<typeof DeployLogEventSchema>;
 export const DeployStreamStatusSchema = z.strictObject({ deployment: DeploymentSchema });
-/** Future image adapter must resolve an immutable image digest; B12 accepts static artifacts only. */
+export const DEPLOY_SOURCE_PREFIX = 'deploy:source:';
+export const PREFLIGHT_JOB_NAME = 'preflight';
+export const PreflightJobSchema = z.strictObject({ projectId: BuildIdSchema, targetId: BuildIdSchema });
+export type PreflightJob = z.infer<typeof PreflightJobSchema>;
 export type DeployArtifact = { kind: 'static'; key: string; sha256: string } | { kind: 'image'; digest: string };
 export const deployIsActive = (status: string) => status === 'pending' || status === 'running';
 export const EmptyDeployRequestSchema = z.strictObject({});

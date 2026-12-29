@@ -47,12 +47,14 @@ export function resolveDockerConfig(env: Record<string, string | undefined>, tim
     }
   }
   const artifactDir = env.FORGEKIT_ARTIFACT_DIR;
+  const deploySourceDir = env.FORGEKIT_DEPLOY_SOURCE_DIR;
+  if (deploySourceDir && !isAbsolute(deploySourceDir)) throw new Error('部署源码根目录必须使用绝对路径。');
   const workspaceRoot = env.FORGEKIT_BUILD_WORKSPACE_DIR;
   if (!artifactDir || !isAbsolute(artifactDir) || (workspaceRoot !== undefined && !isAbsolute(workspaceRoot))) {
     throw new Error('Docker runner 需要绝对路径的制品目录/工作目录。');
   }
   return { image, runtime, installNetwork: installNetwork as DockerRunnerOptions['installNetwork'], registryNetwork, registryProxy,
-    workspaceRoot, artifactDir, timeoutMs,
+    workspaceRoot, artifactDir, deploySourceDir, timeoutMs,
     maxLogBytes: integer(env.FORGEKIT_BUILD_LOG_MAX_BYTES, 1048576, 16777216),
     maxArtifactBytes: integer(env.FORGEKIT_ARTIFACT_MAX_BYTES, 104857600, 1073741824),
     memoryMb: integer(env.FORGEKIT_BUILD_MEMORY_MB, 2048, 16384),

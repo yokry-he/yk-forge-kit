@@ -1,3 +1,4 @@
+import { DEPLOY_SOURCE_PREFIX } from '@forgekit/contracts';
 import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne } from 'drizzle-orm';
 import { DeployLogEventSchema, type DeployLogEvent, type DeployTargetUpdate } from '@forgekit/contracts';
@@ -23,6 +24,14 @@ export class DeployRepository {
     const [row] = await this.db.select().from(deployTargets).where(and(eq(deployTargets.projectId, projectId), eq(deployTargets.id, id))).limit(1);
     return row ?? null;
   }
+  async boundNames(projectId: string, targetId: string) {
+    const rows = await this.db.select({ hostname: domains.hostname, claim: domains.claimedHostname, verified: domains.verifiedAt })
+      .from(domains).where(and(eq(domains.projectId, projectId), eq(domains.deployTargetId, targetId), ne(domains.status, 'revoked')));
+    return rows.flatMap(row => row.verified && row.claim === row.hostname ? [row.hostname] : []);
+  }
+  async auditPreflight(projectId: string, targetId: string, actorUserId: string) {
+    await this.db.insert(deployAudit).values({ projectId, targetId, actorUserId, action: 'preflight' });
+  }
   listTargets(projectId: string) {
     return this.db.select().from(deployTargets).where(and(eq(deployTargets.projectId, projectId), isNull(deployTargets.disabledAt)))
       .orderBy(desc(deployTargets.createdAt)).limit(100);
@@ -45,8 +54,11 @@ export class DeployRepository {
         if (active.length) throw new DeployConflictError();
         const history = await tx.select({ id: deployments.id }).from(deployments).where(eq(deployments.deployTargetId, id)).limit(1);
         // Moving an existing target would make historical rollback refer to a different filesystem.
-        if (history.length && (old.host !== input.host || old.port !== input.port || old.username !== input.username || old.basePath !== input.basePath)) throw new DeployConflictError();
-        await tx.update(deployTargets).set({ ...input, ...(encryptedPrivateKey ? { encryptedPrivateKey } : {}) }).where(eq(deployTargets.id, id));
+        if (history.length && (old.host !== input.host || old.port !== input.port || old.username !== input.username || old.basePath !== input.basePath || (input.mode !== undefined && input.mode !== old.mode))) throw new DeployConflictError();
+        // 切换模式时不能让旧镜像或前端服务配置越过新模式的校验。
+        const changedMode = input.mode !== undefined && input.mode !== old.mode;
+        await tx.update(deployTargets).set({ ...input, ...(changedMode ? { config: input.config ?? null } : {}),
+          ...(encryptedPrivateKey ? { encryptedPrivateKey } : {}) }).where(eq(deployTargets.id, id));
       }
       await tx.insert(deployAudit).values({ projectId, targetId: id, actorUserId: actor, action: create ? 'target_created' : 'target_updated' });
     }, { isolationLevel: 'read committed' });
@@ -76,12 +88,17 @@ export class DeployRepository {
       if (active.length) throw new DeployConflictError();
       const [build] = await tx.select().from(builds).where(and(eq(builds.id, input.buildId), eq(builds.projectId, input.projectId)));
       if (!build || build.status !== 'succeeded' || !build.artifactKey || !build.artifactSha256) throw new DeployConflictError();
+      // 源码快照不能进入静态站点，即使项目根目录包含 index.html。
+      if (target.mode === 'static' && build.sourceRef?.startsWith(DEPLOY_SOURCE_PREFIX)) throw new DeployConflictError();
+      let config = target.config;
       let releaseId: string = randomUUID();
       if (input.rollbackOf) {
         const [previous] = await tx.select().from(deployments).where(and(eq(deployments.id, input.rollbackOf), eq(deployments.deployTargetId, target.id)));
         if (!previous || previous.action !== 'deploy' || !previous.retained || previous.status !== 'succeeded' || previous.buildId !== input.buildId || !previous.releaseId) throw new DeployConflictError();
         // SSH may have switched releases before SQL/log persistence failed. Reasserting the
         // SQL-current retained release must remain possible; the remote switch is idempotent.
+        if (previous.mode !== target.mode) throw new DeployConflictError();
+        config = previous.config;
         releaseId = previous.releaseId;
       }
       let [environment] = await tx.select().from(environments).where(and(eq(environments.projectId, input.projectId), eq(environments.name, 'production')));
@@ -90,7 +107,7 @@ export class DeployRepository {
         await tx.insert(environments).values(environment);
       }
       const now = new Date();
-      const row: DeploymentRow = { id: randomUUID(), projectId: input.projectId, buildId: input.buildId,
+      const row: DeploymentRow = { mode: target.mode, config, id: randomUUID(), projectId: input.projectId, buildId: input.buildId,
         deployTargetId: target.id, environmentId: environment.id, status: 'pending', action: input.rollbackOf ? 'rollback' : 'deploy',
         releaseId, rollbackOf: input.rollbackOf ?? null, triggeredBy: input.actor, retained: false, errorMessage: null,
         startedAt: null, finishedAt: null, createdAt: now, updatedAt: now };

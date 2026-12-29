@@ -120,3 +120,10 @@ describe('B11 preview link HTTP API', () => {
     await expect(service.revoke(projectId, buildId, linkId, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
+
+it('即使源码根目录含 index.html 也禁止创建静态预览', async () => {
+  get.mockResolvedValue({ ...initial, sourceRef: 'deploy:source:' + randomUUID() });
+  expect((await request('owner', 'POST', {})).status).toBe(409);
+  expect(requireIndex).not.toHaveBeenCalled();
+  expect(create).not.toHaveBeenCalled();
+});

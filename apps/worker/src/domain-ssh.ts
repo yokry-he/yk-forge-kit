@@ -11,7 +11,7 @@ export interface DomainCertificate { expiresAt: Date; fingerprint: string }
 export interface DomainHost {
   run(domain: DomainRow, operation: DomainOperationRow, target: DeployTargetRow, signal: AbortSignal): Promise<DomainCertificate | null>;
 }
-export function domainCommand(input: { basePath: string; siteRoot: string; id: string; hostname: string; tlsMode: string; action: string }) {
+export function domainCommand(input: { basePath: string; siteRoot: string; upstreamHost?: string; id: string; hostname: string; tlsMode: string; action: string }) {
   const root = input.basePath + '/.forgekit-caddy';
   const payload = Buffer.from(JSON.stringify(input)).toString('base64');
   return `set -eu; umask 077; [ -d ${shellQuote(root)} ] || { printf 'B13_ERROR:domain_host_not_prepared\\n'; exit 0; }; exec timeout --signal=TERM --kill-after=5s 240s flock -w 10 ${shellQuote(root + '/.lock')} python3 -c ${shellQuote(domainRemoteProgram)} ${shellQuote(payload)}`;
@@ -23,6 +23,7 @@ export class SshDomainHost implements DomainHost {
       username: target.username, hostKey: target.hostKey, basePath: target.basePath, retention: target.retention });
     if (!target.encryptedPrivateKey) throw new DomainError('domain_target_unavailable');
     const input = { basePath: validated.basePath, siteRoot: releaseRoot(validated.basePath, domain.projectId, target.id) + '/current',
+      ...(target.mode && target.mode !== 'static' ? { upstreamHost: 'fk-' + BuildIdSchema.parse(target.id) + '.localhost' } : {}),
       id: BuildIdSchema.parse(domain.id), hostname: DomainNameSchema.parse(domain.hostname), tlsMode: DomainTlsModeSchema.parse(domain.tlsMode), action: operation.action };
     const work = await mkdtemp(join(tmpdir(), 'forgekit-domain-'));
     let plaintext: Buffer | undefined;

@@ -51,6 +51,22 @@ beforeEach(() => {
   enqueue.mockResolvedValue(undefined); consume.mockResolvedValue(undefined);
 });
 describe('B15 default-deny runtime log APIs', () => {
+  it('通过现有只读会话查看容器日志，禁止指定容器名或其他版本', async () => {
+    const body = { source: 'container', deployTargetId: id, lines: 25 };
+    for (const extra of [{ domainId: id }, { releaseId: id }, { name: 'db' }, { command: 'docker ps' }]) {
+      expect((await request('', 'POST', { ...body, ...extra })).status).toBe(400);
+    }
+    expect((await request('', 'POST', body, 'outsider')).status).toBe(404);
+    expect(create).not.toHaveBeenCalled();
+    create.mockResolvedValueOnce({ ...row, domainId: null, input: RuntimeLogInputSchema.parse(body) });
+    const result = await request('', 'POST', body);
+    expect(result.status).toBe(201);
+    expect(await result.json()).toMatchObject({ source: 'container', domainId: null, deployTargetId: id });
+    expect(consume).toHaveBeenCalledWith('runtime-start', 'https://issuer.example', 'viewer');
+    expect(enqueue).toHaveBeenCalledWith(id);
+    create.mockRejectedValueOnce(new DeployConflictError());
+    expect((await request('', 'POST', body)).status).toBe(409);
+  });
   it('allows viewer/editor/owner reads and session starts; denies unknown, local, anonymous and outsiders', async () => {
     for (const role of ['owner', 'editor', 'viewer']) expect((await request('', 'POST', input, role)).status).toBe(201);
     for (const [role, status] of [[null, 401], ['outsider', 404], ['unknown', 403]] as const) expect((await request('', 'POST', input, role)).status).toBe(status);
