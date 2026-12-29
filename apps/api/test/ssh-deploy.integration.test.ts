@@ -47,8 +47,9 @@ async function startContainerHost(container: string) {
   docker('run', '-d', '--name', container, '--privileged', '--sysctl', 'net.ipv4.ip_unprivileged_port_start=0',
     '-p', '127.0.0.1::22', 'forgekit-ssh-container-test:v1');
   await vi.waitFor(() => docker('exec', '-u', 'deploy', container, 'docker', 'info'), { timeout: 30000, interval: 500 });
-  docker('cp', archive, container + ':/tmp/node.tar');
-  docker('exec', container, 'docker', 'load', '-i', '/tmp/node.tar');
+  // docker:dind 把 /tmp 挂成 tmpfs，docker cp 写入的文件会被 tmpfs 遮住，因此放到普通目录。
+  docker('cp', archive, container + ':/home/deploy/node.tar');
+  docker('exec', container, 'docker', 'load', '-i', '/home/deploy/node.tar');
 }
 
 // 不含 index.html 的真实源码制品。坏版本的普通请求仍能成功，只有健康探针返回 503。
@@ -114,8 +115,8 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
       const privateKey = await readFile(keyPath, 'utf8');
       if (mode === 'static') docker('run', '-d', '--name', container, '-p', '127.0.0.1::22', process.env.FORGEKIT_SSH_TEST_IMAGE ?? 'forgekit-sshd-test:b12');
       else await startContainerHost(container);
-      docker('cp', keyPath + '.pub', container + ':/tmp/key.pub');
-      docker('exec', container, 'install', '-o', 'deploy', '-g', 'deploy', '-m', '600', '/tmp/key.pub', '/home/deploy/.ssh/authorized_keys');
+      docker('cp', keyPath + '.pub', container + ':/home/deploy/key.pub');
+      docker('exec', container, 'install', '-o', 'deploy', '-g', 'deploy', '-m', '600', '/home/deploy/key.pub', '/home/deploy/.ssh/authorized_keys');
       let hostKey = '';
       for (let attempt = 0; attempt < 40; attempt++) {
         try { hostKey = docker('exec', container, 'cat', '/etc/ssh/ssh_host_ed25519_key.pub').split(' ').slice(0, 2).join(' '); break; }
