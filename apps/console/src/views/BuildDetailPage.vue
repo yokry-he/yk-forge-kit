@@ -1,7 +1,7 @@
 <script setup lang="ts">
 import { defineAsyncComponent, computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
-import type { Build, BuildStreamEnd } from '@forgekit/contracts';
+import { DEPLOY_SOURCE_PREFIX, type Build, type BuildStreamEnd } from '@forgekit/contracts';
 import { getBuild, cancelBuild as cancelBuildApi } from '../api/builds';
 import { ProjectApiError } from '../api/projects';
 import { clearSession, oidcEnabled } from '../auth/session';
@@ -30,6 +30,7 @@ const {
 } = useBuildProjectAccess(slug);
 
 const build = ref<Build | null>(null);
+const deploySource = computed(() => build.value?.sourceRef.startsWith(DEPLOY_SOURCE_PREFIX) ?? false);
 const logViewer = ref<InstanceType<typeof BuildLogViewer> | null>(null);
 const buildLoading = ref(false);
 const buildError = ref('');
@@ -352,9 +353,9 @@ onUnmounted(() => {
           <RouterLink v-if="build.target === 'mp-weixin' && build.status === 'succeeded'" :to="{ name: 'project-weapp', params: { slug: project.slug }, query: { buildId: build.id } }">微信上传与预览</RouterLink>
           <RouterLink v-if="build.target === 'mp-alipay' && build.status === 'succeeded'" :to="{ name: 'project-alipay', params: { slug: project.slug }, query: { buildId: build.id } }">支付宝上传与预览</RouterLink>
           <BuildDeployPanel v-if="build.target !== 'mp-weixin' && build.target !== 'mp-alipay' && build.status === 'succeeded' && oidcEnabled" :key="`deploy:${project.id}:${build.id}`"
-            :project-id="project.id" :slug="project.slug" :build-id="build.id" :can-manage="canRun"
+            :project-id="project.id" :slug="project.slug" :build-id="build.id" :can-manage="canRun" :deploy-source="deploySource"
             @unauthorized="handleUnauthorized" @forbidden="handleForbidden" />
-          <PreviewLinkPanel v-if="build.target !== 'mp-weixin' && build.target !== 'mp-alipay' && build.status === 'succeeded' && oidcEnabled"
+          <PreviewLinkPanel v-if="!deploySource && build.target !== 'mp-weixin' && build.target !== 'mp-alipay' && build.status === 'succeeded' && oidcEnabled"
             :key="`preview:${project.id}:${build.id}`" :project-id="project.id" :build-id="build.id" :can-manage="canRun"
             @unauthorized="handleUnauthorized" @forbidden="refreshAccess" />
           <BuildFailureDiagnosis :build="build" @view-logs="logViewer?.showLogs($event)" />

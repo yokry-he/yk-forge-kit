@@ -57,7 +57,13 @@ def config(entries, http_port, https_port):
           'https://acme-staging-v02.api.letsencrypt.org/directory' if mode == 'staging' else 'https://acme-v02.api.letsencrypt.org/directory'}
         policies.append({'subjects': [name], 'issuers': [issuer]})
         if entry.get('serving'):
-            routes.append({'match': [{'host': [name]}], 'handle': [{'handler': 'file_server', 'root': entry['siteRoot'], 'hide': ['.forgekit-complete']}], 'terminal': True})
+            # 动态 release 保存私有源码，绝不允许 file_server 读取。固定目标名在首次绑定时也能路由。
+            if entry.get('upstreamHost'):
+                handler = {'handler': 'reverse_proxy', 'upstreams': [{'dial': '127.0.0.1:8080'}],
+                    'headers': {'request': {'set': {'Host': [entry['upstreamHost']], 'X-Forwarded-Host': [name]}}}}
+            else:
+                handler = {'handler': 'file_server', 'root': entry['siteRoot'], 'hide': ['.forgekit-complete']}
+            routes.append({'match': [{'host': [name]}], 'handle': [handler], 'terminal': True})
             redirects.append({'match': [{'host': [name]}], 'handle': [{'handler': 'static_response', 'status_code': 308, 'headers': {'Location': ['https://' + name + '{http.request.uri}']}}], 'terminal': True})
     return {'logging': {'logs': loggers}, 'admin': {'listen': 'unix/' + str(root / 'admin.sock')},
       'storage': {'module': 'file_system', 'root': str(root / 'data')},
@@ -80,7 +86,8 @@ def certificate(port, health=False):
         with context.wrap_socket(raw, server_hostname=p['hostname']) as conn:
             der = conn.getpeercert(binary_form=True)
             if health:
-                conn.sendall(('GET /index.html HTTP/1.1\r\nHost: ' + p['hostname'] + '\r\nConnection: close\r\n\r\n').encode('ascii'))
+                path = '/.__forgekit_release' if p.get('upstreamHost') else '/index.html'
+                conn.sendall(('GET ' + path + ' HTTP/1.1\r\nHost: ' + p['hostname'] + '\r\nConnection: close\r\n\r\n').encode('ascii'))
                 response = http.client.HTTPResponse(conn)
                 response.begin()
                 if response.status != 200: raise RuntimeError('domain_health_failed')
@@ -139,10 +146,10 @@ try:
                 result = {}
             else:
                 site = pathlib.Path(p['siteRoot'])
-                if not (site / 'index.html').is_file() or not (site / '.forgekit-complete').is_file(): raise RuntimeError('domain_release_missing')
+                if (not p.get('upstreamHost') and not (site / 'index.html').is_file()) or not (site / '.forgekit-complete').is_file(): raise RuntimeError('domain_release_missing')
                 # Retrying an already-serving record leaves the previous route serving during certificate checks.
                 serving = entries.get(p['id'], {}).get('serving', False)
-                entries[p['id']] = {'hostname': p['hostname'], 'siteRoot': str(site), 'tlsMode': p['tlsMode'], 'serving': serving}
+                entries[p['id']] = {'hostname': p['hostname'], 'siteRoot': str(site), 'tlsMode': p['tlsMode'], 'serving': serving, 'upstreamHost': p.get('upstreamHost')}
                 apply(config(entries, hp, sp))
                 deadline = time.monotonic() + 120
                 while True:

@@ -1,0 +1,19 @@
+.deploy-table-scroll { overflow-x: auto; max-width: 100%; }
+.deploy-table { width: 100%; border-spacing: 0; font-size: .8125rem; }
+.deploy-cell { padding: .75rem .625rem; border-bottom: 1px solid var(--border-subtle); text-align: left; white-space: nowrap; }
+.deploy-cell--head { color: var(--ink-secondary); font-weight: 600; }
+.deploy-cell--status { text-align: center; }
+.deploy-cell--number { font-variant-numeric: tabular-nums; text-align: right; }
+.deploy-cell--actions {
+  width: 1%; position: sticky; right: 0; z-index: 1; background: var(--bg-surface);
+}
+/* 未横向滚动时不画分隔线，只在滚动容器出现横向溢出时提示固定列边界。 */
+.deploy-table-scroll.is-scrollable .deploy-cell--actions { border-left: 1px solid var(--border-subtle); }
+.deploy-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .625rem; }
+.deploy-toolbar .deploy-button { margin: 0; }
+.deploy-note { color: var(--ink-secondary); font-size: .8125rem; line-height: 1.55; }
+.deploy-error { color: var(--danger-strong); font-size: .8125rem; overflow-wrap: anywhere; }
+@media (max-width: 560px) {
+  .deploy-action-group { display: grid; gap: .5rem; justify-items: start; }
+  .deploy-action-group .deploy-button { margin: 0; }
+}

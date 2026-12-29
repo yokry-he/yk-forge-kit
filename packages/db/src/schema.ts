@@ -103,6 +103,9 @@ export const environments = mysqlTable('environments', {
 ]);
 
 export const deployTargets = mysqlTable('deploy_targets', {
+  // 目标保存默认值，部署保存不可变快照，旧行保持静态且无动态参数。
+  mode: mysqlEnum('mode', ['static', 'container', 'compose']).notNull().default('static'),
+  config: json('config').$type<import('@forgekit/contracts').DeployConfig>(),
   id: varchar('id', { length: 36 }).primaryKey(),
   projectId: varchar('project_id', { length: 36 }).notNull().references(() => projects.id, { onDelete: 'cascade' }),
   kind: mysqlEnum('kind', ['ssh']).notNull().default('ssh'),
@@ -165,6 +168,9 @@ export const buildLogChunks = mysqlTable('build_log_chunks', {
 
 /** Composite FKs prevent linking a build to another project's environment or host. */
 export const deployments = mysqlTable('deployments', {
+  // 目标保存默认值，部署保存不可变快照，旧行保持静态且无动态参数。
+  mode: mysqlEnum('mode', ['static', 'container', 'compose']).notNull().default('static'),
+  config: json('config').$type<import('@forgekit/contracts').DeployConfig>(),
   id: varchar('id', { length: 36 }).primaryKey(),
   projectId: varchar('project_id', { length: 36 }).notNull(),
   buildId: varchar('build_id', { length: 36 }).notNull(),
@@ -322,7 +328,8 @@ export const buildEnvironments = mysqlTable('build_environments', {
 export const runtimeLogSessions = mysqlTable('runtime_log_sessions', {
   id: varchar('id', { length: 36 }).primaryKey(),
   projectId: varchar('project_id', { length: 36 }).notNull().references(() => projects.id, { onDelete: 'cascade' }),
-  domainId: varchar('domain_id', { length: 36 }).notNull().references(() => domains.id, { onDelete: 'cascade' }),
+  // 容器会话直接绑定目标，只有 Caddy 会话引用域名。
+  domainId: varchar('domain_id', { length: 36 }).references(() => domains.id, { onDelete: 'cascade' }),
   deployTargetId: varchar('deploy_target_id', { length: 36 }).notNull(),
   actorUserId: varchar('actor_user_id', { length: 36 }).notNull(),
   hostHash: varchar('host_hash', { length: 64 }).notNull(),

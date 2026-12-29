@@ -2,7 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { and, asc, eq, gt, inArray, isNull, lt, or } from 'drizzle-orm';
 import { RUNTIME_LOG_LIMITS as limits, RuntimeLogInputSchema, RuntimeLogEventSchema, type RuntimeLogInput } from '@forgekit/contracts';
 import type { DatabaseClient } from './index';
-import { domains, deployTargets, invitationRateBuckets, runtimeLogSessions, runtimeLogChunks } from './schema';
+import { domains, deployAudit, deployTargets, invitationRateBuckets, runtimeLogSessions, runtimeLogChunks } from './schema';
 import { DeployConflictError, DeployNotFoundError } from './deploy-repository';
 export type RuntimeLogRow = typeof runtimeLogSessions.$inferSelect;
 const active = inArray(runtimeLogSessions.status, ['pending', 'running']);
@@ -15,19 +15,31 @@ export class RuntimeLogRepository {
       // One tiny cross-replica admission mutex: enforce project/user/SSH-endpoint/global quotas atomically.
       await tx.insert(invitationRateBuckets).values({ key: 'runtime-session-admission', attempts: 1 })
         .onDuplicateKeyUpdate({ set: { attempts: 1 } });
-      const [domain] = await tx.select().from(domains).where(and(eq(domains.id, input.domainId), eq(domains.projectId, projectId)));
-      if (!domain) throw new DeployNotFoundError();
-      const [target] = await tx.select().from(deployTargets).where(and(eq(deployTargets.id, domain.deployTargetId), eq(deployTargets.projectId, projectId))).for('update');
-      const [lockedDomain] = await tx.select().from(domains).where(eq(domains.id, domain.id)).for('update');
-      if (!target || target.disabledAt || !target.encryptedPrivateKey || !target.currentReleaseId || !target.host || !target.port || !lockedDomain || !lockedDomain.claimedHostname || !lockedDomain.verifiedAt || lockedDomain.status === 'revoked' || lockedDomain.status === 'pending_dns') throw new DeployConflictError();
+      // 先定位项目内的目标，再按目标、域名的顺序加锁。容器日志无需域名声明。
+      const [domain] = input.source === 'container' ? [] :
+        await tx.select().from(domains).where(and(eq(domains.id, input.domainId), eq(domains.projectId, projectId)));
+      const targetId = input.source === 'container' ? input.deployTargetId : domain?.deployTargetId;
+      if (!targetId) throw new DeployNotFoundError();
+      const [target] = await tx.select().from(deployTargets).where(and(eq(deployTargets.id, targetId), eq(deployTargets.projectId, projectId))).for('update');
+      if (!target) throw new DeployNotFoundError();
+      if (target.disabledAt || !target.encryptedPrivateKey || !target.currentReleaseId || !target.host || !target.port) throw new DeployConflictError();
+      if (input.source === 'container') {
+        if (target.mode !== 'container' && target.mode !== 'compose') throw new DeployConflictError();
+        await tx.insert(deployAudit).values({ projectId, targetId: target.id, actorUserId, action: 'container_logs' });
+      } else {
+        const [lockedDomain] = await tx.select().from(domains).where(eq(domains.id, input.domainId)).for('update');
+        if (!lockedDomain || lockedDomain.deployTargetId !== target.id || !lockedDomain.claimedHostname || !lockedDomain.verifiedAt ||
+          lockedDomain.status === 'revoked' || lockedDomain.status === 'pending_dns') throw new DeployConflictError();
+      }
       const hostHash = createHash('sha256').update(JSON.stringify([target.host.toLowerCase(), target.port])).digest('hex');
       const now = new Date();
       const rows = await tx.select({ projectId: runtimeLogSessions.projectId, actorUserId: runtimeLogSessions.actorUserId, hostHash: runtimeLogSessions.hostHash })
         .from(runtimeLogSessions).where(and(active, gt(runtimeLogSessions.expiresAt, now), gt(runtimeLogSessions.leaseUntil, now)));
       if (rows.length >= limits.global || rows.filter(r => r.projectId === projectId).length >= limits.project ||
         rows.filter(r => r.actorUserId === actorUserId).length >= limits.user || rows.filter(r => r.hostHash === hostHash).length >= limits.host) throw new RuntimeLogLimitError();
-      const row: RuntimeLogRow = { id: randomUUID(), projectId, actorUserId, domainId: domain.id, deployTargetId: target.id,
-        hostHash, input: { ...input, domainId: domain.id }, status: 'pending', errorCode: null, bytes: 0, lastSeq: 0, leaseOwner: null,
+      const row: RuntimeLogRow = { id: randomUUID(), projectId, actorUserId, domainId: domain?.id ?? null, deployTargetId: target.id,
+        hostHash, input: input.source === 'container' ? { ...input, deployTargetId: target.id } : { ...input, domainId: domain!.id },
+        status: 'pending', errorCode: null, bytes: 0, lastSeq: 0, leaseOwner: null,
         leaseUntil: new Date(now.getTime() + limits.initialLeaseMs), createdAt: now, expiresAt: new Date(now.getTime() + limits.durationMs) };
       await tx.insert(runtimeLogSessions).values(row); return row;
     }, { isolationLevel: 'read committed' });

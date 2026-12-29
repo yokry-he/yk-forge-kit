@@ -1,3 +1,4 @@
+import { DeployConfigSchema } from '@forgekit/contracts';
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it, vi } from 'vitest';
 import type { DatabaseClient } from '../src/index';
@@ -67,4 +68,12 @@ describe('B12 repository recovery and locking', () => {
       username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5 }, 'test-only-ciphertext', true);
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'read committed' });
   });
+});
+
+it('回滚复用原版本配置，不套用后来修改的端口或健康检查', async () => {
+  const config = DeployConfigSchema.parse({ containerPort: 8080 });
+  const snapshots = rollbackSnapshots({ ...original, mode: 'container', config });
+  snapshots[1] = [{ ...target, mode: 'container', config: DeployConfigSchema.parse({ containerPort: 9000 }) }];
+  const { repository } = database(snapshots);
+  expect(await repository.create(input)).toMatchObject({ mode: 'container', config });
 });

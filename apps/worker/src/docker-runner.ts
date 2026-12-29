@@ -1,4 +1,4 @@
-import { VariableNameSchema } from '@forgekit/contracts';
+import { BuildIdSchema, DEPLOY_SOURCE_PREFIX, VariableNameSchema } from '@forgekit/contracts';
 import type { ResolvedVariables } from '@forgekit/db';
 import { randomUUID } from 'node:crypto';
 import { chmod, lstat, mkdir, mkdtemp, readdir, rm } from 'node:fs/promises';
@@ -17,6 +17,7 @@ export interface DockerRunnerOptions {
   registryNetwork?: string;
   registryProxy?: string;
   workspaceRoot?: string;
+  deploySourceDir?: string;
   timeoutMs: number;
   maxLogBytes: number;
   memoryMb: number;
@@ -78,6 +79,16 @@ export class DockerBuildRunner implements BuildRunner {
     let artifact: ArtifactMetadata | undefined;
     let containersRemoved = true;
     try {
+      // 仅允许可信 CI 预置的只读快照，来源键不能指定宿主路径。此时不执行源码，也不读取构建变量。
+      if (build.sourceRef.startsWith(DEPLOY_SOURCE_PREFIX)) {
+        const snapshot = BuildIdSchema.parse(build.sourceRef.slice(DEPLOY_SOURCE_PREFIX.length));
+        if (!this.options.deploySourceDir || (build.target && build.target !== 'h5')) throw new Error('unsupported_build_source');
+        const directory = await checkedPath(this.options.deploySourceDir, BuildIdSchema.parse(build.projectId) + '/' + snapshot, true);
+        await logs.write('stdout', '正在封存部署源码，镜像将在目标主机构建。\n');
+        artifact = await this.artifacts.put(build.id, directory, controller.signal);
+        controller.signal.throwIfAborted();
+        return { exitCode: 0, artifact };
+      }
       resolved = await this.variables(build);
       controller.signal.throwIfAborted();
       root = await mkdtemp(join(this.options.workspaceRoot ?? tmpdir(), 'forgekit-build-'));

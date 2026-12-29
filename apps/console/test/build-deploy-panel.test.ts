@@ -30,6 +30,14 @@ async function render(canManage = true) {
 beforeEach(() => { vi.clearAllMocks(); vi.mocked(listDeployTargets).mockResolvedValue([]); });
 
 describe('BuildDeployPanel', () => {
+  it('源码快照不能选择默认静态目标', async () => {
+    vi.mocked(listDeployTargets).mockResolvedValue([target]);
+    const { wrapper } = await render();
+    await wrapper.setProps({ deploySource: true });
+    await flushPromises();
+    expect(wrapper.find('.build-panel-empty').exists()).toBe(true);
+    expect(wrapper.get('button').attributes('disabled')).toBeDefined();
+  });
   it('keeps an empty selector labelled, disables deploy and links the empty state to target management', async () => {
     const { wrapper, router } = await render(); await flushPromises();
     expect(wrapper.get('h2').text()).toBe('部署到自有 Linux 主机');

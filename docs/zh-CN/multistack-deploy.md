@@ -1,0 +1,187 @@
+# V1-2 · 在 Linux 和京东云轻量云主机上发布应用
+
+三种模式共享项目的 SSH 目标、主机公钥固定、构建记录、生产环境变量、发布队列、日志和回滚入口。选择模式前先确认应用如何对外提供 HTTP 服务。
+
+| 场景 | 模式 | 成功构建提供的制品 | 流量入口 |
+| --- | --- | --- | --- |
+| Vue 等静态站点 | `static`，默认 | 根目录有 index.html 的静态目录 | 现有 current 软链接，可配 [Caddy HTTPS](domain-https.md) |
+| HTTP API、SSR 或前后端打包在一起 | `container` | 根目录 Dockerfile 和源码，或目标配置中的预构建镜像 | Nginx 将请求转到单个容器，可单独托管静态目录 |
+| 独立前端、后端及依赖 | `compose` | Compose 文件、构建上下文和所需文件 | Nginx 按路径转发到应用服务和可选前端服务 |
+
+## 从京东云 LAVM 开始
+
+1. 按[云主机指南](cloud-providers.md)添加并校验账号，选择地域、加载实例，确认实例处于运行中。准备一台专用 Linux 主机和非 root 用户，例如 `deploy`。在实例控制台核对 SSH 公钥，把专用密钥的公钥写入该用户的 authorized_keys。选择「导入为目标」，填入 SSH 地址、端口、公钥、私钥和基础目录。普通 Linux 主机可直接「添加目标」。
+2. 在「防火墙规则」放行 TCP 80、443，同步检查操作系统防火墙。SSH 仅允许可信 Worker 出口访问。应用容器端口由 Docker 动态映射到回环地址，无需开放。放行 443 本身不会签发证书。
+3. 按下文准备主机。在「部署目标」编辑导入目标，首次发布前选择模式和参数。已有发布记录的目标不能更换模式、主机、账号、端口或目录，需要另建目标。静态模式保持[原流程](ssh-deploy.md)。
+4. 点击「主机预检」。动态模式会检查目录权限、至少 512 MiB 可用空间、GNU/Linux 工具、Python 3.8+、Docker 守护进程、专用 Nginx 配置与 PID 文件，Compose 模式另检查插件 2.30+。静态手动预检只检查基础工具、目录和 100 MiB 空间。镜像构建常需更多空间，尤其 Docker 数据目录独立挂载时。预检通过不保证实际应用可启动。动态发布和回滚都会重新检查。
+5. 在项目环境变量中为 `production` 设置应用所需变量。在「构建」输入下文的来源键，选择成功构建详情里的目标，点击「部署此构建」。在部署日志查看结果。若使用 Caddy，首次发布后按[域名与 HTTPS](domain-https.md)添加域名，完成 A/AAAA 与 TXT 验证。访问根路径和 API，查看「版本与日志」中的容器日志。
+6. 第二次发布后可从目标的保留列表选中旧版本，点击回滚并确认。看当前版本、部署日志并实际访问服务确认。健康检查失败时无需手动回滚，旧服务、代理配置和 current 保持原样。首次发布失败没有旧版本可恢复。
+
+## 主机与控制面
+
+沿用 [SSH 部署前置配置](ssh-deploy.md)，在 API、Worker 配置相同的主密钥、MySQL 和 Redis。Worker 使用绝对路径 `FORGEKIT_ARTIFACT_DIR`。请隔离构建、控制面和客户主机。只有可信项目成员可以管理动态目标或发布源码。能操作 Docker 守护进程通常意味着能控制该主机，Compose 能指定卷、构建过程及特权选项。使用独立主机或受隔离的专用 daemon，审查制品、镜像来源和依赖，禁止上传凭据、私钥、仓库元数据和不需要的文件。
+
+动态目标使用独立的 Nginx 实例，部署账号须能执行 `docker info`、`nginx`、`python3`、`tar`、`timeout`、`flock`、`df`、`awk` 和 `mv`。不要给 Worker 通用 sudo 或系统 Nginx 的写权限。以部署账号在已授权的基础目录初始化，示例仅用于全新目录。
+
+```sh
+base=/srv/forgekit
+prefix="$base/.forgekit-nginx"
+umask 077
+mkdir "$prefix" && mkdir "$prefix/sites" "$prefix/logs" || exit 1
+cat > "$prefix/nginx.conf" <<'NGINX'
+pid nginx.pid;
+error_log stderr;
+events {}
+http {
+    access_log off;
+    include /etc/nginx/mime.types;
+    client_body_temp_path client;
+    proxy_temp_path proxy;
+    fastcgi_temp_path fastcgi;
+    uwsgi_temp_path uwsgi;
+    scgi_temp_path scgi;
+    include sites/*.conf;
+}
+NGINX
+nginx -p "$prefix/" -c nginx.conf -t
+nginx -p "$prefix/" -c nginx.conf
+```
+
+按发行版检查 mime.types 路径。由运维将该启动方式配置为随系统启动，确保 master 与 worker 均使用部署账号。直接 HTTP 模式需要该实例和 SSH 会话下执行校验的 nginx 进程都能绑定 80。仅对 master 授权可能导致首个站点的 nginx -t 报权限错误。初始空配置的预检无法证明 80 可用，建议在新主机首次启动前临时在 http 块中放入 `server { listen 80; return 404; }`，以部署账号校验，成功后移除该测试块。不要与其他服务抢占 80。每个目标一份 UUID 站点配置，发布时使用所有已验证且未撤销的域名。无绑定时使用 default_server，同一监听地址只允许一个默认站点。
+
+需要平台 HTTPS 时，**在动态发布之前**先按 B13 初始化同一基础目录下的 Caddy。发现 `.forgekit-caddy/settings.json` 后，Nginx 改为仅监听 127.0.0.1:8080，80/443 由 Caddy 管理。Caddy 使用目标专属主机名反代到 Nginx，动态版本的源码目录不会交给文件服务器。域名变更后重新发布或回滚可同步 Nginx 的 server_name。内网 8080 不对外开放。
+
+## 制品与参数
+
+- Docker Runner 的模板构建仍然只生成原有平台制品。动态源码使用可选的 `FORGEKIT_DEPLOY_SOURCE_DIR`，由可信 CI 将经过审核的完整目录只读挂载到 Worker 的 `<源码根>/<项目 UUID>/<快照 UUID>/`。每次用新 UUID，写完后原子移入，禁止原地修改、软链接及硬链接。启用 `FORGEKIT_BUILD_RUNNER=docker`，在构建页填 `deploy:source:快照UUID`。Worker 只封存文件，不在本机执行它们。制品上限 100 MiB、10000 个文件，SSH 上传前重算清单摘要。源码构建禁止静态预览和静态部署。此功能不提供 Git 拉取或浏览器源码上传。
+- 单容器可填 `imageRef`，例如 `registry.example.com/team/api:1.4`，生产建议固定 sha256 摘要。主机预先配置只读拉取凭据。仍从成功构建触发以关联项目与审计，可使用已有构建，不要求 Dockerfile。未指定静态目录时只传运行变量，不上传构建文件。Worker 不接受镜像地址里的登录凭据。
+- `containerPort` 默认 3000，服务监听 0.0.0.0。健康检查 GET `healthPath` 默认 /health，2xx 通过。单次超时 `healthTimeout` 默认 3 秒，范围 1–10。最多尝试 `healthRetries` 次，默认 10，范围 1–20，间隔 1 秒。独立前端还会检查 /。远端发布总预算 300 秒，慢构建建议预构建镜像。
+- `composeFile` 默认为 compose.yaml，可用制品内相对路径。主服务 `service` 默认 app，可填 `frontendService` 和 `frontendPort`（默认 80）。不要配置 ports、container_name 或 host 网络，程序会为入口服务发布独立回环端口。依赖只能通过 Compose 内部网络或已配置的外部服务访问。
+- 两种动态模式均可用 `staticDir` 指定带 index.html 的静态子目录，例如 dist。它和 frontendService 互斥。分流时 `proxyPrefix` 默认 /api，匹配前缀本身及其子路径，原样保留前缀，其他请求去前端。没有前端时全部转给主服务。只放可公开文件到静态目录。保留路径 `/.__forgekit_release` 用于确认代理切换。
+- 变量沿用[环境变量加密](environment-variables.md)，通过私有归档项 .forgekit-env 传输，宿主保存至 `environments/<版本 UUID>/.env`，目录 0700、文件 0600。Docker 模式按原始 NAME=value 单行处理，拒绝换行和 NUL。Compose 用 raw env_file，只注入主应用，覆盖同名配置，不提供构建参数或 Compose 文件插值。不要把应用密钥传给前端。宿主管理员和 Docker 元数据仍能接触运行变量，删除或轮换平台变量不会修改旧版本。
+- 每个版本使用 `fk-<版本 UUID>` 容器名或 Compose 项目名。单容器镜像标记为 `forgekit:<版本 UUID>`。旧服务在候选探活、Nginx 配置临时文件替换、nginx -t、reload 和实际版本检查成功之后才停止。代理失败会恢复旧文件并重载，恢复失败时保留现场。回滚复用旧容器、配置和变量，不重建。按成功发布顺序保留 `retention` 个版本（1–50，默认 5），回滚不重排。仅清理已知过期版本，不清除持久卷。数据库等有状态依赖应外置并使用向后兼容的迁移，回滚应用不会回滚数据。部署期间新旧应用可能同时访问依赖。
+- 断线、强杀、代理恢复失败或切换后清理失败时，先核对主机 current、Nginx 配置和容器，再重新确认保留版本。删除目标只停用记录并清除平台保存的私钥，不会停止主机服务。主机重启后应检查容器策略和端口，必要时重新回滚到当前保留版本以刷新代理。
+
+## 示例
+
+以下各例使用独立的构建上下文，应用自行实现 /health。镜像基线需与项目实际版本匹配。制品只保留普通文件内容，依赖执行权限的启动脚本应在 Dockerfile 内显式设置权限，例如 `COPY --chmod=755 entrypoint.sh /entrypoint.sh`。
+
+### Vue + NestJS
+
+根目录放 compose.yaml，web 和 api 各有 package-lock.json。选择 Compose，主服务 app，前端 web，端口分别为 3000 和 80。NestJS 提供 /health 和 /api 下的业务路由，Vue 使用同源 /api。
+
+```yaml
+services:
+  app:
+    build: ./api
+    restart: unless-stopped
+  web:
+    build: ./web
+    restart: unless-stopped
+  cache:
+    image: redis:7-alpine
+    restart: unless-stopped
+```
+
+web/Dockerfile 可搭配 Vue Router 的 hash 模式。history 模式需额外配置前端 Nginx 的 SPA 回退。
+
+```dockerfile
+FROM node:22-alpine AS build
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+RUN npm run build
+FROM nginx:alpine
+COPY --from=build /app/dist/ /usr/share/nginx/html/
+```
+
+api/Dockerfile 假定编译入口为 dist/main.js。
+
+```dockerfile
+FROM node:22-alpine
+WORKDIR /app
+COPY package*.json ./
+RUN npm ci
+COPY . .
+RUN npm run build && npm prune --omit=dev
+USER node
+CMD ["node", "dist/main.js"]
+```
+
+### Go
+
+单容器端口 8080，假定根目录为 main 包且不依赖 CGO。
+
+```dockerfile
+FROM golang:1.24 AS build
+WORKDIR /src
+COPY . .
+RUN CGO_ENABLED=0 go build -o /server .
+FROM gcr.io/distroless/static-debian12:nonroot
+COPY --from=build /server /server
+ENTRYPOINT ["/server"]
+```
+
+### Java Spring Boot
+
+端口 8080，启用 Actuator 时可改健康路径为 /actuator/health。示例假定 Maven 产生一个可执行 JAR。
+
+```dockerfile
+FROM maven:3.9-eclipse-temurin-21 AS build
+WORKDIR /src
+COPY . .
+RUN mvn -B package
+FROM eclipse-temurin:21-jre
+COPY --from=build /src/target/*.jar /app.jar
+USER 10001
+ENTRYPOINT ["java", "-jar", "/app.jar"]
+```
+
+### Python FastAPI
+
+端口 8000，requirements.txt 包含 fastapi 与 uvicorn。
+
+```dockerfile
+FROM python:3.12-slim
+WORKDIR /app
+COPY requirements.txt .
+RUN pip install --no-cache-dir -r requirements.txt
+COPY . .
+USER 10001
+CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
+```
+
+以上三个后端也可在 Compose 中替换 app 的构建上下文，按实际监听端口调整 containerPort。
+
+## 项目 API
+
+共同前缀为 `/api/v1/projects/:id`。OIDC owner/editor 管理发布，viewer 可读取历史、保留版本和自己的日志会话。预检和发布使用 deploy:run，沿用 deploy-write 限流。目标管理使用 deploy:manage。预检、目标变更、部署、回滚和容器日志请求写入 deploy_audit。
+
+| 方法 | 相对路径 | 说明 |
+| --- | --- | --- |
+| GET / POST | `/deploy-targets` | 查询或创建，原 SSH 字段外增加 mode 与 config 对象 |
+| PATCH / DELETE | `/deploy-targets/:targetId` | 更新或停用，更新仍需完整 SSH 元数据，私钥可省略 |
+| POST | `/deploy-targets/:targetId/preflight` | 空对象，返回 ok 和 errors，队列超时返回 503 |
+| GET | `/deploy-targets/:targetId/releases` | 返回保留的原始成功部署，按创建时间倒序 |
+| GET / POST | `/deployments` | 最近 100 个任务，或以 buildId 和 deployTargetId 发起发布 |
+| GET | `/deployments/:deploymentId` | 任务详情 |
+| POST | `/deployments/:deploymentId/rollback` | 用保留列表中的部署 id，空对象，新建回滚任务 |
+| GET | `/deployments/:deploymentId/logs` | 已脱敏的发布步骤和错误码 |
+| POST | `/runtime-log-sessions` | 请求体见下，当前版本最近日志快照 |
+| GET / DELETE | `/runtime-log-sessions/:sessionId` | 会话状态或取消 |
+| GET | `/runtime-log-sessions/:sessionId/logs` | 按 seq、limit 读取已脱敏日志 |
+
+```json
+{"source":"container","deployTargetId":"00000000-0000-4000-8000-000000000001","lines":200}
+```
+
+两种动态模式共用该来源。按目标当前版本推导命令，单容器用 docker logs，Compose 用 docker compose logs，每个服务最近 N 行。沿用[运行日志](runtime-logs.md)的会话配额、每分钟 12 次创建与 120 次轮询、1 MiB 预算、持久化和脱敏边界。仅输出完整行，不持续跟随。重新获取需要新建会话。部署和运行日志分别在对应详情路径下 POST `/log-stream-ticket`，再 GET `/logs/stream` 回放。日志脱敏为尽力防护，不能阻止恶意应用对秘密变形或编码后输出。
+
+## 迁移、验证与回退
+
+显式执行 `pnpm --filter @forgekit/db db:migrate`，应用不会自动迁移。0022_multistack_deploy 在 deploy_targets、deployments 上分别增加非空 mode 枚举（static、container、compose，默认 static）和可空 config JSON（空表示模式默认值），旧记录无需回填。目标存默认配置，任务在目标行锁内快照，回滚复制原任务配置。runtime_log_sessions.domain_id 改为可空，空值仅用于容器会话，deploy_target_id 仍必填。原域名外键及删除级联、项目与目标索引、唯一性均不变。保留查询复用目标索引。
+
+先停旧消费者再升级 API、Worker 和控制台，避免旧 Worker 将源码作为静态站点。回退前关闭动态入口、排空任务和短期容器日志会话，保留表列、密钥、镜像、卷和主机配置。旧程序不识别动态目标，不能让它接管这些目标或预览源码快照。优先前向修复，若必须降级，恢复升级前的隔离备份并人工核对主机状态。
+
+验证使用 `pnpm db:migrations:check`、`pnpm build`、`pnpm typecheck`、`pnpm test` 和 `pnpm e2e:typecheck`。CI 的 ssh-deploy-integration 在一次性 Linux runner 上运行静态 sshd 和独立的特权 DinD 主机，后者只暴露回环 SSH，测试真实构建、探活、同域分流、强制失败、日志脱敏和回滚。不应在生产机或共享 runner 上运行特权测试。

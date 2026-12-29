@@ -262,3 +262,17 @@ describe('B14 Docker environment and log boundary', () => {
     expect(execute.mock.calls).toHaveLength(3);
   });
 });
+
+it('按项目封存部署快照，不执行源码或读取构建变量，拒绝路径穿越', async () => {
+  const f = await fixture(), build = buildRecord();
+  const source = join(f.work, build.projectId, build.id);
+  await mkdir(source, { recursive: true });
+  await writeFile(join(source, 'Dockerfile'), 'FROM scratch');
+  const execute = vi.fn(), variables = vi.fn();
+  const runner = new DockerBuildRunner(f.source, f.store, { ...dockerOptions, deploySourceDir: f.work }, { execute }, undefined, variables);
+  const result = await runner.run({ ...build, sourceRef: 'deploy:source:' + build.id }, sink, new AbortController().signal);
+  expect(result.artifact?.sha256).toHaveLength(64);
+  expect(execute).not.toHaveBeenCalled();
+  expect(variables).not.toHaveBeenCalled();
+  await expect(runner.run({ ...build, sourceRef: 'deploy:source:../' }, sink, new AbortController().signal)).rejects.toThrow();
+});

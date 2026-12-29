@@ -36,6 +36,9 @@ export class DeploysService {
     const actor = await this.authorize(projectId, auth, 'deploy:manage');
     const id = targetId ?? randomUUID();
     const { privateKey, ...metadata } = input;
+    if ((input.mode === 'compose' && input.config?.imageRef) ||
+        (input.mode === 'container' && input.config?.frontendService) ||
+        (input.config && (!input.mode || input.mode === 'static'))) throw new BadRequestException('部署模式与配置不匹配。');
     const key = this.encryptionKey();
     let encrypted: string | undefined;
     try {
@@ -49,6 +52,24 @@ export class DeploysService {
       await this.repository.saveTarget(projectId, id, actor, metadata, encrypted, !targetId);
       return serializeTarget((await this.repository.target(projectId, id))!);
     } catch (error) { throw deployHttpError(error); }
+  }
+  private async requireTarget(projectId: string, targetId: string) {
+    const target = await this.repository.target(projectId, targetId);
+    if (!target || target.disabledAt) throw new NotFoundException('部署目标不存在。');
+    return target;
+  }
+  async preflight(projectId: string, targetId: string, auth: ProjectAuthContext) {
+    const actor = await this.authorize(projectId, auth, 'deploy:run');
+    this.encryptionKey().fill(0);
+    this.queue.requireConfigured();
+    const target = await this.requireTarget(projectId, targetId);
+    await this.repository.auditPreflight(projectId, target.id, actor);
+    return this.queue.preflight(projectId, target.id);
+  }
+  async releases(projectId: string, targetId: string, auth: ProjectAuthContext) {
+    await this.authorize(projectId, auth, 'deploy:read');
+    const target = await this.requireTarget(projectId, targetId);
+    return (await this.repository.retained(target.id)).map(serializeDeployment);
   }
   async removeTarget(projectId: string, targetId: string, auth: ProjectAuthContext) {
     const actor = await this.authorize(projectId, auth, 'deploy:manage');
@@ -98,7 +119,7 @@ export function serializeTarget(row: DeployTargetRow) {
   // Explicit allowlist: never spread a secret-bearing row into API output.
   return DeployTargetSchema.parse({ id: row.id, projectId: row.projectId, kind: row.kind, name: row.name,
     host: row.host, port: row.port, username: row.username, hostKey: row.hostKey, basePath: row.basePath,
-    retention: row.retention, currentReleaseId: row.currentReleaseId, disabledAt: row.disabledAt?.toISOString() ?? null,
+    mode: row.mode, config: row.config, retention: row.retention, currentReleaseId: row.currentReleaseId, disabledAt: row.disabledAt?.toISOString() ?? null,
     createdBy: row.createdBy, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 }
 export function serializeDeployment(row: DeploymentRow) {

@@ -1,3 +1,4 @@
+import { deploySettings } from './deploy-config';
 import { TemplateSourceSnapshotSchema } from './template-variables';
 import { z } from 'zod';
 import { BuildDiagnosisSchema } from './build-diagnosis';
@@ -83,6 +84,7 @@ export const EnvironmentSchema = z.strictObject({
 });
 export type Environment = z.infer<typeof EnvironmentSchema>;
 export const DeployTargetSchema = z.strictObject({
+  ...deploySettings,
   id, projectId: id, kind: z.literal('ssh'), name: z.string().min(1).max(150),
   host: z.string().min(1).max(255).nullable(), port: z.number().int().min(1).max(65535).nullable(),
   username: z.string().min(1).max(150).nullable(), createdBy: id, createdAt: time, updatedAt: time,
@@ -93,6 +95,7 @@ export type DeployTarget = z.infer<typeof DeployTargetSchema>;
 export const DeploymentStatusSchema = z.enum(['pending', 'running', 'succeeded', 'failed', 'canceled', 'rolled_back']);
 export type DeploymentStatus = z.infer<typeof DeploymentStatusSchema>;
 export const DeploymentSchema = z.strictObject({
+  ...deploySettings,
   id, projectId: id, buildId: id, environmentId: id, deployTargetId: id,
   status: DeploymentStatusSchema, createdAt: time, updatedAt: time,
   startedAt: time.nullable(), finishedAt: time.nullable(),

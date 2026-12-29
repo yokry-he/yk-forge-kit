@@ -1,3 +1,4 @@
+import { DEPLOY_SOURCE_PREFIX } from '@forgekit/contracts';
 import { createServer, type ServerResponse } from 'node:http';
 import { createHash } from 'node:crypto';
 import { extname } from 'node:path';
@@ -96,7 +97,7 @@ export function createPreviewServer(deps: PreviewDependencies) {
       const link = await deps.links.findValidByHash(hashPreviewToken(credential.token));
       if (!link || link.revokedAt || link.expiresAt.getTime() <= Date.now()) { fail(); return; }
       const build = await deps.builds.get(link.buildId);
-      if (!build || build.status !== 'succeeded' || !build.artifactKey) { fail(); return; }
+      if (!build || build.sourceRef?.startsWith(DEPLOY_SOURCE_PREFIX) || build.status !== 'succeeded' || !build.artifactKey) { fail(); return; }
       const selected = await selectFile(deps.artifacts, build.artifactKey, path, build.template === 'nuxt-site');
       if (!selected) { fail(); return; }
       body = selected.file.body; closeFile = selected.file.close;

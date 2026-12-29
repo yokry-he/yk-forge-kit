@@ -4,7 +4,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { migrate } from 'drizzle-orm/mysql2/migrator';
 import { describe, expect, it } from 'vitest';
 import { RuntimeLogInputSchema, RUNTIME_LOG_LIMITS as limits } from '@forgekit/contracts';
-import { createDatabaseClient, requireDisposableTestDatabase, projects, users, deployTargets, domains, runtimeLogSessions,
+import { createDatabaseClient, requireDisposableTestDatabase, projects, users, deployTargets, deployAudit, domains, runtimeLogSessions,
   RuntimeLogRepository, RuntimeLogLimitError, DeployConflictError, DeployNotFoundError } from '../src/index';
 
 describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B15 MySQL admission, leases, bounded buffer and retention', () => {
@@ -25,6 +25,21 @@ describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B15 MySQL admissio
           verificationToken: 'a'.repeat(64), status: 'active', verifiedAt: new Date(), tlsMode: 'internal' });
       }
       await expect(a.create(pids[1]!, actor, input)).rejects.toBeInstanceOf(DeployNotFoundError);
+      const dynamicId = randomUUID();
+      const tail = RuntimeLogInputSchema.parse({ source: 'container', deployTargetId: dynamicId.toUpperCase(), lines: 50 });
+      await expect(a.create(pids[0]!, actor, RuntimeLogInputSchema.parse({ source: 'container', deployTargetId: tids[0] })))
+        .rejects.toBeInstanceOf(DeployConflictError);
+      await client.db.insert(deployTargets).values({ id: dynamicId, projectId: pids[0]!, kind: 'ssh', mode: 'compose',
+        name: 'compose', createdBy: actor, host: '127.0.0.1', port: 22, encryptedPrivateKey: 'unused-fixture' });
+      await expect(a.create(pids[1]!, actor, tail)).rejects.toBeInstanceOf(DeployNotFoundError);
+      await expect(a.create(pids[0]!, actor, tail)).rejects.toBeInstanceOf(DeployConflictError);
+      await client.db.update(deployTargets).set({ currentReleaseId: randomUUID() }).where(eq(deployTargets.id, dynamicId));
+      const containerSession = await a.create(pids[0]!, actor, tail);
+      expect(await a.get(containerSession.id)).toMatchObject({ domainId: null, deployTargetId: dynamicId,
+        input: { deployTargetId: dynamicId, source: 'container', lines: 50 } });
+      expect(await client.db.select().from(deployAudit).where(eq(deployAudit.targetId, dynamicId)))
+        .toMatchObject([{ action: 'container_logs', actorUserId: actor, projectId: pids[0] }]);
+      await a.finish(containerSession.id, 'ended');
       // Same identity racing through different API replicas cannot bypass its quota of two.
       const admitted = await Promise.allSettled([a.create(pids[0]!, actor, input), b.create(pids[0]!, actor, input), a.create(pids[0]!, actor, input)]);
       expect(admitted.filter(r => r.status === 'fulfilled')).toHaveLength(2);

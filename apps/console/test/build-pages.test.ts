@@ -520,6 +520,13 @@ describe('BuildDetailPage', () => {
     vi.useRealTimers();
   });
 
+  it('源码构建只提供部署入口，不挂载静态预览', async () => {
+    vi.mocked(getBuild).mockResolvedValue({ ...succeededBuild, sourceRef: 'deploy:source:' + succeededBuild.id });
+    const wrapper = await mountDetail(await createTestRouter());
+    expect(wrapper.findComponent(PreviewLinkPanel).exists()).toBe(false);
+    expect(wrapper.find('[data-testid="deploy-panel"]').exists()).toBe(true);
+  });
+
   it('仅成功构建挂载预览面板，并传入项目、构建及管理权限', async () => {
     const router = await createTestRouter();
     const wrapper = await mountDetail(router);

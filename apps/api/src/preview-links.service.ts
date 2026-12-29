@@ -1,3 +1,4 @@
+import { DEPLOY_SOURCE_PREFIX } from '@forgekit/contracts';
 import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { BuildRepository, BuildTransitionError, PreviewLinkRepository } from '@forgekit/db';
 import { PreviewLinkCreateRequestSchema, PreviewLinkCreateResponseSchema, PreviewLinkSchema } from '@forgekit/contracts';
@@ -26,7 +27,7 @@ export class PreviewLinksService {
   async create(projectId: string, buildId: string, input: unknown, auth: ProjectAuthContext) {
     const { ttlSeconds } = PreviewLinkCreateRequestSchema.parse(input);
     const build = await this.build(projectId, buildId, auth, true);
-    if (build.status !== 'succeeded' || !build.artifactKey) throw new ConflictException('仅成功且具有制品的构建可创建预览。');
+    if (build.sourceRef?.startsWith(DEPLOY_SOURCE_PREFIX) || build.status !== 'succeeded' || !build.artifactKey) throw new ConflictException('仅成功且具有制品的构建可创建预览。');
     if (auth.mode !== 'oidc') throw new ForbiddenException();
     const actorUserId = await this.projects.findUserId(auth);
     if (!actorUserId) throw new ForbiddenException();

@@ -16,7 +16,7 @@ function fixture() {
   const host = { read: vi.fn() };
   const processor = new RuntimeLogProcessor(sessions, { target: vi.fn().mockResolvedValue(target) }, { get: vi.fn().mockResolvedValue(domain) }, host,
     async () => ({ values: {}, secrets: ['private-fixture-secret'] }));
-  return { row, sessions, host, processor };
+  return { row, sessions, host, processor, target };
 }
 describe('runtime filters', () => {
   it('filters JSON levels, numeric/ISO timestamps and literal keywords without regex evaluation', () => {
@@ -31,6 +31,24 @@ describe('runtime filters', () => {
   });
 });
 describe('bounded trusted worker session', () => {
+  it.each(['container', 'compose'] as const)('仅允许当前已部署的 %s 目标，拒绝静态或其他项目目标', async mode => {
+    const f = fixture();
+    f.row.domainId = null;
+    f.row.input = RuntimeLogInputSchema.parse({ source: 'container', deployTargetId: id });
+    f.target.mode = mode;
+    f.host.read.mockImplementation(async (_target, _input, _secrets, line: (v: string) => Promise<void>) => {
+      await line('private-fixture-secret\n');
+    });
+    await f.processor.process({ sessionId: id }, id);
+    expect(f.sessions.append).toHaveBeenCalledWith(id, '[REDACTED]\n');
+    expect(f.sessions.finish).toHaveBeenCalledWith(id, 'ended');
+    f.target.mode = 'static';
+    await f.processor.process({ sessionId: id }, id);
+    f.target.mode = mode; f.target.projectId = randomUUID();
+    await f.processor.process({ sessionId: id }, id);
+    expect(f.host.read).toHaveBeenCalledTimes(1);
+    expect(f.sessions.finish).toHaveBeenLastCalledWith(id, 'failed', 'runtime_read_failed');
+  });
   it.each([{ level: 'info' }, { windowMinutes: 5 }, { level: 'info', windowMinutes: 5 }])('preserves matching JSON access logs after redaction with %j', async filter => {
     const f = fixture();
     f.row.input = RuntimeLogInputSchema.parse({ ...input, ...filter, keyword: '[REDACTED]' });

@@ -251,7 +251,15 @@ jobs:
         run: corepack pnpm --filter @forgekit/db exec vitest run --no-file-parallelism test/domain-repositories.mysql.test.ts test/runtime-log-repositories.mysql.test.ts
       - name: Build disposable Linux sshd (no cloud credentials)
         run: docker build -t forgekit-sshd-test:b12 infra/ssh-test
-      - name: B12/B15 SSH deploy, runtime tail/follow redaction, cancellation, pinning and SSE
+      - name: Build isolated Docker and Nginx SSH host and cache the test app base image
+        run: |
+          docker build -t forgekit-ssh-container-test:v1 infra/ssh-container-test
+          docker pull node:22-alpine
+          docker save -o "$RUNNER_TEMP/ssh-node.tar" node:22-alpine
+      - name: B12/B15 SSH, runtime logs, pinning, SSE and V1 container/Compose health rollback
+        env:
+          FORGEKIT_SSH_CONTAINER_INTEGRATION: '1'
+          FORGEKIT_SSH_NODE_ARCHIVE: ${{ runner.temp }}/ssh-node.tar
         run: corepack pnpm --filter @forgekit/api exec vitest run test/ssh-deploy.integration.test.ts
       - name: Build disposable sshd and Caddy with offline internal CA
         run: docker build -t forgekit-https-test:b13 -f infra/https-test/Dockerfile .

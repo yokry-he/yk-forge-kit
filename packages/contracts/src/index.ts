@@ -93,6 +93,7 @@ export * from './build-log-redaction';
 
 export * from './build-streams';
 export * from './deploys';
+export * from './deploy-config';
 export * from './domains';
 
 export * from './environment-variables';

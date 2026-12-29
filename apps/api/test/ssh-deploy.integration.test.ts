@@ -13,7 +13,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { LocalFsArtifactStore } from '@forgekit/artifact-store';
 import { EnvironmentVariableRepository, encryptVariable, BuildRepository, DeployRepository, createDatabaseClient, requireDisposableTestDatabase, deployTargets, deployLogChunks,
   deployAudit, domains, runtimeLogChunks, RuntimeLogRepository, projects, users, externalIdentities, projectMemberships, invitationRateBuckets } from '@forgekit/db';
-import type { Deployment, DeployTarget, RuntimeLogSession } from '@forgekit/contracts';
+import { DEPLOY_SOURCE_PREFIX, type Deployment, type DeployTarget, type RuntimeLogSession } from '@forgekit/contracts';
 import { DeploysController } from '../src/deploys.controller';
 import { DeploysService } from '../src/deploys.service';
 import { DeployQueueService } from '../src/deploy-queue.service';
@@ -34,11 +34,52 @@ import { RuntimeStreamsController } from '../src/runtime-streams.controller';
 import { RuntimeStreamsService } from '../src/runtime-streams.service';
 import { startRuntimeLogWorker } from '../../worker/src/runtime-log-worker';
 import { startDeployWorker } from '../../worker/src/deploy-worker';
-import { resolveWorkerConfig } from '../../worker/src/config';
+import { resolveDockerConfig, resolveWorkerConfig } from '../../worker/src/config';
+import { DockerBuildRunner } from '../../worker/src/docker-runner';
+import { TemplateWorkspaceSource } from '../../worker/src/workspace-source';
 
 const docker = (...args: string[]) => execFileSync('docker', args, { encoding: 'utf8', timeout: 20000, stdio: ['ignore', 'pipe', 'pipe'] }).trim();
+
+// 仅在一次性 CI 执行。测试主机只将 SSH 映射到回环地址，内层 daemon 不访问宿主 Docker。
+async function startContainerHost(container: string) {
+  const archive = process.env.FORGEKIT_SSH_NODE_ARCHIVE;
+  if (!archive) throw new Error('ssh_node_image_archive_required');
+  docker('run', '-d', '--name', container, '--privileged', '--sysctl', 'net.ipv4.ip_unprivileged_port_start=0',
+    '-p', '127.0.0.1::22', 'forgekit-ssh-container-test:v1');
+  await vi.waitFor(() => docker('exec', '-u', 'deploy', container, 'docker', 'info'), { timeout: 30000, interval: 500 });
+  // docker:dind 把 /tmp 挂成 tmpfs，docker cp 写入的文件会被 tmpfs 遮住，因此放到普通目录。
+  docker('cp', archive, container + ':/home/deploy/node.tar');
+  docker('exec', container, 'docker', 'load', '-i', '/home/deploy/node.tar');
+}
+
+// 不含 index.html 的真实源码制品。坏版本的普通请求仍能成功，只有健康探针返回 503。
+async function writeApplication(source: string, version: string) {
+  await writeFile(join(source, 'Dockerfile'), 'FROM node:22-alpine\nCOPY server.cjs /server.cjs\nCMD ["node", "/server.cjs"]\n');
+  await writeFile(join(source, 'server.cjs'), `
+const frontend = process.argv[2] === 'frontend';
+const version = ${JSON.stringify(version)};
+if (!frontend) console.log('ready', process.env.APP_TOKEN);
+require('node:http').createServer((req, res) => {
+  if (!frontend && (!process.env.APP_TOKEN || (version === 'bad' && req.url === '/health'))) res.statusCode = 503;
+  res.end((frontend ? 'client-' : 'server-') + version);
+}).listen(3000, '0.0.0.0');
+`);
+  await writeFile(join(source, 'compose.yaml'), `services:
+  app:
+    build: .
+  frontend:
+    build: .
+    command: ["node", "/server.cjs", "frontend"]
+`);
+}
+
 describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + MySQL + Redis + Docker sshd', () => {
-  it('encrypts targets, queues static deploys, streams logs, rolls back and enforces retention and pins', async () => {
+  it('encrypts targets, queues static deploys, streams logs, rolls back and enforces retention and pins', () => exercise('static'), 120000);
+  for (const mode of ['container', 'compose'] as const) {
+    it.skipIf(process.env.FORGEKIT_SSH_CONTAINER_INTEGRATION !== '1')(`${mode}: builds over SSH, switches Nginx, redacts logs and rolls back`,
+      () => exercise(mode), 240000);
+  }
+  async function exercise(mode: 'static' | 'container' | 'compose') {
     const client = createDatabaseClient(requireDisposableTestDatabase(process.env));
     const work = await mkdtemp(join(tmpdir(), 'forgekit-b12-e2e-'));
     const container = 'forgekit-b12-' + randomUUID();
@@ -57,8 +98,8 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
       { provide: DatabaseService, useValue: { db: client.db } },
       { provide: AuthService, useValue: { authenticate: async (header?: string) => {
         const subject = header?.replace('Bearer ', '');
-        if (![ownerId, editorId, viewerId].includes(subject ?? '')) throw new UnauthorizedException();
-        return { issuer, subject: subject! };
+        if (!subject || ![ownerId, editorId, viewerId].some(id => id === subject)) throw new UnauthorizedException();
+        return { issuer, subject };
       } } },
     ] }) class TestApp {}
     try {
@@ -72,9 +113,10 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
       const keyPath = join(work, 'identity');
       execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', keyPath]);
       const privateKey = await readFile(keyPath, 'utf8');
-      docker('run', '-d', '--name', container, '-p', '127.0.0.1::22', process.env.FORGEKIT_SSH_TEST_IMAGE ?? 'forgekit-sshd-test:b12');
-      docker('cp', keyPath + '.pub', container + ':/tmp/key.pub');
-      docker('exec', container, 'install', '-o', 'deploy', '-g', 'deploy', '-m', '600', '/tmp/key.pub', '/home/deploy/.ssh/authorized_keys');
+      if (mode === 'static') docker('run', '-d', '--name', container, '-p', '127.0.0.1::22', process.env.FORGEKIT_SSH_TEST_IMAGE ?? 'forgekit-sshd-test:b12');
+      else await startContainerHost(container);
+      docker('cp', keyPath + '.pub', container + ':/home/deploy/key.pub');
+      docker('exec', container, 'install', '-o', 'deploy', '-g', 'deploy', '-m', '600', '/home/deploy/key.pub', '/home/deploy/.ssh/authorized_keys');
       let hostKey = '';
       for (let attempt = 0; attempt < 40; attempt++) {
         try { hostKey = docker('exec', container, 'cat', '/etc/ssh/ssh_host_ed25519_key.pub').split(' ').slice(0, 2).join(' '); break; }
@@ -88,7 +130,9 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
       const request = (path: string, method = 'GET', body?: unknown, actor = ownerId) => fetch(base + path, { method,
         headers: { authorization: 'Bearer ' + actor, ...(body === undefined ? {} : { 'content-type': 'application/json' }) },
         ...(body === undefined ? {} : { body: JSON.stringify(body) }) });
-      const input = { name: '本地 sshd', host: '127.0.0.1', port, username: 'deploy', hostKey, basePath: '/srv/forgekit', retention: 2, privateKey };
+      const input = { name: '本地 sshd', host: '127.0.0.1', port, username: 'deploy', hostKey, basePath: '/srv/forgekit', retention: 2, privateKey,
+        ...(mode === 'static' ? {} : { mode, config: { healthRetries: 5,
+          ...(mode === 'compose' ? { frontendService: 'frontend', frontendPort: 3000, proxyPrefix: '/backend' } : {}) } }) };
       expect((await request('/deploy-targets', 'POST', input, viewerId)).status).toBe(403);
       const response = await request('/deploy-targets', 'POST', input, editorId); expect(response.status).toBe(201);
       const target = await response.json() as DeployTarget;
@@ -102,13 +146,91 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
       const source = join(work, 'source'); await mkdir(join(source, 'assets'), { recursive: true });
       const store = new LocalFsArtifactStore(join(work, 'artifacts'));
       async function successfulBuild(text: string) {
-        const build = await builds.create({ projectId, triggeredBy: ownerId, template: 'vue-web', sourceRef: 'template:vue-web' });
-        await writeFile(join(source, 'index.html'), '<html>' + text + '</html>');
-        await writeFile(join(source, 'assets/app.js'), 'window.fixture=true');
-        const artifact = await store.put(build.id, source, new AbortController().signal);
+        const snapshot = randomUUID();
+        const sourceRef = mode === 'static' ? 'template:vue-web' : DEPLOY_SOURCE_PREFIX + snapshot;
+        const build = await builds.create({ projectId, triggeredBy: ownerId, template: 'vue-web', sourceRef });
+        let artifact;
+        if (mode === 'static') {
+          await writeFile(join(source, 'index.html'), '<html>' + text + '</html>');
+          await writeFile(join(source, 'assets/app.js'), 'window.fixture=true');
+          artifact = await store.put(build.id, source, new AbortController().signal);
+        } else {
+          const directory = join(source, projectId, snapshot);
+          await mkdir(directory, { recursive: true });
+          await writeApplication(directory, text);
+          const runner = new DockerBuildRunner(new TemplateWorkspaceSource(id => builds.getProjectSource(id)), store,
+            resolveDockerConfig({ ...process.env, FORGEKIT_DEPLOY_SOURCE_DIR: source }));
+          const result = await runner.run(build, { write: async () => {} }, new AbortController().signal);
+          expect(result.exitCode).toBe(0);
+          if (!result.artifact) throw new Error('source_snapshot_missing');
+          artifact = result.artifact;
+        }
         await builds.updateStatus(build.id, 'queued', 'running');
         await builds.updateStatus(build.id, 'running', 'succeeded', { artifactKey: artifact.key, artifactSha256: artifact.sha256, artifactSize: artifact.size, exitCode: 0 });
         return build;
+      }
+      const b14Secret = 'b14-ssh-fixture-secret';
+      const saveTestSecret = () => new EnvironmentVariableRepository(client.db).save(projectId, 'production', 'APP_TOKEN', { kind: 'secret', value: b14Secret }, ownerId,
+        (value, eid) => encryptVariable(value, Buffer.from(process.env.FORGEKIT_DEPLOY_ENCRYPTION_KEY!, 'hex'), projectId, eid, 'APP_TOKEN'));
+      const remoteRoot = `/srv/forgekit/forgekit-${projectId}-${target.id}`;
+      if (mode !== 'static') {
+        expect(target.mode).toBe(mode);
+        await saveTestSecret();
+        worker = await startDeployWorker(client, resolveWorkerConfig(process.env), process.env, event => { events.push(event); });
+        runtimeWorker = await startRuntimeLogWorker(client, resolveWorkerConfig(process.env), process.env, event => { events.push(event); });
+        const preflight = await request(`/deploy-targets/${target.id}/preflight`, 'POST', {});
+        expect(preflight.status).toBe(200);
+        expect(await preflight.json()).toEqual({ ok: true, errors: [] });
+        async function deploy(version: string, rollbackId?: string) {
+          const response = rollbackId ? await request(`/deployments/${rollbackId}/rollback`, 'POST', {}) :
+            await request('/deployments', 'POST', { buildId: (await successfulBuild(version)).id, deployTargetId: target.id });
+          expect(response.status).toBe(201);
+          const job = await response.json() as Deployment;
+          const done = await vi.waitUntil(async () => {
+            const row = await repository.get(job.id);
+            return row && !['pending', 'running'].includes(row.status) ? row : undefined;
+          }, { timeout: 60000, interval: 200 });
+          expect(done).toMatchObject(version === 'bad' ? { status: 'failed', errorMessage: 'deploy_health_failed' } :
+            { status: rollbackId ? 'rolled_back' : 'succeeded', errorMessage: null });
+          const logs = await client.db.select().from(deployLogChunks).where(eq(deployLogChunks.deploymentId, job.id));
+          expect(JSON.stringify(logs)).not.toContain(b14Secret);
+          return job;
+        }
+        // Nginx reload 异步切换 worker，用真实 HTTP 检查流量归属，不能只检查 symlink 和数据库。
+        const get = (path: string) => docker('exec', container, 'curl', '-fsS', '--max-time', '2', 'http://127.0.0.1' + path);
+        async function checkLive(version: string, release: Deployment) {
+          expect((await repository.target(projectId, target.id))!.currentReleaseId).toBe(release.releaseId);
+          expect(docker('exec', container, 'readlink', remoteRoot + '/current')).toBe('releases/' + release.releaseId);
+          await vi.waitFor(() => {
+            expect(get('/')).toBe((mode === 'compose' ? 'client-' : 'server-') + version);
+            if (mode === 'compose') expect(get('/backend/ping')).toBe('server-' + version);
+          }, { timeout: 5000, interval: 200 });
+          const running = docker('exec', container, 'docker', 'ps', '--format', '{{.Names}}').split('\n');
+          expect(running).toHaveLength(mode === 'compose' ? 2 : 1);
+          for (const name of running) expect(name).toContain(release.releaseId);
+        }
+        const first = await deploy('one');
+        await checkLive('one', first);
+        const runtime = await request('/runtime-log-sessions', 'POST', { source: 'container', deployTargetId: target.id, lines: 20 });
+        expect(runtime.status).toBe(201);
+        const session = await runtime.json() as RuntimeLogSession;
+        await vi.waitFor(async () => {
+          const logs = await (await request(`/runtime-log-sessions/${session.id}/logs`)).text();
+          expect(logs).toContain('ready [REDACTED]'); expect(logs).not.toContain(b14Secret);
+        }, { timeout: 10000, interval: 300 });
+        const second = await deploy('two');
+        await checkLive('two', second);
+        const failed = await deploy('bad');
+        await checkLive('two', second);
+        const releases = await request(`/deploy-targets/${target.id}/releases`);
+        expect(releases.status).toBe(200);
+        expect((await releases.json() as Deployment[]).map(row => row.id)).toEqual([second.id, first.id]);
+        expect((await request(`/deployments/${failed.id}/rollback`, 'POST')).status).toBe(409);
+        const rollback = await deploy('one', first.id);
+        expect(rollback.rollbackOf).toBe(first.id);
+        await checkLive('one', first);
+        expect(JSON.stringify(events)).not.toContain(b14Secret);
+        return;
       }
       const build1 = await successfulBuild('release one');
       expect((await request('/deployments', 'POST', { buildId: build1.id, deployTargetId: target.id }, viewerId)).status).toBe(403);
@@ -116,9 +238,7 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
       const first = await firstResponse.json() as Deployment;
       expect((await request('/deployments', 'POST', { buildId: build1.id, deployTargetId: target.id })).status).toBe(409);
       expect((await request('/deploy-targets/' + target.id, 'DELETE')).status).toBe(409);
-      const b14Secret = 'b14-ssh-fixture-secret';
-      const b14Variable = await new EnvironmentVariableRepository(client.db).save(projectId, 'production', 'APP_TOKEN', { kind: 'secret', value: b14Secret }, ownerId,
-        (value, eid) => encryptVariable(value, Buffer.from(process.env.FORGEKIT_DEPLOY_ENCRYPTION_KEY!, 'hex'), projectId, eid, 'APP_TOKEN'));
+      const b14Variable = await saveTestSecret();
       worker = await startDeployWorker(client, resolveWorkerConfig(process.env), process.env, event => { events.push(event); });
       async function finish(id: string, expected = 'succeeded') {
         for (let attempt = 0; attempt < 200; attempt++) {
@@ -129,7 +249,6 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
         throw new Error('deploy_did_not_finish');
       }
       await finish(first.id);
-      const remoteRoot = `/srv/forgekit/forgekit-${projectId}-${target.id}`;
       const readCurrent = () => docker('exec', container, 'cat', remoteRoot + '/current/index.html');
       expect(docker('exec', container, 'readlink', remoteRoot + '/current')).toBe('releases/' + first.releaseId);
       expect(readCurrent()).toContain('release one');
@@ -215,12 +334,12 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
     } finally {
       try {
         await runtimeWorker?.close(); await worker?.close(); await app?.close();
-        try { docker('rm', '-f', container); } catch { /* Startup may have failed before container creation. */ }
+        try { docker('rm', '-f', '-v', container); } catch { /* Startup may have failed before container creation. */ }
         await client.db.delete(projects).where(eq(projects.id, projectId));
         await client.db.delete(users).where(inArray(users.id, [ownerId, editorId, viewerId]));
         await client.db.delete(invitationRateBuckets).where(inArray(invitationRateBuckets.key,
           [ownerId, editorId, viewerId].flatMap(id => ['deploy-write', 'runtime-start', 'runtime-poll'].map(type => invitationBucketKey(type as 'deploy-write' | 'runtime-start' | 'runtime-poll', issuer, id)))));
       } finally { await client.close(); await rm(work, { recursive: true, force: true }); vi.unstubAllEnvs(); }
     }
-  }, 120000);
+  }
 });

@@ -1,26 +1,28 @@
 <script setup lang="ts">
 import { computed, nextTick, ref, toRef, watch } from 'vue';
 import { useRuntimeLogStream } from '../../composables/useRuntimeLogStream';
-const props = defineProps<{ projectId: string; sessionId: string }>();
+import { useI18n } from '../../i18n/useI18n';
+const { t } = useI18n();
+const props = defineProps<{ projectId: string; sessionId: string; container?: boolean }>();
 const emit = defineEmits<{ denied: [status: 401 | 403 | 404] }>();
 const { chunks, state, error, session, accessError, stop } = useRuntimeLogStream(toRef(props, 'projectId'), toRef(props, 'sessionId'));
 const text = computed(() => chunks.value.map(chunk => chunk.content).join(''));
 const scroll = ref<HTMLElement | null>(null), follow = ref(true);
 watch(accessError, status => { if (status) emit('denied', status); });
 watch(text, async () => { if (follow.value) { await nextTick(); if (scroll.value) scroll.value.scrollTop = scroll.value.scrollHeight; } });
-const labels = { connecting: '连接中…', connected: '实时跟随中', reconnecting: '正在重连…', ended: '会话已结束', error: '连接失败', closed: '已停止' };
 </script>
 <template>
-  <section aria-label="站点运行日志">
+  <section :aria-label="t(container ? 'deploy.runtime' : 'deploy.runtime.site')">
+    <p v-if="container">{{ t('deploy.runtime.snap') }}</p>
     <div class="toolbar">
-      <span role="status">{{ labels[state] }}</span>
-      <label><input v-model="follow" type="checkbox" /> 自动滚动</label>
-      <button type="button" :disabled="['closed', 'ended'].includes(state)" @click="stop">停止跟随</button>
+      <span role="status">{{ t(container && state === 'connected' ? 'deploy.runtime.reading' : 'deploy.runtime.' + state) }}</span>
+      <label><input v-model="follow" type="checkbox" /> {{ t('deploy.runtime.auto') }}</label>
+      <button type="button" :disabled="['closed', 'ended'].includes(state)" @click="stop">{{ t(container ? 'deploy.runtime.cancel' : 'deploy.runtime.stop') }}</button>
     </div>
     <p v-if="error" role="alert">{{ error }}</p>
-    <p v-if="session?.errorCode" role="alert">会话结果：{{ session.errorCode }}。请检查主机配置或重新开始。</p>
-    <pre ref="scroll" tabindex="0" aria-label="运行日志内容">{{ text || '暂无匹配日志。' }}</pre>
-    <p v-if="state === 'ended' || state === 'closed'">点击“开始查看”创建新会话并继续跟随。</p>
+    <p v-if="session?.errorCode" role="alert">{{ t('deploy.runtime.result', { code: session.errorCode }) }}</p>
+    <pre ref="scroll" tabindex="0" :aria-label="t('deploy.runtime.content')">{{ text || t('deploy.runtime.noLogs') }}</pre>
+    <p v-if="state === 'ended' || state === 'closed'">{{ t(container ? 'deploy.runtime.again' : 'deploy.runtime.restart') }}</p>
   </section>
 </template>
 <style scoped>
