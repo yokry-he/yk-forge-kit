@@ -49,6 +49,12 @@ def switch(backend, frontend):
     prefix = base / '.forgekit-nginx'
     site = prefix / 'sites' / (p['targetId'] + '.conf')
     nginx = ['nginx', '-p', str(prefix) + '/', '-c', 'nginx.conf']
+    # nginx -t 也会尝试绑定监听端口。只允许与当前系统二进制一致的授权副本参与校验。
+    import filecmp
+    verifier = '/usr/local/lib/forgekit/nginx-%d/nginx' % os.getuid()
+    test = nginx + ['-t']
+    if os.access(verifier, os.X_OK) and filecmp.cmp('/usr/sbin/nginx', verifier, shallow=False):
+        test[0] = verifier
     tls = (base / '.forgekit-caddy/settings.json').is_file()
     port = 8080 if tls else 80
     text = (p['site'].replace('@BACKEND@', backend).replace('@FRONTEND@', frontend)
@@ -66,7 +72,7 @@ def switch(backend, frontend):
         previous = site.read_text() if site.exists() else None
         try:
             replace(text)
-            run(nginx + ['-t'])
+            run(test)
             run(nginx + ['-s', 'reload'])
             for attempt in range(30):
                 if probe(str(port), '/.__forgekit_release', 1, rid): break
@@ -80,7 +86,7 @@ def switch(backend, frontend):
             try:
                 if previous is None: site.unlink(missing_ok=True)
                 else: replace(previous)
-                run(nginx + ['-t'])
+                run(test)
                 run(nginx + ['-s', 'reload'])
             except BaseException: raise RuntimeError('deploy_proxy_restore_failed')
             raise RuntimeError('deploy_proxy_failed')

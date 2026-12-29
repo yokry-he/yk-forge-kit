@@ -10,7 +10,7 @@ import 'element-plus/theme-chalk/el-form-item.css';
 import 'element-plus/theme-chalk/el-alert.css';
 import 'element-plus/theme-chalk/el-tag.css';
 import 'element-plus/theme-chalk/el-popconfirm.css';
-import type { Deployment, DeployTarget, DeployMode } from '@forgekit/contracts';
+import type { Deployment, DeployTarget, DeployMode, HostSetupPlanResponse } from '@forgekit/contracts';
 import { DeployConfigSchema, DeployTargetCreateSchema, DeployTargetUpdateSchema, deployIsActive } from '@forgekit/contracts';
 import { useBuildProjectAccess } from '../composables/useBuildProjectAccess';
 import { listDeployTargets, saveDeployTarget, removeDeployTarget, listDeployments, getDeployment, rollbackDeployment } from '../api/deploys';
@@ -20,6 +20,7 @@ import DeployLogViewer from '../components/deploys/DeployLogViewer.vue';
 import CloudHostsPanel from '../components/cloud/CloudHostsPanel.vue';
 import DeployModeFields from '../components/deploys/DeployModeFields.vue';
 import DeployTargetRow from '../components/deploys/DeployTargetRow.vue';
+import StackDetectionPanel from '../components/deploys/StackDetectionPanel.vue';
 import DeploymentTable from '../components/deploys/DeploymentTable.vue';
 import { useI18n } from '../i18n/useI18n';
 const { t } = useI18n();
@@ -29,12 +30,15 @@ const { project, accessVerified, error: accessError, loading, canRun } = useBuil
 const targets = ref<DeployTarget[]>([]), jobs = ref<Deployment[]>([]), selected = ref<Deployment | null>(null);
 const error = ref(''), busy = ref(false), editing = ref<string | null>(null), formVisible = ref(false);
 const loaded = ref(false);
+// 权限定时复核会短暂卸载目标行，仅在本页保留待审计划及任务 ID，不保留确认状态或日志。
+const setupPlans = ref<Record<string, HostSetupPlanResponse | undefined>>({});
+const setupJobs = ref<Record<string, string>>({});
 const defaults = () => ({ mode: 'static' as DeployMode, config: DeployConfigSchema.parse({}), name: '', host: '', port: 22, username: 'deploy', hostKey: '', basePath: '/srv/forgekit', retention: 5, privateKey: '' });
 const form = reactive(defaults());
 let disposed = false, requestVersion = 0;
 let generation = 0, refreshTimer: ReturnType<typeof setTimeout> | undefined;
 function clearForm() { Object.assign(form, defaults()); editing.value = null; formVisible.value = false; }
-function clearData() { loaded.value = false; targets.value = []; jobs.value = []; selected.value = null; clearForm(); }
+function clearData() { setupPlans.value = {}; setupJobs.value = {}; loaded.value = false; targets.value = []; jobs.value = []; selected.value = null; clearForm(); }
 async function failure(reason: unknown) {
   error.value = reason instanceof ProjectApiError ? reason.message : t('deploy.error');
   if (reason instanceof ProjectApiError && [401, 403, 404].includes(reason.status)) {
@@ -96,7 +100,7 @@ async function rollback(job: Deployment) {
   } catch (reason) { if (gen === generation) await failure(reason); }
   finally { if (gen === generation) busy.value = false; }
 }
-const activeTarget = (id: string) => jobs.value.some(job => job.deployTargetId === id && deployIsActive(job.status));
+const activeTarget = (id: string) => !!setupJobs.value[id] || jobs.value.some(job => job.deployTargetId === id && deployIsActive(job.status));
 function status(next: Deployment) { selected.value = next; const index = jobs.value.findIndex(job => job.id === next.id); if (index >= 0) jobs.value[index] = next; }
 function schedule() { if (disposed) return; refreshTimer = setTimeout(async () => { await refresh(); schedule(); }, 10000); }
 watch(() => project.value?.id, () => { ++generation; clearData(); busy.value = false; if (project.value) error.value = ''; void refresh(); }, { immediate: true });
@@ -144,9 +148,13 @@ onBeforeUnmount(() => { disposed = true; ++generation; clearTimeout(refreshTimer
         <p v-if="!loaded && !error" role="status">{{ t('deploy.loadingTargets') }}</p>
         <p v-else-if="loaded && !targets.length">{{ t('deploy.empty') }}</p>
         <DeployTargetRow v-for="target in targets" :key="target.id + target.updatedAt" :target="target" :project-id="project.id"
+          v-model:setup-plan="setupPlans[target.id + target.updatedAt]"
+          :setup-job-id="setupJobs[target.id] || ''" @update:setup-job-id="setupJobs[target.id] = $event"
           :slug="slug" :can-run="canRun" :busy="busy" :active-target="activeTarget" @edit="edit(target)" @remove="remove(target)"
           @rollback="rollback" @failure="failure" />
       </section>
+      <StackDetectionPanel v-if="canRun" :key="'stack-' + project.id" :project-id="project.id" :targets="targets" :busy="busy || formVisible"
+        :active-target="activeTarget" @applied="refresh" @failure="failure" />
       <section v-if="selected" class="panel" :aria-label="t('deploy.details')">
         <h2>{{ t('deploy.logs') }} · {{ t('deploy.status.' + selected.status) }}</h2><p>{{ selected.id }}</p>
         <DeployLogViewer :key="project.id + selected.id" :project-id="project.id" :deployment-id="selected.id"

@@ -3,14 +3,19 @@ import { computed, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { DeployTargetSchema, DeploymentSchema } from '@forgekit/contracts';
+import { BuildSchema, DeployAnalysisSchema, DeployTargetSchema, DeploymentSchema, HostSetupJobSchema, StackReasonSchema } from '@forgekit/contracts';
 import { ElSelect } from 'element-plus';
-import { useI18n } from '../src/i18n/useI18n';
+import { translate, useI18n } from '../src/i18n/useI18n';
 import { createRuntimeSession } from '../src/api/runtime-logs';
 import DeploymentsPage from '../src/views/DeploymentsPage.vue';
-import { listDeployTargets, listDeployments, saveDeployTarget, rollbackDeployment, preflightDeployTarget, listDeployReleases } from '../src/api/deploys';
+import { listBuilds } from '../src/api/builds';
+import { analyzeDeploySource, applyDeployRecommendation, executeHostSetup, getHostSetupJob, listHostSetupLogs, planHostSetup,
+  listDeployTargets, listDeployments, saveDeployTarget, rollbackDeployment, preflightDeployTarget, listDeployReleases } from '../src/api/deploys';
 import { ProjectApiError } from '../src/api/projects';
+vi.mock('../src/api/builds', () => ({ listBuilds: vi.fn() }));
 vi.mock('../src/api/deploys', async importOriginal => ({ ...await importOriginal<typeof import('../src/api/deploys')>(),
+  analyzeDeploySource: vi.fn(), applyDeployRecommendation: vi.fn(), planHostSetup: vi.fn(),
+  executeHostSetup: vi.fn(), getHostSetupJob: vi.fn(), listHostSetupLogs: vi.fn(),
   preflightDeployTarget: vi.fn(), listDeployReleases: vi.fn(), listDeployTargets: vi.fn(), listDeployments: vi.fn(), saveDeployTarget: vi.fn(), removeDeployTarget: vi.fn(), rollbackDeployment: vi.fn(), getDeployment: vi.fn() }));
 vi.mock('../src/api/runtime-logs', () => ({ createRuntimeSession: vi.fn(), cancelRuntimeSession: vi.fn() }));
 vi.mock('../src/components/runtime/RuntimeLogViewer.vue', () => ({ default: { template: '<pre>{{ sessionId }}</pre>', props: ['projectId', 'sessionId'] } }));
@@ -38,7 +43,7 @@ async function render(selected = '') {
 }
 function button(wrapper: Awaited<ReturnType<typeof render>>, text: string) { return wrapper.findAll('button').find(button => button.text() === text)!; }
 beforeEach(() => {
-  vi.clearAllMocks(); useI18n().setLocale('zh-CN'); access.role = 'editor'; vi.mocked(listDeployTargets).mockResolvedValue([target]); vi.mocked(listDeployments).mockResolvedValue([job]);
+  vi.clearAllMocks(); vi.mocked(listBuilds).mockResolvedValue([]); useI18n().setLocale('zh-CN'); access.role = 'editor'; vi.mocked(listDeployTargets).mockResolvedValue([target]); vi.mocked(listDeployments).mockResolvedValue([job]);
   vi.mocked(saveDeployTarget).mockResolvedValue(target); vi.mocked(rollbackDeployment).mockResolvedValue({ ...job, id });
 });
 describe('Chinese deployment console', () => {
@@ -169,5 +174,111 @@ describe('多技术栈 SSH 发布', () => {
     await button(wrapper, '查看容器日志').trigger('click'); await flushPromises();
     expect(createRuntimeSession).toHaveBeenCalledWith(id, expect.objectContaining({ source: 'container', deployTargetId: id, lines: 200 }));
     expect(wrapper.get('pre').text()).toBe(jobId);
+  });
+});
+
+describe('技术栈推荐和主机准备', () => {
+  const build = BuildSchema.parse({
+    id: jobId, projectId: id, number: 7, template: 'vue', sourceRef: 'deploy:source:' + id, status: 'succeeded',
+    triggeredBy: id, queuedAt: job.createdAt, startedAt: null, finishedAt: job.createdAt, createdAt: job.createdAt,
+    updatedAt: job.updatedAt, exitCode: 0, errorMessage: null, artifactKey: 'fixture', artifactSize: 100,
+    artifactSha256: 'a'.repeat(64), logStorageKey: null, runnerInfo: null,
+  });
+  const plan = { mirror: 'none', planToken: jobId, distro: 'debian', requiresSudo: true,
+    steps: [{ id: 'nginx_install', summary: '安装 Nginx', command: 'apt-get install -y nginx' }] } as const;
+  const setup = HostSetupJobSchema.parse({ id: jobId, projectId: id, deployTargetId: id, status: 'pending',
+    createdAt: job.createdAt, startedAt: null, finishedAt: null });
+
+  it('显示推荐参数和预览，只用已分析的构建 ID 更新指定目标', async () => {
+    vi.mocked(listBuilds).mockResolvedValue([{ ...build, id, number: 8, status: 'failed' }, build]);
+    vi.mocked(analyzeDeploySource).mockResolvedValue(DeployAnalysisSchema.parse({
+      detection: { frameworks: ['go'], packageManager: 'none', mode: 'container', confidence: .95, services: [],
+        reasons: ['manifest_go_mod'], files: { dockerfile: null, compose: null, staticDir: null } },
+      preview: { mode: 'container', config: { containerPort: 8080, healthPath: '/ready' },
+        files: [{ path: 'Dockerfile', existing: false, content: 'FROM golang:1.24' }] },
+    }));
+    vi.mocked(applyDeployRecommendation).mockResolvedValue(target);
+    const wrapper = await render();
+    await button(wrapper, '识别技术栈').trigger('click'); await flushPromises();
+    expect(analyzeDeploySource).toHaveBeenCalledWith(id, jobId);
+    for (const text of ['发现 go.mod', '95%', '单容器', '8080', '/ready', 'FROM golang:1.24']) expect(wrapper.text()).toContain(text);
+    expect(button(wrapper, '应用推荐配置').attributes('disabled')).toBeDefined();
+    wrapper.findAllComponents(ElSelect).at(-1)!.vm.$emit('update:modelValue', id); await flushPromises();
+    await button(wrapper, '应用推荐配置').trigger('click'); await flushPromises();
+    expect(applyDeployRecommendation).toHaveBeenCalledWith(id, id, jobId);
+    expect(wrapper.text()).toContain('已更新「站点主机」');
+    useI18n().setLocale('en'); await flushPromises();
+    expect(wrapper.text()).toContain('Found go.mod');
+    expect(wrapper.find('select').exists()).toBe(false);
+    for (const reason of StackReasonSchema.options) {
+      const key = 'stack.reason.' + reason;
+      expect(translate('zh-CN', key)).not.toBe(key);
+      expect(translate('en', key)).not.toBe(translate('zh-CN', key));
+    }
+  });
+  it('空列表、限流和只读权限均有明确状态', async () => {
+    const wrapper = await render();
+    expect(wrapper.text()).toContain('暂无可识别的 Web 制品');
+    vi.mocked(listBuilds).mockRejectedValueOnce(new ProjectApiError('rate_limited', 429));
+    await button(wrapper, '刷新构建').trigger('click'); await flushPromises();
+    expect(wrapper.text()).toContain('请求过于频繁');
+    wrapper.unmount(); access.role = 'viewer';
+    const viewer = await render();
+    for (const text of ['识别技术栈', '一键准备环境']) expect(viewer.text()).not.toContain(text);
+  });
+  it('更换镜像后必须重新预览和确认，按签发计划执行并补齐日志、重新预检', async () => {
+    vi.mocked(planHostSetup).mockImplementation(async (_, __, mirror) => ({ ...plan, mirror, steps: [...plan.steps] }));
+    vi.mocked(executeHostSetup).mockResolvedValue(setup);
+    vi.mocked(getHostSetupJob).mockResolvedValue({ ...setup, status: 'succeeded' });
+    vi.mocked(listHostSetupLogs).mockResolvedValue([{ jobId, seq: 1, stream: 'system', ts: job.createdAt, content: 'setup-ok' }]);
+    vi.mocked(preflightDeployTarget).mockResolvedValue({ ok: true, errors: [] });
+    const wrapper = await render();
+    await button(wrapper, '一键准备环境').trigger('click');
+    expect(wrapper.text()).not.toContain('确认执行');
+    await button(wrapper, '预览安装计划').trigger('click'); await flushPromises();
+    expect(planHostSetup).toHaveBeenCalledWith(id, id, 'none');
+    expect(wrapper.text()).toContain(plan.steps[0].command);
+    expect(button(wrapper, '确认执行').attributes('disabled')).toBeDefined();
+    expect(executeHostSetup).not.toHaveBeenCalled();
+    await wrapper.get('input[type="checkbox"]').setValue(true);
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'aliyun'); await flushPromises();
+    expect(wrapper.text()).not.toContain('确认执行');
+    await button(wrapper, '预览安装计划').trigger('click'); await flushPromises();
+    expect(button(wrapper, '确认执行').attributes('disabled')).toBeDefined();
+    await wrapper.get('input[type="checkbox"]').setValue(true);
+    await button(wrapper, '确认执行').trigger('click'); await flushPromises();
+    expect(executeHostSetup).toHaveBeenCalledWith(id, id, 'aliyun', jobId);
+    expect(listHostSetupLogs).toHaveBeenCalledWith(id, jobId, 0);
+    expect(wrapper.get('[role="log"]').text()).toBe('setup-ok');
+    expect(wrapper.text()).toContain('环境准备完成');
+    expect(preflightDeployTarget).toHaveBeenCalledWith(id, id);
+    expect(wrapper.find('select').exists()).toBe(false);
+  });
+  it('读取任务失败时可重新连接，失败结果给出处理建议且不会误报预检成功', async () => {
+    vi.mocked(planHostSetup).mockResolvedValue({ ...plan, steps: [...plan.steps] });
+    vi.mocked(executeHostSetup).mockResolvedValue(setup);
+    vi.mocked(getHostSetupJob).mockRejectedValueOnce(new ProjectApiError('timeout', 503))
+      .mockResolvedValue({ ...setup, status: 'failed', errorCode: 'host_setup_sudo_required' });
+    vi.mocked(listHostSetupLogs).mockResolvedValue([]);
+    const wrapper = await render();
+    await button(wrapper, '一键准备环境').trigger('click');
+    await button(wrapper, '预览安装计划').trigger('click'); await flushPromises();
+    await wrapper.get('input[type="checkbox"]').setValue(true);
+    await button(wrapper, '确认执行').trigger('click'); await flushPromises();
+    expect(wrapper.text()).toContain('暂时无法读取准备进度');
+    await button(wrapper, '重新连接').trigger('click'); await flushPromises();
+    expect(wrapper.text()).toContain('环境准备失败');
+    expect(wrapper.text()).toContain('请为部署账号临时授权免密 sudo');
+    expect(preflightDeployTarget).not.toHaveBeenCalled();
+    expect(executeHostSetup).toHaveBeenCalledOnce();
+  });
+  it('滚动时才显示固定操作列分隔', async () => {
+    const wrapper = await render();
+    const scroll = wrapper.get('.deploy-table-scroll');
+    expect(scroll.classes()).not.toContain('is-scrolled');
+    scroll.element.scrollLeft = 42; await scroll.trigger('scroll');
+    expect(scroll.classes()).toContain('is-scrolled');
+    scroll.element.scrollLeft = 0; await scroll.trigger('scroll');
+    expect(scroll.classes()).not.toContain('is-scrolled');
   });
 });

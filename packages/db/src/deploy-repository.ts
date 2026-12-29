@@ -3,7 +3,7 @@ import { randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, gt, inArray, isNull, lt, ne } from 'drizzle-orm';
 import { DeployLogEventSchema, type DeployLogEvent, type DeployTargetUpdate } from '@forgekit/contracts';
 import type { DatabaseClient } from './index';
-import { builds, deployAudit, deployLogChunks, deployments, deployTargets, environments, projects, domains, domainOperations } from './schema';
+import { buildAudit, hostSetupJobs, builds, deployAudit, deployLogChunks, deployments, deployTargets, environments, projects, domains, domainOperations } from './schema';
 
 type Database = DatabaseClient['db'];
 export type DeployTargetRow = typeof deployTargets.$inferSelect;
@@ -17,6 +17,17 @@ export interface DeployTargetCloud {
 export class DeployConflictError extends Error { constructor() { super('部署目标忙碌、已删除、构建不可用或发布已不在保留范围。'); } }
 export class DeployNotFoundError extends Error { constructor() { super('部署记录或目标不存在。'); } }
 const busy = ['pending', 'running'] as const;
+
+type Transaction = Parameters<Parameters<Database['transaction']>[0]>[0];
+
+/** 调用方已持有目标行锁。所有可能改变远端状态的任务都要互斥，避免初始化和切换站点并发。 */
+async function requireIdleTarget(tx: Transaction, targetId: string) {
+  for (const table of [hostSetupJobs, domainOperations, deployments]) {
+    const rows = await tx.select({ id: table.id }).from(table)
+      .where(and(eq(table.deployTargetId, targetId), inArray(table.status, [...busy]))).limit(1);
+    if (rows.length) throw new DeployConflictError();
+  }
+}
 
 export class DeployRepository {
   constructor(private readonly db: Database) {}
@@ -32,9 +43,32 @@ export class DeployRepository {
   async auditPreflight(projectId: string, targetId: string, actorUserId: string) {
     await this.db.insert(deployAudit).values({ projectId, targetId, actorUserId, action: 'preflight' });
   }
+  async auditAnalysis(projectId: string, buildId: string, actorUserId: string) {
+    await this.db.insert(buildAudit).values({ projectId, buildId, actorUserId, action: 'stack_analyzed' });
+  }
+  async auditHostSetup(projectId: string, targetId: string, actorUserId: string, action: 'host_setup_planned') {
+    await this.db.insert(deployAudit).values({ projectId, targetId, actorUserId, action });
+  }
   listTargets(projectId: string) {
     return this.db.select().from(deployTargets).where(and(eq(deployTargets.projectId, projectId), isNull(deployTargets.disabledAt)))
       .orderBy(desc(deployTargets.createdAt)).limit(100);
+  }
+  /** 只更新部署参数，不回写先前读到的 SSH 元数据或密钥。与编辑目标共用历史模式约束。 */
+  async applyRecommendation(target: DeployTargetRow, actorUserId: string, mode: DeployTargetRow['mode'], config: DeployTargetRow['config']) {
+    const { id, projectId } = target;
+    await this.db.transaction(async tx => {
+      const [current] = await tx.select().from(deployTargets)
+        .where(and(eq(deployTargets.projectId, projectId), eq(deployTargets.id, id))).for('update');
+      if (!current || current.disabledAt) throw new DeployNotFoundError();
+      if (current.updatedAt.getTime() !== target.updatedAt.getTime()) throw new DeployConflictError();
+      await requireIdleTarget(tx, id);
+      if (mode !== current.mode) {
+        const history = await tx.select({ id: deployments.id }).from(deployments).where(eq(deployments.deployTargetId, id)).limit(1);
+        if (history.length) throw new DeployConflictError();
+      }
+      await tx.update(deployTargets).set({ mode, config: mode === 'static' ? null : config }).where(eq(deployTargets.id, id));
+      await tx.insert(deployAudit).values({ projectId, targetId: id, actorUserId, action: 'recommendation_applied' });
+    }, { isolationLevel: 'read committed' });
   }
   async saveTarget(projectId: string, id: string, actor: string, input: Omit<DeployTargetUpdate, 'privateKey'>,
     encryptedPrivateKey: string | undefined, create = false, cloud?: DeployTargetCloud) {
@@ -48,10 +82,7 @@ export class DeployRepository {
         await tx.insert(deployTargets).values({ ...input, id, projectId, createdBy: actor, encryptedPrivateKey, ...(cloud ?? {}) });
       } else {
         if (!old || old.disabledAt) throw new DeployNotFoundError();
-        const domainBusy = await tx.select({ id: domainOperations.id }).from(domainOperations).where(and(eq(domainOperations.deployTargetId, id), inArray(domainOperations.status, [...busy]))).limit(1);
-        if (domainBusy.length) throw new DeployConflictError();
-        const active = await tx.select({ id: deployments.id }).from(deployments).where(and(eq(deployments.deployTargetId, id), inArray(deployments.status, [...busy]))).limit(1);
-        if (active.length) throw new DeployConflictError();
+        await requireIdleTarget(tx, id);
         const history = await tx.select({ id: deployments.id }).from(deployments).where(eq(deployments.deployTargetId, id)).limit(1);
         // Moving an existing target would make historical rollback refer to a different filesystem.
         if (history.length && (old.host !== input.host || old.port !== input.port || old.username !== input.username || old.basePath !== input.basePath || (input.mode !== undefined && input.mode !== old.mode))) throw new DeployConflictError();
@@ -67,10 +98,7 @@ export class DeployRepository {
     await this.db.transaction(async tx => {
       const [row] = await tx.select().from(deployTargets).where(and(eq(deployTargets.id, id), eq(deployTargets.projectId, projectId))).for('update');
       if (!row || row.disabledAt) throw new DeployNotFoundError();
-      const domainBusy = await tx.select({ id: domainOperations.id }).from(domainOperations).where(and(eq(domainOperations.deployTargetId, id), inArray(domainOperations.status, [...busy]))).limit(1);
-      if (domainBusy.length) throw new DeployConflictError();
-      const active = await tx.select({ id: deployments.id }).from(deployments).where(and(eq(deployments.deployTargetId, id), inArray(deployments.status, [...busy]))).limit(1);
-      if (active.length) throw new DeployConflictError();
+      await requireIdleTarget(tx, id);
       const bound = await tx.select({ id: domains.id }).from(domains).where(and(eq(domains.deployTargetId, id), ne(domains.status, 'revoked'))).limit(1);
       if (bound.length) throw new DeployConflictError();
       await tx.update(deployTargets).set({ disabledAt: new Date(), encryptedPrivateKey: null }).where(eq(deployTargets.id, id));
@@ -82,10 +110,7 @@ export class DeployRepository {
       await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, input.projectId)).for('update');
       const [target] = await tx.select().from(deployTargets).where(and(eq(deployTargets.id, input.deployTargetId), eq(deployTargets.projectId, input.projectId))).for('update');
       if (!target || target.disabledAt || !target.hostKey || !target.encryptedPrivateKey || !target.basePath) throw new DeployConflictError();
-      const domainBusy = await tx.select({ id: domainOperations.id }).from(domainOperations).where(and(eq(domainOperations.deployTargetId, target.id), inArray(domainOperations.status, [...busy]))).limit(1);
-      if (domainBusy.length) throw new DeployConflictError();
-      const active = await tx.select({ id: deployments.id }).from(deployments).where(and(eq(deployments.deployTargetId, target.id), inArray(deployments.status, [...busy]))).limit(1);
-      if (active.length) throw new DeployConflictError();
+      await requireIdleTarget(tx, target.id);
       const [build] = await tx.select().from(builds).where(and(eq(builds.id, input.buildId), eq(builds.projectId, input.projectId)));
       if (!build || build.status !== 'succeeded' || !build.artifactKey || !build.artifactSha256) throw new DeployConflictError();
       // 源码快照不能进入静态站点，即使项目根目录包含 index.html。

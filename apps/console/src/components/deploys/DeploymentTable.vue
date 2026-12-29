@@ -1,10 +1,12 @@
 <script setup lang="ts">
+import { ref } from 'vue';
 import { RouterLink } from 'vue-router';
 import { ElButton, ElPopconfirm, ElTag } from 'element-plus';
 import type { Deployment, DeployTarget } from '@forgekit/contracts';
 import { useI18n } from '../../i18n/useI18n';
 import './deploy-tables.css';
 
+const scrolled = ref(false);
 const props = defineProps<{
   slug: string; rows: Deployment[]; targets: DeployTarget[]; canRun: boolean;
   busy: boolean; activeTarget: (id: string) => boolean; releases?: boolean;
@@ -20,7 +22,8 @@ function errorText(code: string) {
 </script>
 
 <template>
-  <div class="deploy-table-scroll" tabindex="0">
+  <div class="deploy-table-scroll" tabindex="0" :class="{ 'is-scrolled': scrolled }"
+      @scroll.passive="scrolled = ($event.currentTarget as HTMLElement).scrollLeft > 0">
     <table class="deploy-table" :aria-label="t(releases ? 'deploy.releases' : 'deploy.history')">
       <thead><tr>
         <th class="deploy-cell deploy-cell--head">{{ t('deploy.releaseId') }}</th>
@@ -30,7 +33,7 @@ function errorText(code: string) {
         <th v-if="canRun" class="deploy-cell deploy-cell--head deploy-cell--actions">{{ t('cloud.actions') }}</th>
       </tr></thead>
       <tbody>
-        <tr v-for="job in rows" :key="job.id">
+        <tr v-for="job in rows" :key="job.id" class="deploy-data-row">
           <td class="deploy-cell">
             <RouterLink class="inline-link" :to="{ name: 'project-deployments', params: { slug, deploymentId: job.id } }">
               {{ t(job.action === 'rollback' ? 'deploy.rollback' : 'deploy.release') }} {{ job.releaseId || job.id }}

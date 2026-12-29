@@ -13,6 +13,7 @@ import { eq, inArray } from 'drizzle-orm';
 import { LocalFsArtifactStore } from '@forgekit/artifact-store';
 import { EnvironmentVariableRepository, encryptVariable, BuildRepository, DeployRepository, createDatabaseClient, requireDisposableTestDatabase, deployTargets, deployLogChunks,
   deployAudit, domains, runtimeLogChunks, RuntimeLogRepository, projects, users, externalIdentities, projectMemberships, invitationRateBuckets } from '@forgekit/db';
+import { analyzeDirectory } from '@forgekit/stack-detect';
 import { DEPLOY_SOURCE_PREFIX, type Deployment, type DeployTarget, type RuntimeLogSession } from '@forgekit/contracts';
 import { DeploysController } from '../src/deploys.controller';
 import { DeploysService } from '../src/deploys.service';
@@ -79,6 +80,18 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
     it.skipIf(process.env.FORGEKIT_SSH_CONTAINER_INTEGRATION !== '1')(`${mode}: builds over SSH, switches Nginx, redacts logs and rolls back`,
       () => exercise(mode), 240000);
   }
+  it.skipIf(process.env.FORGEKIT_SSH_CONTAINER_INTEGRATION !== '1')('构建并运行自动生成的 Go 镜像', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'forgekit-go-'));
+    const tag = 'forgekit-go:' + randomUUID();
+    try {
+      await writeFile(join(dir, 'go.mod'), 'module example.com/fixture\ngo 1.22\n');
+      await writeFile(join(dir, 'main.go'), 'package main\nimport "fmt"\nfunc main(){fmt.Println("go-fixture")}\n');
+      const { preview } = await analyzeDirectory(dir);
+      for (const file of preview.files) await writeFile(join(dir, file.path), file.content, { flag: 'wx' });
+      execFileSync('docker', ['build', '-t', tag, dir], { timeout: 175000, stdio: 'inherit' });
+      expect(docker('run', '--rm', tag)).toBe('go-fixture');
+    } finally { await rm(dir, { recursive: true, force: true }); }
+  }, 210000);
   async function exercise(mode: 'static' | 'container' | 'compose') {
     const client = createDatabaseClient(requireDisposableTestDatabase(process.env));
     const work = await mkdtemp(join(tmpdir(), 'forgekit-b12-e2e-'));
@@ -157,7 +170,11 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
         } else {
           const directory = join(source, projectId, snapshot);
           await mkdir(directory, { recursive: true });
-          await writeApplication(directory, text);
+          if (text === 'generated') {
+            await writeFile(join(directory, 'package.json'), JSON.stringify({ name: 'fixture', scripts: { start: 'node index.js' } }));
+            await writeFile(join(directory, 'index.js'),
+              "require('node:http').createServer((req,res)=>res.end('server-generated')).listen(3000, '0.0.0.0')");
+          } else await writeApplication(directory, text);
           const runner = new DockerBuildRunner(new TemplateWorkspaceSource(id => builds.getProjectSource(id)), store,
             resolveDockerConfig({ ...process.env, FORGEKIT_DEPLOY_SOURCE_DIR: source }));
           const result = await runner.run(build, { write: async () => {} }, new AbortController().signal);
@@ -182,8 +199,19 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
         expect(preflight.status).toBe(200);
         expect(await preflight.json()).toEqual({ ok: true, errors: [] });
         async function deploy(version: string, rollbackId?: string) {
+          const buildId = rollbackId ? undefined : (await successfulBuild(version)).id;
+          if (version === 'generated') {
+            const analysis = await request('/deployments/analyze', 'POST', { buildId });
+            expect(analysis.status).toBe(200);
+            expect(await analysis.json()).toMatchObject({ preview: { mode: 'container', files: expect.arrayContaining([
+              expect.objectContaining({ path: 'Dockerfile', existing: false }),
+            ]) } });
+            const applied = await request('/deploy-targets/' + target.id + '/apply-recommendation', 'POST', { buildId });
+            expect(applied.status).toBe(200);
+            expect(await applied.json()).toMatchObject({ mode: 'container', config: { containerPort: 3000 } });
+          }
           const response = rollbackId ? await request(`/deployments/${rollbackId}/rollback`, 'POST', {}) :
-            await request('/deployments', 'POST', { buildId: (await successfulBuild(version)).id, deployTargetId: target.id });
+            await request('/deployments', 'POST', { buildId, deployTargetId: target.id });
           expect(response.status).toBe(201);
           const job = await response.json() as Deployment;
           const done = await vi.waitUntil(async () => {
@@ -229,6 +257,14 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
         const rollback = await deploy('one', first.id);
         expect(rollback.rollbackOf).toBe(first.id);
         await checkLive('one', first);
+        if (mode === 'container') {
+          // 本次快照不提供容器配置。通过正常 SSH 上传至发布目录，校验代理和生成文件。
+          const generated = await deploy('generated');
+          await checkLive('generated', generated);
+          expect(docker('exec', container, 'cat', remoteRoot + '/current/Dockerfile')).toContain('USER node');
+          const build = await builds.get(generated.buildId);
+          await expect(store.open(build!.artifactKey!, 'Dockerfile')).rejects.toMatchObject({ code: 'ENOENT' });
+        }
         expect(JSON.stringify(events)).not.toContain(b14Secret);
         return;
       }
@@ -315,6 +351,24 @@ describe.skipIf(process.env.FORGEKIT_SSH_DEPLOY_INTEGRATION !== '1')('B12 API + 
       await finish(third.id);
       expect(docker('exec', container, 'ls', '-1', remoteRoot + '/releases').split('\n').sort()).toEqual([third.releaseId, second.releaseId].sort());
       expect((await request(`/deployments/${first.id}/rollback`, 'POST')).status).toBe(409);
+      // Debian SSH 主机没有 sudo，验证真实队列、只读计划、凭证单次消费和失败日志。
+      const setupPath = '/deploy-targets/' + target.id + '/setup';
+      const plan = await request(setupPath + '/plan', 'POST', {});
+      expect(plan.status).toBe(200);
+      const planned = await plan.json() as { distro: string; planToken: string };
+      expect(planned.distro).toBe('debian');
+      const confirm = { planToken: planned.planToken, confirmed: true };
+      expect((await request(setupPath, 'POST', confirm, editorId)).status).toBe(409);
+      const started = await request(setupPath, 'POST', confirm);
+      expect(started.status).toBe(202);
+      expect((await request(setupPath, 'POST', confirm)).status).toBe(409);
+      const statusPath = '/host-setup-jobs/' + (await started.json() as { id: string }).id;
+      await vi.waitFor(async () => {
+        expect(await (await request(statusPath)).json()).toMatchObject({ status: 'failed', errorCode: 'host_setup_sudo_required' });
+      }, { timeout: 15000, interval: 500 });
+      const progress = await (await request(statusPath + '/logs')).text();
+      expect(progress).toContain('host_setup_sudo_required');
+      expect(progress).not.toContain(privateKey);
       // A different valid public key must fail before any release writes/symlink change.
       const wrongPin = (await readFile(keyPath + '.pub', 'utf8')).trim().split(' ').slice(0, 2).join(' ');
       expect((await request('/deploy-targets/' + target.id, 'PATCH', { ...metadata, hostKey: wrongPin })).status).toBe(200);

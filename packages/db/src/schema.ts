@@ -217,7 +217,7 @@ export const buildAudit = mysqlTable('build_audit', {
   projectId: varchar('project_id', { length: 36 }).notNull().references(() => projects.id, { onDelete: 'cascade' }),
   buildId: varchar('build_id', { length: 36 }).notNull().references(() => builds.id, { onDelete: 'cascade' }),
   actorUserId: varchar('actor_user_id', { length: 36 }).notNull(),
-  action: varchar('action', { length: 16 }).$type<'triggered' | 'canceled'>().notNull(),
+  action: varchar('action', { length: 16 }).$type<'triggered' | 'canceled' | 'stack_analyzed'>().notNull(),
   createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
 }, (t) => [index('build_audit_project_time_idx').on(t.projectId, t.createdAt)]);
 
@@ -496,6 +496,31 @@ export const templateConfigurationAudit = mysqlTable('template_configuration_aud
   changedKeys: json('changed_keys').$type<string[]>().notNull(),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });
+
+/** V1-3 主机一键准备环境：规划与执行幂等的 Docker/Compose/Nginx 安装。 */
+export const hostSetupJobs = mysqlTable('host_setup_jobs', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  projectId: varchar('project_id', { length: 36 }).notNull(),
+  deployTargetId: varchar('deploy_target_id', { length: 36 }).notNull(),
+  status: mysqlEnum('status', ['pending', 'running', 'succeeded', 'failed']).notNull().default('pending'),
+  distro: varchar('distro', { length: 16 }),
+  errorCode: varchar('error_code', { length: 64 }),
+  startedAt: timestamp('started_at', { fsp: 3 }),
+  finishedAt: timestamp('finished_at', { fsp: 3 }),
+  createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow().$onUpdateFn(() => new Date()),
+}, (t) => [
+  foreignKey({ columns: [t.projectId, t.deployTargetId], foreignColumns: [deployTargets.projectId, deployTargets.id], name: 'host_setup_jobs_project_target_fk' }).onDelete('cascade'),
+  index('host_setup_jobs_project_idx').on(t.projectId, t.createdAt),
+  index('host_setup_jobs_target_status_idx').on(t.deployTargetId, t.status),
+]);
+export const hostSetupLogChunks = mysqlTable('host_setup_log_chunks', {
+  jobId: varchar('job_id', { length: 36 }).notNull().references(() => hostSetupJobs.id, { onDelete: 'cascade' }),
+  seq: int('seq', { unsigned: true }).notNull(),
+  stream: mysqlEnum('stream', ['stdout', 'stderr', 'system']).notNull(),
+  content: text('content').notNull(),
+  ts: timestamp('ts', { fsp: 3 }).notNull().defaultNow(),
+}, (t) => [primaryKey({ columns: [t.jobId, t.seq] })]);
 
 /** Encrypted cloud credentials only; the plaintext record is reconstructed at request time and masked for output. */
 export const cloudAccounts = mysqlTable('cloud_accounts', {

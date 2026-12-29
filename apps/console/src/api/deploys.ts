@@ -1,4 +1,6 @@
-import { DeployPreflightSchema, DeployTargetSchema, DeploymentSchema, DeployLogEventSchema, BuildStreamTicketSchema,
+import { DeployAnalysisSchema, DeployAnalyzeRequestSchema, DeployApplyRecommendationSchema, HostSetupExecuteRequestSchema,
+  HostSetupPlanRequestSchema, HostSetupPlanResponseSchema, HostSetupJobSchema, HostSetupLogEventSchema, type HostSetupMirror,
+  DeployPreflightSchema, DeployTargetSchema, DeploymentSchema, DeployLogEventSchema, BuildStreamTicketSchema,
   DeployTargetCreateSchema, DeployTargetUpdateSchema, type DeployTargetCreate, type DeployTargetUpdate } from '@forgekit/contracts';
 import { apiRequest, projectRequest } from './projects';
 const path = (projectId: string) => '/' + encodeURIComponent(projectId);
@@ -50,3 +52,33 @@ export function deployLogStreamUrl(projectId: string, deploymentId: string, opti
   return '/api/v1/projects' + path(projectId) + '/deployments/' + encodeURIComponent(deploymentId) + '/logs/stream?' + params;
 }
 export const deployStatusText = { pending: '排队中', running: '部署中', succeeded: '部署成功', failed: '部署失败', canceled: '已取消', rolled_back: '回滚完成' };
+
+export function analyzeDeploySource(projectId: string, buildId: string) {
+  return apiRequest<unknown>('/projects' + path(projectId) + '/deployments/analyze',
+    json('POST', DeployAnalyzeRequestSchema.parse({ buildId })), 40000).then(value => DeployAnalysisSchema.parse(value));
+}
+
+const targetPath = (projectId: string, targetId: string) => path(projectId) + '/deploy-targets/' + encodeURIComponent(targetId);
+export function applyDeployRecommendation(projectId: string, targetId: string, buildId: string) {
+  return apiRequest<unknown>('/projects' + targetPath(projectId, targetId) + '/apply-recommendation',
+    json('POST', DeployApplyRecommendationSchema.parse({ buildId })), 40000).then(value => DeployTargetSchema.parse(value));
+}
+
+export function planHostSetup(projectId: string, targetId: string, mirror: HostSetupMirror) {
+  return apiRequest<unknown>('/projects' + targetPath(projectId, targetId) + '/setup/plan',
+    json('POST', HostSetupPlanRequestSchema.parse({ mirror })), 40000).then(value => HostSetupPlanResponseSchema.parse(value));
+}
+
+export function executeHostSetup(projectId: string, targetId: string, mirror: HostSetupMirror, planToken: string) {
+  return projectRequest<unknown>(targetPath(projectId, targetId) + '/setup',
+    json('POST', HostSetupExecuteRequestSchema.parse({ mirror, planToken, confirmed: true }))).then(value => HostSetupJobSchema.parse(value));
+}
+
+const setupJobPath = (projectId: string, jobId: string) => path(projectId) + '/host-setup-jobs/' + encodeURIComponent(jobId);
+export function getHostSetupJob(projectId: string, jobId: string) {
+  return projectRequest<unknown>(setupJobPath(projectId, jobId)).then(value => HostSetupJobSchema.parse(value));
+}
+export function listHostSetupLogs(projectId: string, jobId: string, seq: number) {
+  return projectRequest<unknown>(setupJobPath(projectId, jobId) + '/logs?' + new URLSearchParams({ seq: String(seq) }))
+    .then(value => HostSetupLogEventSchema.array().parse(value));
+}

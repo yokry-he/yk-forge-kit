@@ -1,7 +1,13 @@
+import { isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
 import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
-import { DeployTargetSchema, DeploymentSchema, DeployLogEventSchema, type DeployTargetCreate, type DeployTargetUpdate } from '@forgekit/contracts';
-import { DeployRepository, DeployLogRepository, DeployConflictError, DeployNotFoundError, deployEncryptionKey,
+import { analyzeDirectory } from '@forgekit/stack-detect';
+import { checkedPath } from '@forgekit/artifact-store';
+import { getProjectTemplate } from '@forgekit/project-core';
+import { DeployAnalysisSchema, DEPLOY_SOURCE_PREFIX,
+  HostSetupLogEventSchema, type HostSetupMirror, type HostSetupExecuteRequest, DeployTargetSchema, DeploymentSchema, DeployLogEventSchema, type DeployTargetCreate, type DeployTargetUpdate } from '@forgekit/contracts';
+import { BuildRepository, HostSetupLogRepository, HostSetupRepository, serializeHostSetupJob,
+  HostSetupConflictError, DeployRepository, DeployLogRepository, DeployConflictError, DeployNotFoundError, deployEncryptionKey,
   encryptDeployKey, requireUnencryptedPrivateKey, type DeploymentRow, type DeployTargetRow } from '@forgekit/db';
 import { DatabaseService } from './database.service';
 import { ProjectsService } from './projects.service';
@@ -16,17 +22,88 @@ export class DeploysService {
     @Inject(DeployQueueService) private readonly queue: DeployQueueService,
     @Inject(InvitationRateLimiter) private readonly limiter: InvitationRateLimiter) {}
   private get repository() { return new DeployRepository(this.database.db); }
-  private async authorize(projectId: string, auth: ProjectAuthContext, permission: 'deploy:read' | 'deploy:run' | 'deploy:manage') {
+  private async authorize(projectId: string, auth: ProjectAuthContext, permission: 'deploy:read' | 'deploy:run' | 'deploy:manage', poll = false) {
     if (auth.mode !== 'oidc') throw new ForbiddenException('部署需要已验证的 OIDC 项目成员身份。');
     await this.projects.findById(projectId, auth, permission);
     const actor = await this.projects.findUserId(auth);
     if (!actor) throw new ForbiddenException('项目成员身份不存在。');
-    if (permission !== 'deploy:read') await this.limiter.consume('deploy-write', auth.issuer, auth.subject);
+    if (permission !== 'deploy:read') await this.limiter.consume(poll ? 'runtime-poll' : 'deploy-write', auth.issuer, auth.subject);
     return actor;
   }
   private encryptionKey() {
     try { return deployEncryptionKey(process.env.FORGEKIT_DEPLOY_ENCRYPTION_KEY); }
     catch { throw new ServiceUnavailableException('部署密钥加密尚未配置。'); }
+  }
+  private async analysis(projectId: string, buildId: string, actor: string) {
+    const build = await new BuildRepository(this.database.db).get(buildId);
+    if (!build || build.projectId !== projectId) throw new NotFoundException('构建不存在。');
+    if (build.target !== 'h5' || build.status !== 'succeeded' || !build.artifactSha256 || !build.artifactKey?.startsWith(buildId + '/')) {
+      throw new ConflictException('请选择有制品的成功 Web 构建。');
+    }
+    const root = process.env.FORGEKIT_ARTIFACT_DIR;
+    if (!root || !isAbsolute(root)) throw new ServiceUnavailableException('尚未配置部署制品存储。');
+    await this.repository.auditAnalysis(projectId, buildId, actor);
+    try {
+      const directory = await checkedPath(root, build.artifactKey, true);
+      const result = await analyzeDirectory(directory);
+      // 静态模板的产物已不含源码清单。仅在已知模板构建时补充注册表信息，外部快照不推测模板。
+      if (!build.sourceRef.startsWith(DEPLOY_SOURCE_PREFIX) && result.detection.reasons.includes('no_manifest_static_index')) {
+        const template = getProjectTemplate(build.template);
+        if (template) result.detection.frameworks = [...template.stack];
+      }
+      return DeployAnalysisSchema.parse(result);
+    } catch { throw new ServiceUnavailableException('无法读取或识别部署制品，请检查快照和文件权限。'); }
+  }
+  async analyze(projectId: string, buildId: string, auth: ProjectAuthContext) {
+    return this.analysis(projectId, buildId, await this.authorize(projectId, auth, 'deploy:manage'));
+  }
+  async applyRecommendation(projectId: string, targetId: string, buildId: string, auth: ProjectAuthContext) {
+    const actor = await this.authorize(projectId, auth, 'deploy:manage');
+    const target = await this.requireTarget(projectId, targetId);
+    const { preview } = await this.analysis(projectId, buildId, actor);
+    try {
+      await this.repository.applyRecommendation(target, actor, preview.mode, preview.config);
+      return serializeTarget(await this.requireTarget(projectId, targetId));
+    } catch (error) { throw deployHttpError(error); }
+  }
+  async planSetup(projectId: string, targetId: string, mirror: HostSetupMirror, auth: ProjectAuthContext) {
+    const actor = await this.authorize(projectId, auth, 'deploy:manage');
+    this.encryptionKey().fill(0);
+    const target = await this.requireTarget(projectId, targetId);
+    await this.repository.auditHostSetup(projectId, targetId, actor, 'host_setup_planned');
+    return this.queue.planSetup({ projectId, targetId, targetVersion: target.updatedAt.toISOString(), mirror }, actor);
+  }
+  async setup(projectId: string, targetId: string, input: HostSetupExecuteRequest, auth: ProjectAuthContext) {
+    const actor = await this.authorize(projectId, auth, 'deploy:manage');
+    this.encryptionKey().fill(0);
+    const target = await this.requireTarget(projectId, targetId);
+    const { mirror, planToken } = input;
+    const planHash = await this.queue.takePlan({ projectId, targetId, targetVersion: target.updatedAt.toISOString(), mirror }, actor, planToken);
+    const jobs = new HostSetupRepository(this.database.db);
+    let job;
+    try { job = await jobs.create(projectId, targetId, actor, target.updatedAt); }
+    catch (error) {
+      if (error instanceof HostSetupConflictError) throw new ConflictException('目标忙碌或已变更，请重新查看计划。');
+      throw error;
+    }
+    try { await this.queue.enqueueSetup({ jobId: job.id, mirror, planHash }); }
+    catch (error) {
+      try { await jobs.transition(job.id, 'pending', 'failed', undefined, 'host_setup_enqueue_failed'); }
+      catch (transition) { if (!(transition instanceof HostSetupConflictError)) throw transition; }
+      throw error;
+    }
+    return serializeHostSetupJob(job);
+  }
+  async setupStatus(projectId: string, jobId: string, auth: ProjectAuthContext) {
+    await this.authorize(projectId, auth, 'deploy:manage', true);
+    const row = await new HostSetupRepository(this.database.db).get(jobId);
+    if (!row || row.projectId !== projectId) throw new NotFoundException('主机准备任务不存在。');
+    return serializeHostSetupJob(row);
+  }
+  async setupLogs(projectId: string, jobId: string, seq: number, limit: number, auth: ProjectAuthContext) {
+    await this.setupStatus(projectId, jobId, auth);
+    return (await new HostSetupLogRepository(this.database.db).listSince(jobId, seq, limit))
+      .map(row => HostSetupLogEventSchema.parse({ ...row, ts: row.ts.toISOString() }));
   }
   async listTargets(projectId: string, auth: ProjectAuthContext) {
     await this.authorize(projectId, auth, 'deploy:read');

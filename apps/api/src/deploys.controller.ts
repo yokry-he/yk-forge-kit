@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { BuildIdSchema, BuildLogsQuerySchema, DeployCreateSchema, EmptyDeployRequestSchema, DeployTargetCreateSchema, DeployTargetUpdateSchema } from '@forgekit/contracts';
+import { DeployAnalyzeRequestSchema, DeployApplyRecommendationSchema, HostSetupPlanRequestSchema,
+  HostSetupExecuteRequestSchema, HostSetupLogsQuerySchema, BuildIdSchema, BuildLogsQuerySchema, DeployCreateSchema, EmptyDeployRequestSchema, DeployTargetCreateSchema, DeployTargetUpdateSchema } from '@forgekit/contracts';
 import { parseBuildInput } from './builds.controller';
 import { DeploysService } from './deploys.service';
 import { ProjectApiGuard } from './project-api.guard';
@@ -10,6 +11,40 @@ const id = (value: string) => parseBuildInput(BuildIdSchema, value);
 @UseGuards(ProjectApiGuard)
 export class DeploysController {
   constructor(@Inject(DeploysService) private readonly deploys: DeploysService) {}
+  @Header('Cache-Control', 'no-store')
+  @Post('deployments/analyze') @HttpCode(200)
+  analyze(@Param('id') pid: string, @Body() body: unknown, @Req() req: ProjectAuthRequest) {
+    const { buildId } = parseBuildInput(DeployAnalyzeRequestSchema, body);
+    return this.deploys.analyze(id(pid), buildId, requireProjectAuth(req));
+  }
+  @Header('Cache-Control', 'no-store')
+  @Post('deploy-targets/:targetId/apply-recommendation') @HttpCode(200)
+  apply(@Param('id') pid: string, @Param('targetId') tid: string, @Body() body: unknown, @Req() req: ProjectAuthRequest) {
+    const { buildId } = parseBuildInput(DeployApplyRecommendationSchema, body);
+    return this.deploys.applyRecommendation(id(pid), id(tid), buildId, requireProjectAuth(req));
+  }
+  @Header('Cache-Control', 'no-store')
+  @Post('deploy-targets/:targetId/setup/plan') @HttpCode(200)
+  plan(@Param('id') pid: string, @Param('targetId') tid: string, @Body() body: unknown, @Req() req: ProjectAuthRequest) {
+    const { mirror } = parseBuildInput(HostSetupPlanRequestSchema, body ?? {});
+    return this.deploys.planSetup(id(pid), id(tid), mirror, requireProjectAuth(req));
+  }
+  @Header('Cache-Control', 'no-store')
+  @Post('deploy-targets/:targetId/setup') @HttpCode(202)
+  setup(@Param('id') pid: string, @Param('targetId') tid: string, @Body() body: unknown, @Req() req: ProjectAuthRequest) {
+    return this.deploys.setup(id(pid), id(tid), parseBuildInput(HostSetupExecuteRequestSchema, body), requireProjectAuth(req));
+  }
+  @Header('Cache-Control', 'no-store')
+  @Get('host-setup-jobs/:jobId')
+  setupStatus(@Param('id') pid: string, @Param('jobId') job: string, @Req() req: ProjectAuthRequest) {
+    return this.deploys.setupStatus(id(pid), id(job), requireProjectAuth(req));
+  }
+  @Header('Cache-Control', 'no-store')
+  @Get('host-setup-jobs/:jobId/logs')
+  setupLogs(@Param('id') pid: string, @Param('jobId') job: string, @Query() query: unknown, @Req() req: ProjectAuthRequest) {
+    const { seq, limit } = parseBuildInput(HostSetupLogsQuerySchema, query);
+    return this.deploys.setupLogs(id(pid), id(job), seq, limit, requireProjectAuth(req));
+  }
   @Header('Cache-Control', 'no-store')
   @Get('deploy-targets') listTargets(@Param('id') pid: string, @Req() req: ProjectAuthRequest) {
     return this.deploys.listTargets(id(pid), requireProjectAuth(req));

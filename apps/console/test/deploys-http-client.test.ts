@@ -1,5 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { listDeployReleases, preflightDeployTarget } from '../src/api/deploys';
+import { analyzeDeploySource, applyDeployRecommendation, executeHostSetup, getHostSetupJob, listHostSetupLogs,
+  listDeployReleases, planHostSetup, preflightDeployTarget } from '../src/api/deploys';
 vi.mock('../src/auth/session', () => ({ getAccessToken: vi.fn(async () => 'fixture') }));
 afterEach(() => vi.unstubAllGlobals());
 
@@ -22,4 +23,39 @@ describe('部署目标 HTTP 客户端', () => {
     await expect(preflightDeployTarget('project', 'target')).rejects.toThrow();
     await expect(preflightDeployTarget('project', 'target')).rejects.toThrow();
   });
+});
+
+it('识别和应用只提交构建标识，准备环境仅提交确认凭证与镜像，并按序号读取日志', async () => {
+  const id = '11111111-1111-4111-8111-111111111111', now = '2026-11-20T00:00:00Z';
+  const analysis = {
+    detection: { frameworks: ['vue'], packageManager: 'npm', mode: 'static', services: [], confidence: 1,
+      reasons: ['framework_vue'], files: { dockerfile: null, compose: null, staticDir: 'dist' } },
+    preview: { mode: 'static', files: [], config: {} },
+  };
+  const target = { id, projectId: id, kind: 'ssh', name: '测试主机', host: 'example.com', port: 22,
+    username: 'deploy', createdBy: id, createdAt: now, updatedAt: now };
+  const plan = { distro: 'ubuntu', mirror: 'ustc', requiresSudo: true, steps: [], planToken: id };
+  const job = { id, projectId: id, deployTargetId: id, status: 'pending', createdAt: now, startedAt: null, finishedAt: null };
+  const fetch = vi.fn();
+  for (const data of [analysis, target, plan, job, job, []]) fetch.mockResolvedValueOnce({ ok: true, json: async () => data });
+  vi.stubGlobal('fetch', fetch);
+  await analyzeDeploySource(id, id);
+  await applyDeployRecommendation(id, id, id);
+  await planHostSetup(id, id, 'ustc');
+  await executeHostSetup(id, id, 'ustc', id);
+  await getHostSetupJob(id, id);
+  await listHostSetupLogs(id, id, 18);
+  const base = '/api/v1/projects/' + id;
+  expect(fetch.mock.calls.map(([url, init]) => [url.slice(base.length), init.method ?? 'GET', init.body && JSON.parse(init.body)])).toEqual([
+    ['/deployments/analyze', 'POST', { buildId: id }],
+    ['/deploy-targets/' + id + '/apply-recommendation', 'POST', { buildId: id }],
+    ['/deploy-targets/' + id + '/setup/plan', 'POST', { mirror: 'ustc' }],
+    ['/deploy-targets/' + id + '/setup', 'POST', { mirror: 'ustc', planToken: id, confirmed: true }],
+    ['/host-setup-jobs/' + id, 'GET', undefined],
+    ['/host-setup-jobs/' + id + '/logs?seq=18', 'GET', undefined],
+  ]);
+  for (const [url, init] of fetch.mock.calls) {
+    expect(url.startsWith(base)).toBe(true);
+    expect(new Headers(init.headers).get('authorization')).toBe('Bearer fixture');
+  }
 });

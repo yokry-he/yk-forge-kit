@@ -20,6 +20,7 @@ import { ProjectApiError } from '../../api/projects';
 import { showToast } from '../../toast/toast';
 import { useI18n } from '../../i18n/useI18n';
 
+const scrolled = ref(false);
 const props = defineProps<{ projectId: string; canManage: boolean }>();
 const emit = defineEmits<{ imported: []; unauthorized: []; forbidden: [] }>();
 const { t } = useI18n();
@@ -79,6 +80,7 @@ function selectAccount(id: string): void {
 }
 
 function resetInstances() {
+  scrolled.value = false;
   instanceState.value = 'idle';
   instances.value = [];
   firewall.value = [];
@@ -274,7 +276,8 @@ onBeforeUnmount(() => { ++generation; });
         <p v-if="instanceState === 'loading'" role="status">{{ t('cloud.loadingInstances') }}</p>
         <p v-else-if="instanceState === 'idle'">{{ t('cloud.waitingInstances') }}</p>
         <p v-else-if="!instances.length">{{ t('cloud.noInstances') }}</p>
-        <div v-else class="deploy-table-scroll" tabindex="0">
+        <div v-else class="deploy-table-scroll" tabindex="0" :class="{ 'is-scrolled': scrolled }"
+          @scroll.passive="scrolled = ($event.currentTarget as HTMLElement).scrollLeft > 0">
           <table class="deploy-table" :aria-label="t('cloud.instances')">
             <thead><tr>
               <th class="deploy-cell deploy-cell--head">{{ t('cloud.instanceName') }}</th>
@@ -284,7 +287,7 @@ onBeforeUnmount(() => { ++generation; });
               <th class="deploy-cell deploy-cell--head deploy-cell--actions">{{ t('cloud.actions') }}</th>
             </tr></thead>
             <tbody>
-              <tr v-for="instance in instances" :key="instance.instanceId">
+              <tr v-for="instance in instances" :key="instance.instanceId" class="deploy-data-row">
                 <td class="deploy-cell">{{ instance.name }}</td>
                 <td class="deploy-cell"><code>{{ instance.instanceId }}</code></td>
                 <td class="deploy-cell deploy-cell--status">

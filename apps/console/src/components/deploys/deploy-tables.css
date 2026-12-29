@@ -1,14 +1,22 @@
 .deploy-table-scroll { overflow-x: auto; max-width: 100%; }
 .deploy-table { width: 100%; border-spacing: 0; font-size: .8125rem; }
-.deploy-cell { padding: .75rem .625rem; border-bottom: 1px solid var(--border-subtle); text-align: left; white-space: nowrap; }
+.deploy-cell { background: var(--deploy-row-bg, var(--bg-surface)); padding: .75rem .625rem; border-bottom: 1px solid var(--border-subtle); text-align: left; white-space: nowrap; }
 .deploy-cell--head { color: var(--ink-secondary); font-weight: 600; }
 .deploy-cell--status { text-align: center; }
 .deploy-cell--number { font-variant-numeric: tabular-nums; text-align: right; }
 .deploy-cell--actions {
-  width: 1%; position: sticky; right: 0; z-index: 1; background: var(--bg-surface);
+  width: 1%; position: sticky; right: 0; z-index: 1; text-align: left;
 }
-/* 未横向滚动时不画分隔线，只在滚动容器出现横向溢出时提示固定列边界。 */
-.deploy-table-scroll.is-scrollable .deploy-cell--actions { border-left: 1px solid var(--border-subtle); }
+.deploy-data-row:is(:hover, :focus-within) { --deploy-row-bg: var(--bg-subtle); }
+.deploy-data-row[aria-selected="true"] { --deploy-row-bg: color-mix(in srgb, var(--primary) 10%, var(--bg-surface)); }
+.deploy-table-scroll.is-scrolled .deploy-cell--actions { box-shadow: -1px 0 var(--border-subtle); }
+.deploy-preview {
+  padding: .875rem; margin: 0; background: var(--bg-subtle); border-radius: var(--radius);
+  font: .8125rem/1.6 var(--font-mono); color: var(--ink-primary); max-height: 21rem;
+  overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; min-width: 0;
+}
+.deploy-choice { display: grid; gap: .375rem; width: min(24rem, 100%); min-width: 0; color: var(--ink-secondary); font-size: .8125rem; }
+.deploy-controls.deploy-toolbar { align-items: flex-end; }
 .deploy-toolbar { display: flex; align-items: center; flex-wrap: wrap; gap: .625rem; }
 .deploy-toolbar .deploy-button { margin: 0; }
 .deploy-note { color: var(--ink-secondary); font-size: .8125rem; line-height: 1.55; }

@@ -1,0 +1,151 @@
+<script setup lang="ts">
+import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { ElButton, ElCheckbox, ElOption, ElSelect, ElTag } from 'element-plus';
+import { deployIsActive, HostSetupMirrorSchema, type HostSetupJob, type HostSetupPlanResponse, type HostSetupMirror, type DeployTarget } from '@forgekit/contracts';
+import { executeHostSetup, getHostSetupJob, listHostSetupLogs, planHostSetup } from '../../api/deploys';
+import { ProjectApiError } from '../../api/projects';
+import { useI18n } from '../../i18n/useI18n';
+
+const props = defineProps<{ projectId: string; target: DeployTarget; disabled: boolean }>();
+const emit = defineEmits<{ failure: [error: unknown]; starting: []; ready: [] }>();
+const jobId = defineModel<string>('jobId', { required: true });
+const { t, locale } = useI18n();
+const plan = defineModel<HostSetupPlanResponse>('plan');
+const submitting = defineModel<boolean>('submitting', { required: true });
+const mirror = ref<HostSetupMirror>(plan.value?.mirror ?? 'none');
+const job = ref<HostSetupJob>(), logs = ref(''), error = ref(''), confirmed = ref(false);
+const pending = ref<'plan' | 'execute' | 'poll'>();
+const locked = computed(() => !!pending.value || !!jobId.value || props.disabled);
+let timer: ReturnType<typeof setTimeout> | undefined;
+let disposed = false, seq = 0;
+onBeforeUnmount(() => { disposed = true; clearTimeout(timer); });
+
+function reset() {
+  confirmed.value = false; plan.value = undefined; error.value = '';
+  job.value = undefined; logs.value = ''; seq = 0;
+}
+watch(mirror, reset);
+function label(id: string, summary: string) {
+  const key = 'setup.step.' + id;
+  return locale.value === 'en' && t(key) !== key ? t(key) : summary;
+}
+function failure(reason: unknown, fallback: string) {
+  if (disposed) return;
+  if (reason instanceof ProjectApiError && [401, 403].includes(reason.status)) emit('failure', reason);
+  else error.value = reason instanceof ProjectApiError && reason.status === 429 ? 'deploy.rateLimit' : fallback;
+}
+async function preview() {
+  if (locked.value) return;
+  reset(); pending.value = 'plan';
+  try {
+    plan.value = await planHostSetup(props.projectId, props.target.id, mirror.value);
+  } catch (reason) { failure(reason, 'setup.planError'); }
+  finally { pending.value = undefined; }
+}
+async function execute() {
+  if (locked.value || !confirmed.value || !plan.value || plan.value.mirror !== mirror.value) return;
+  pending.value = 'execute'; submitting.value = true; error.value = ''; emit('starting');
+  try {
+    const created = await executeHostSetup(props.projectId, props.target.id, mirror.value, plan.value.planToken);
+    if (disposed) return;
+    job.value = created; jobId.value = created.id;
+  } catch (reason) { failure(reason, 'setup.startError'); }
+  finally { submitting.value = false; plan.value = undefined; confirmed.value = false; pending.value = undefined; }
+}
+async function poll(id: string) {
+  if (!id || disposed || pending.value) return;
+  pending.value = 'poll'; error.value = '';
+  try {
+    const status = await getHostSetupJob(props.projectId, id);
+    if (disposed) return;
+    if (status.id !== id || status.deployTargetId !== props.target.id || status.projectId !== props.projectId) throw new Error('setup_target_mismatch');
+    // 先读任务状态，再按序号补日志，避免终态前写入的末尾日志丢失。
+    const events = await listHostSetupLogs(props.projectId, id, seq);
+    if (disposed) return;
+    job.value = status;
+    for (const event of events) {
+      if (event.jobId !== id || event.seq <= seq) continue;
+      logs.value += event.content; seq = event.seq;
+    }
+    if (deployIsActive(status.status) || events.length === 500) {
+      timer = setTimeout(() => void poll(id), 2000);
+    } else {
+      jobId.value = '';
+      await nextTick();
+      if (!disposed && status.status === 'succeeded') emit('ready');
+    }
+  } catch (reason) {
+    if (disposed) return;
+    if (reason instanceof ProjectApiError && reason.status === 404) {
+      jobId.value = ''; job.value = undefined; logs.value = '';
+    }
+    failure(reason, 'setup.pollError');
+  } finally { pending.value = undefined; }
+}
+watch(jobId, id => void poll(id), { immediate: true });
+</script>
+
+<template>
+  <section class="host-setup" :aria-label="t('setup.title')">
+    <strong>{{ t('setup.title') }} · {{ target.username }}@{{ target.host }}:{{ target.port }}</strong>
+    <div v-if="!jobId" class="deploy-note">{{ t('setup.hint') }}</div>
+    <div v-if="!jobId" class="deploy-toolbar deploy-controls">
+      <label class="deploy-choice">{{ t('setup.mirror') }}
+        <ElSelect v-model="mirror" :aria-label="t('setup.mirror')" :disabled="locked">
+          <ElOption v-for="option in HostSetupMirrorSchema.options" :key="option" :value="option" :label="t('setup.mirror.' + option)" />
+        </ElSelect>
+      </label>
+      <ElButton class="deploy-button" :disabled="locked" :loading="pending === 'plan'" @click="preview">{{ t('setup.plan') }}</ElButton>
+    </div>
+    <div v-if="pending === 'plan' || pending === 'execute'" role="status" class="deploy-note">{{ t('setup.loading.' + pending) }}</div>
+    <template v-if="plan">
+      <strong>{{ t('setup.commands') }} · {{ plan.distro }}</strong>
+      <ol v-if="plan.steps.length" class="setup-commands">
+        <li v-for="step in plan.steps" :key="step.id" class="setup-step">
+          {{ label(step.id, step.summary) }}
+          <pre class="deploy-preview" tabindex="0">{{ step.command }}</pre>
+        </li>
+      </ol>
+      <div v-else class="deploy-note">{{ t('setup.empty') }}</div>
+      <template v-if="plan.steps.length && plan.distro !== 'unknown'">
+        <div class="deploy-note">{{ t('setup.risk') }}</div>
+        <ElCheckbox v-model="confirmed" class="setup-check" :disabled="locked">{{ t('setup.reviewed') }}</ElCheckbox>
+        <div class="deploy-toolbar">
+          <ElButton class="deploy-button" type="primary" :loading="pending === 'execute'" :disabled="locked || !confirmed" @click="execute">
+            {{ t('setup.confirm') }}
+          </ElButton>
+          <ElButton class="deploy-button" :disabled="locked" @click="reset">{{ t('cloud.cancel') }}</ElButton>
+        </div>
+      </template>
+    </template>
+    <template v-if="job || jobId">
+      <div class="deploy-toolbar" role="status">
+        <ElTag :type="job?.status === 'failed' ? 'danger' : job?.status === 'succeeded' ? 'success' : 'info'">
+          {{ t('setup.status.' + (job?.status ?? 'pending')) }}
+        </ElTag>
+        <span v-if="job?.distro">{{ job.distro }}</span>
+        <code>{{ job?.id ?? jobId }}</code>
+      </div>
+      <div v-if="job?.status === 'failed'" role="alert" class="deploy-error">
+        {{ job.errorCode && t('deploy.error.' + job.errorCode) !== 'deploy.error.' + job.errorCode
+          ? t('deploy.error.' + job.errorCode) : t('setup.failed') + ' ' + (job.errorCode ?? '') }}
+      </div>
+      <pre v-if="logs" role="log" class="deploy-preview" tabindex="0" :aria-label="t('setup.logs')">{{ logs }}</pre>
+      <div v-else class="deploy-note">{{ t('deploy.stream.empty') }}</div>
+    </template>
+    <div v-if="error" class="deploy-toolbar">
+      <div role="alert" class="deploy-error">{{ t(error) }}</div>
+      <ElButton v-if="jobId" class="deploy-button" @click="poll(jobId)">{{ t('deploy.stream.reconnect') }}</ElButton>
+    </div>
+  </section>
+</template>
+
+<style scoped>
+.host-setup {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 1rem;
+  border: 1px solid var(--border-subtle); border-radius: var(--radius); font-size: .875rem;
+}
+.setup-commands { display: grid; gap: .875rem; margin: 0; padding-left: 1.5rem; grid-template-columns: minmax(0, 1fr); }
+.setup-step { font-size: .8125rem; line-height: 1.7; }
+.setup-check { white-space: normal; height: auto; }
+</style>
