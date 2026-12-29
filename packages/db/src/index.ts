@@ -50,3 +50,4 @@ export * from './alipay-log-repository';
 
 export * from './beginner-repository';
 export * from './template-configuration-repository';
+export * from './cloud-account-repository';

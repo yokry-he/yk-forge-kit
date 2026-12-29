@@ -7,6 +7,12 @@ import { builds, deployAudit, deployLogChunks, deployments, deployTargets, envir
 type Database = DatabaseClient['db'];
 export type DeployTargetRow = typeof deployTargets.$inferSelect;
 export type DeploymentRow = typeof deployments.$inferSelect;
+export interface DeployTargetCloud {
+  cloudProvider: string;
+  cloudAccountId: string;
+  cloudRegion: string;
+  cloudInstanceId: string;
+}
 export class DeployConflictError extends Error { constructor() { super('部署目标忙碌、已删除、构建不可用或发布已不在保留范围。'); } }
 export class DeployNotFoundError extends Error { constructor() { super('部署记录或目标不存在。'); } }
 const busy = ['pending', 'running'] as const;
@@ -22,7 +28,7 @@ export class DeployRepository {
       .orderBy(desc(deployTargets.createdAt)).limit(100);
   }
   async saveTarget(projectId: string, id: string, actor: string, input: Omit<DeployTargetUpdate, 'privateKey'>,
-    encryptedPrivateKey: string | undefined, create = false) {
+    encryptedPrivateKey: string | undefined, create = false, cloud?: DeployTargetCloud) {
     return this.db.transaction(async tx => {
       // Consistent project -> target lock order, also bounds target count under concurrent creation.
       await tx.select({ id: projects.id }).from(projects).where(eq(projects.id, projectId)).for('update');
@@ -30,7 +36,7 @@ export class DeployRepository {
       if (create) {
         const all = await tx.select({ id: deployTargets.id }).from(deployTargets).where(and(eq(deployTargets.projectId, projectId), isNull(deployTargets.disabledAt)));
         if (old || !encryptedPrivateKey || all.length >= 100) throw new DeployConflictError();
-        await tx.insert(deployTargets).values({ ...input, id, projectId, createdBy: actor, encryptedPrivateKey });
+        await tx.insert(deployTargets).values({ ...input, id, projectId, createdBy: actor, encryptedPrivateKey, ...(cloud ?? {}) });
       } else {
         if (!old || old.disabledAt) throw new DeployNotFoundError();
         const domainBusy = await tx.select({ id: domainOperations.id }).from(domainOperations).where(and(eq(domainOperations.deployTargetId, id), inArray(domainOperations.status, [...busy]))).limit(1);

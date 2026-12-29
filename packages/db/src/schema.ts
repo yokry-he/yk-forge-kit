@@ -116,6 +116,10 @@ export const deployTargets = mysqlTable('deploy_targets', {
   retention: int('retention', { unsigned: true }).notNull().default(5),
   currentReleaseId: varchar('current_release_id', { length: 36 }),
   disabledAt: timestamp('disabled_at', { fsp: 3 }),
+  cloudProvider: varchar('cloud_provider', { length: 64 }),
+  cloudAccountId: varchar('cloud_account_id', { length: 36 }),
+  cloudRegion: varchar('cloud_region', { length: 64 }),
+  cloudInstanceId: varchar('cloud_instance_id', { length: 128 }),
   createdBy: varchar('created_by', { length: 36 }).notNull().references(() => users.id),
   createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow().$onUpdateFn(() => new Date()),
@@ -485,3 +489,28 @@ export const templateConfigurationAudit = mysqlTable('template_configuration_aud
   changedKeys: json('changed_keys').$type<string[]>().notNull(),
   createdAt: timestamp('created_at').notNull().defaultNow(),
 });
+
+/** Encrypted cloud credentials only; the plaintext record is reconstructed at request time and masked for output. */
+export const cloudAccounts = mysqlTable('cloud_accounts', {
+  id: varchar('id', { length: 36 }).primaryKey(),
+  projectId: varchar('project_id', { length: 36 }).notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  provider: varchar('provider', { length: 64 }).notNull(),
+  name: varchar('name', { length: 150 }).notNull(),
+  defaultRegion: varchar('default_region', { length: 64 }).notNull(),
+  encryptedCredentials: text('encrypted_credentials').notNull(),
+  createdBy: varchar('created_by', { length: 36 }).notNull(),
+  createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+  updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow().$onUpdateFn(() => new Date()),
+}, (t) => [index('cloud_accounts_project_idx').on(t.projectId, t.createdAt)]);
+
+/** Append-only cloud account/target lifecycle audit; no ciphertext or plaintext credentials are stored. */
+export const cloudAudit = mysqlTable('cloud_audit', {
+  id: bigint('id', { mode: 'number', unsigned: true }).autoincrement().primaryKey(),
+  projectId: varchar('project_id', { length: 36 }).notNull().references(() => projects.id, { onDelete: 'cascade' }),
+  accountId: varchar('account_id', { length: 36 }),
+  targetId: varchar('target_id', { length: 36 }),
+  instanceId: varchar('instance_id', { length: 128 }),
+  actorUserId: varchar('actor_user_id', { length: 36 }).notNull(),
+  action: varchar('action', { length: 24 }).notNull(),
+  createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
+}, (t) => [index('cloud_audit_project_time_idx').on(t.projectId, t.createdAt)]);

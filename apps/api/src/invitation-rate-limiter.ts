@@ -4,7 +4,7 @@ import { eq, sql } from 'drizzle-orm';
 import { invitationRateBuckets } from '@forgekit/db';
 import { DatabaseService } from './database.service';
 
-type QuotaType = 'beginner-classify' | 'beginner-config-write' | 'alipay-write' | 'android-write' | 'weapp-write' | 'runtime-start' | 'runtime-poll' | 'create' | 'redeem' | 'build-trigger' | 'build-cancel' | 'preview-create' | 'preview-revoke' | 'deploy-write' | 'variable-write';
+type QuotaType = 'beginner-classify' | 'beginner-config-write' | 'alipay-write' | 'android-write' | 'weapp-write' | 'runtime-start' | 'runtime-poll' | 'create' | 'redeem' | 'build-trigger' | 'build-cancel' | 'preview-create' | 'preview-revoke' | 'deploy-write' | 'variable-write' | 'cloud-write';
 const LIMITS: Record<QuotaType, { attempts: number; windowMs: number }> = {
   'beginner-classify': { attempts: 12, windowMs: 60 * 1000 },
   'beginner-config-write': { attempts: 30, windowMs: 60 * 60 * 1000 },
@@ -19,6 +19,7 @@ const LIMITS: Record<QuotaType, { attempts: number; windowMs: number }> = {
   'alipay-write': { attempts: 60, windowMs: 60 * 60 * 1000 },
   'weapp-write': { attempts: 60, windowMs: 60 * 60 * 1000 },
   'deploy-write': { attempts: 60, windowMs: 60 * 60 * 1000 },
+  'cloud-write': { attempts: 60, windowMs: 60 * 60 * 1000 },
   create: { attempts: 10, windowMs: 60 * 60 * 1000 },
   redeem: { attempts: 30, windowMs: 15 * 60 * 1000 },
 };

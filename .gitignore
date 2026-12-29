@@ -15,5 +15,7 @@ coverage/
 /.cache/
 # B27 local backups contain database and artifact data.
 /backups/
+# pnpm may materialize a local content-addressable store in CI runs.
+.pnpm-store/
 *.tsbuildinfo
 .DS_Store

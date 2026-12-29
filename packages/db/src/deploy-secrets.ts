@@ -98,3 +98,14 @@ export function encryptBeginnerKey(value: string, key: Buffer, userId: string, d
 export function decryptBeginnerKey(value: string, key: Buffer, userId: string, destination: BeginnerDestination) {
   return decryptAuthenticatedSecret(value, key, `b21:${userId}:${beginnerCredentialDestination(destination)}`);
 }
+
+/** Cloud-account credentials are isolated from deploy keys, variables and other projects. */
+export function cloudAccountAAD(projectId: string, accountId: string): string {
+  return `cloud-account:${JSON.stringify([projectId, accountId])}`;
+}
+export function encryptCloudAccount(value: string, key: Buffer, projectId: string, accountId: string): string {
+  return encryptAuthenticatedSecret(value, key, cloudAccountAAD(projectId, accountId));
+}
+export function decryptCloudAccount(value: string, key: Buffer, projectId: string, accountId: string): Buffer {
+  return decryptAuthenticatedSecret(value, key, cloudAccountAAD(projectId, accountId));
+}

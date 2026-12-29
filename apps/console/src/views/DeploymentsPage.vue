@@ -17,6 +17,7 @@ import { listDeployTargets, saveDeployTarget, removeDeployTarget, listDeployment
 import { ProjectApiError } from '../api/projects';
 import { clearSession } from '../auth/session';
 import DeployLogViewer from '../components/deploys/DeployLogViewer.vue';
+import CloudHostsPanel from '../components/cloud/CloudHostsPanel.vue';
 const route = useRoute(), router = useRouter();
 const slug = computed(() => String(route.params.slug ?? ''));
 const { project, accessVerified, error: accessError, loading, canRun } = useBuildProjectAccess(slug);
@@ -147,6 +148,11 @@ onBeforeUnmount(() => { disposed = true; ++generation; clearTimeout(refreshTimer
             <template #reference><ElButton :disabled="busy || activeTarget(job.deployTargetId)">回滚到此版本</ElButton></template>
           </ElPopconfirm>
         </article>
+      </section>
+      <section v-if="project" class="summary" aria-label="云主机">
+        <CloudHostsPanel v-if="project" :project-id="project.id" :can-manage="canRun" :key="project.id"
+          @imported="refresh" @unauthorized="failure(new ProjectApiError('登录已失效。', 401))"
+          @forbidden="failure(new ProjectApiError('项目访问权限已撤销。', 403))" />
       </section>
       <section v-if="selected" class="summary" aria-label="部署详情">
         <h2>部署日志 · {{ deployStatusText[selected.status] }}</h2><p>{{ selected.id }}</p>
