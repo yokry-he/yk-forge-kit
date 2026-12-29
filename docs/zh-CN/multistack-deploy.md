@@ -1,21 +1,52 @@
-# V1-2 · 在 Linux 和京东云轻量云主机上发布应用
+# V1-3 · 在 Linux 和京东云轻量云主机上发布应用
 
 三种模式共享项目的 SSH 目标、主机公钥固定、构建记录、生产环境变量、发布队列、日志和回滚入口。选择模式前先确认应用如何对外提供 HTTP 服务。
 
 | 场景 | 模式 | 成功构建提供的制品 | 流量入口 |
 | --- | --- | --- | --- |
 | Vue 等静态站点 | `static`，默认 | 根目录有 index.html 的静态目录 | 现有 current 软链接，可配 [Caddy HTTPS](domain-https.md) |
-| HTTP API、SSR 或前后端打包在一起 | `container` | 根目录 Dockerfile 和源码，或目标配置中的预构建镜像 | Nginx 将请求转到单个容器，可单独托管静态目录 |
-| 独立前端、后端及依赖 | `compose` | Compose 文件、构建上下文和所需文件 | Nginx 按路径转发到应用服务和可选前端服务 |
+| HTTP API、SSR 或前后端打包在一起 | `container` | 源码和已有或自动生成的 Dockerfile，或目标配置中的预构建镜像 | Nginx 将请求转到单个容器，可单独托管静态目录 |
+| 独立前端、后端及依赖 | `compose` | 已有或自动生成的 Compose 文件及各服务的构建上下文 | Nginx 按路径转发到应用服务和可选前端服务 |
 
 ## 从京东云 LAVM 开始
 
 1. 按[云主机指南](cloud-providers.md)添加并校验账号，选择地域、加载实例，确认实例处于运行中。准备一台专用 Linux 主机和非 root 用户，例如 `deploy`。在实例控制台核对 SSH 公钥，把专用密钥的公钥写入该用户的 authorized_keys。选择「导入为目标」，填入 SSH 地址、端口、公钥、私钥和基础目录。普通 Linux 主机可直接「添加目标」。
 2. 在「防火墙规则」放行 TCP 80、443，同步检查操作系统防火墙。SSH 仅允许可信 Worker 出口访问。应用容器端口由 Docker 动态映射到回环地址，无需开放。放行 443 本身不会签发证书。
-3. 按下文准备主机。在「部署目标」编辑导入目标，首次发布前选择模式和参数。已有发布记录的目标不能更换模式、主机、账号、端口或目录，需要另建目标。静态模式保持[原流程](ssh-deploy.md)。
-4. 点击「主机预检」。动态模式会检查目录权限、至少 512 MiB 可用空间、GNU/Linux 工具、Python 3.8+、Docker 守护进程、专用 Nginx 配置与 PID 文件，Compose 模式另检查插件 2.30+。静态手动预检只检查基础工具、目录和 100 MiB 空间。镜像构建常需更多空间，尤其 Docker 数据目录独立挂载时。预检通过不保证实际应用可启动。动态发布和回滚都会重新检查。
+3. 按下文创建构建。在「部署」中选择成功的 Web 构建，点击「识别技术栈」，核对预览后对导入目标「应用推荐配置」，也可手动编辑。已有发布记录的目标不能更换模式、主机、账号、端口或目录，需要另建目标。静态模式保持[原流程](ssh-deploy.md)。
+4. 新主机可先用「一键准备环境」或按下文手动安装，再点击「主机预检」。动态模式会检查目录权限、至少 512 MiB 可用空间、GNU/Linux 工具、Python 3.8+、Docker 守护进程、专用 Nginx 配置与 PID 文件，Compose 模式另检查插件 2.30+。静态手动预检只检查基础工具、目录和 100 MiB 空间。镜像构建常需更多空间，尤其 Docker 数据目录独立挂载时。预检通过不保证实际应用可启动。动态发布和回滚都会重新检查。
 5. 在项目环境变量中为 `production` 设置应用所需变量。在「构建」输入下文的来源键，选择成功构建详情里的目标，点击「部署此构建」。在部署日志查看结果。若使用 Caddy，首次发布后按[域名与 HTTPS](domain-https.md)添加域名，完成 A/AAAA 与 TXT 验证。访问根路径和 API，查看「版本与日志」中的容器日志。
 6. 第二次发布后可从目标的保留列表选中旧版本，点击回滚并确认。看当前版本、部署日志并实际访问服务确认。健康检查失败时无需手动回滚，旧服务、代理配置和 current 保持原样。首次发布失败没有旧版本可恢复。
+
+## 识别技术栈与应用推荐配置
+
+API 与 Worker 的 `FORGEKIT_ARTIFACT_DIR` 须指向同一批不可变制品，API 只需读权限。分析仅接受本项目已成功且带摘要的 Web（`h5`）构建。外部源码通过下文的 `deploy:source:快照UUID` 导入。分析只读文件清单、依赖和部分配置，不执行项目代码。仅剩静态产物的内置模板可从模板注册表补充技术栈。分析不读取镜像仓库，沿用预构建镜像时请保留原有 `imageRef` 配置。
+
+结果卡显示框架、包管理器、置信度、判断依据、构建命令、产物目录、端口、健康路径和拟生成文件。默认值需要和应用核对，特别是服务必须监听容器内的 0.0.0.0，探活路径须匿名返回 2xx。
+
+| 识别结果 | 默认建议 | 发布前核对 |
+| --- | --- | --- |
+| Vue、React、Vite、Angular、Svelte、静态 SvelteKit、Astro | 静态 | 核对构建输出目录及入口 index.html |
+| Next.js、Nuxt | SSR 容器 3000，`/` | Next 静态导出目录 out，Nuxt generate 通常为 .output/public，识别为导出时建议静态 |
+| Node.js、NestJS、Express | 容器 3000，`/health` | 锁文件、build/start 脚本和实际启动文件 |
+| Go、Rust | 容器 8080，`/` | Go 根目录 main 包且无需 CGO，Rust 单个可执行文件 |
+| Spring Boot（Maven、Gradle） | 容器 8080，`/actuator/health` | JDK 21、可执行 JAR 以及 Actuator 端点 |
+| FastAPI、Django、Flask | 容器 8000 | FastAPI 默认 main:app 与 `/health`，Django 和 Flask 核对 WSGI 入口与 `/` |
+| Laravel、普通 PHP | 容器 80，`/` | Apache 文档根目录、public、PHP 扩展、目录写权限和 Composer 脚本 |
+| 独立前后端目录 | Compose | app 和 web 分别有完整构建上下文与依赖，`/api` 原样转发到 app，其余走 web |
+
+- 「应用推荐配置」会重新分析并替换目标的模式和配置，包括原镜像引用及自定义参数。SSH 连接信息保持不变，应用后仍需单独触发发布。已有发布历史的目标不能换模式。低置信度、工作区共享锁文件、非标准入口或自定义构建请手动配置。
+- **源码快照始终禁止静态预览和静态发布。** 静态建议中的命令和目录供构建时参考，应用配置不会执行这些命令。请选择已构建且根目录包含 index.html 的普通静态制品，或自行提供 Dockerfile 走容器发布。
+- 根目录已有 Compose 或 Dockerfile 时优先沿用，预览只标注已有文件，不回显源码。已有 Compose 请核对主服务名、前端服务、端口及路由，平台不会推断全部 YAML 语义。缺失入口时，Worker 在校验摘要后仅向本次发布的私有副本排他写入所需的 Dockerfile、.dockerignore、Compose 或前端 Nginx 配置。不会回写源目录或封存制品。发布前先从源码中移除秘密，不能只依赖 .dockerignore。
+
+## 在新 LAVM 上一键准备环境
+
+1. 选择专用的 systemd Linux 主机，确保有可写基础目录，或使用新建的 `/srv/forgekit`。核对 80 端口未被其他服务占用。使用非 root 部署账号，仅在准备期间由管理员授权非交互 `sudo -n` 执行审阅过的安装命令。此操作会将账号加入 docker 组，[该权限相当于主机管理员](https://docs.docker.com/engine/install/linux-postinstall/)，仅允许可信成员管理目标。
+2. 在「主机预检」旁点击「一键准备环境」，选择 Docker CE 软件源。默认 `none` 使用官方源，也可选 `aliyun`、`tencent` 或 `ustc`。选择仅用于配置所需的软件仓库，不更改镜像拉取地址。计划阶段只通过固定公钥的 SSH 读取发行版信息，逐条展示即将运行的命令。
+3. 核对主机、软件源和命令，勾选确认再执行。计划凭证与操作者、项目、目标版本和镜像选项绑定，5 分钟内仅能使用一次。Worker 重新探测并比对计划摘要，变化时须重新确认。只执行固定模板生成、参数经过校验和转义的命令，使用 `sudo -n -- sh -c`，不接收客户端脚本。
+4. [Ubuntu](https://docs.docker.com/engine/install/ubuntu/) 和 [Debian](https://docs.docker.com/engine/install/debian/) 使用 apt，CentOS、Rocky Linux、AlmaLinux、OpenCloudOS 和 Alibaba Cloud Linux（alinux）使用 dnf/yum 及兼容的 [Docker CE 仓库](https://docs.docker.com/engine/install/centos/)。缺失组件按需安装，已有组件不强制重装。启用 Docker 和专用 Nginx 服务。旧版系统、软件源不可达、包冲突或版本不足时，请手动处理后重新预检。
+5. 进度按序号增量读取，只保留步骤、结果和错误码，丢弃远端原始输出。安装结束后 Worker 重新连接，检查 Docker、Compose 和 Nginx，静态目标也做这次完整检查。无论成功或失败都应撤销临时 sudo 授权。失败、断线或超过 10 分钟时先核对远端进程、包管理器和服务状态，再重新查看计划并重试。不会自动卸载已安装的软件。
+
+仅停用本次新装的系统默认 Nginx，保留已有服务和站点配置。专用服务名为 `forgekit-nginx-<基础目录 SHA-256 前 32 位>.service`，以部署账号运行。需要低端口权限时，专用服务使用 CAP_NET_BIND_SERVICE，校验用的 nginx 副本位于 `/usr/local/lib/forgekit/nginx-<UID>/nginx`，由 root 管理并限制访问。升级系统 Nginx 后重新执行准备以同步校验副本，并安排重启专用服务。已有手动配置时请先核对进程和端口，避免重复启动。
 
 ## 主机与控制面
 
@@ -160,6 +191,12 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 
 | 方法 | 相对路径 | 说明 |
 | --- | --- | --- |
+| POST | `/deployments/analyze` | 提交 `{ "buildId": "…" }`，返回 detection 和 preview |
+| POST | `/deploy-targets/:targetId/apply-recommendation` | 提交 buildId，返回更新后的目标 |
+| POST | `/deploy-targets/:targetId/setup/plan` | 提交 `{ "mirror": "none" }`，返回发行版、提权要求、步骤及 planToken |
+| POST | `/deploy-targets/:targetId/setup` | 提交相同 mirror、planToken 和 `confirmed: true`，202 返回任务 |
+| GET | `/host-setup-jobs/:jobId` | 任务状态、发行版、时间及错误码 |
+| GET | `/host-setup-jobs/:jobId/logs?seq=0&limit=500` | 返回大于 seq 的日志数组，单次上限 1000 |
 | GET / POST | `/deploy-targets` | 查询或创建，原 SSH 字段外增加 mode 与 config 对象 |
 | PATCH / DELETE | `/deploy-targets/:targetId` | 更新或停用，更新仍需完整 SSH 元数据，私钥可省略 |
 | POST | `/deploy-targets/:targetId/preflight` | 空对象，返回 ok 和 errors，队列超时返回 503 |
@@ -171,6 +208,8 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 | POST | `/runtime-log-sessions` | 请求体见下，当前版本最近日志快照 |
 | GET / DELETE | `/runtime-log-sessions/:sessionId` | 会话状态或取消 |
 | GET | `/runtime-log-sessions/:sessionId/logs` | 按 seq、limit 读取已脱敏日志 |
+
+新增六个接口均要求 `deploy:manage`。四个 POST 共用 deploy-write 限流，两个 GET 共用 runtime-poll 轮询限流。分析记入 build_audit（stack_analyzed），应用配置、查看计划和创建准备任务记入 deploy_audit。计划失效或目标正忙时返回 409，重新检查目标并获取新计划。
 
 ```json
 {"source":"container","deployTargetId":"00000000-0000-4000-8000-000000000001","lines":200}
@@ -185,3 +224,12 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 先停旧消费者再升级 API、Worker 和控制台，避免旧 Worker 将源码作为静态站点。回退前关闭动态入口、排空任务和短期容器日志会话，保留表列、密钥、镜像、卷和主机配置。旧程序不识别动态目标，不能让它接管这些目标或预览源码快照。优先前向修复，若必须降级，恢复升级前的隔离备份并人工核对主机状态。
 
 验证使用 `pnpm db:migrations:check`、`pnpm build`、`pnpm typecheck`、`pnpm test` 和 `pnpm e2e:typecheck`。CI 的 ssh-deploy-integration 在一次性 Linux runner 上运行静态 sshd 和独立的特权 DinD 主机，后者只暴露回环 SSH，测试真实构建、探活、同域分流、强制失败、日志脱敏和回滚。不应在生产机或共享 runner 上运行特权测试。
+
+### V1-3 增量迁移
+
+`0023_fearless_kingpin` 仅新增两表，无需回填。在停用旧消费者并应用迁移后同步升级 API、Worker 与控制台。内置模板指纹随契约变化，请按[模板变量指南](template-variables.md)核对固定版本。
+
+- `host_setup_jobs` 使用 UUID 主键，项目和目标联合外键在物理删除目标时级联。状态从 pending 进入 running，以 succeeded 或 failed 结束，入队失败也可直接失败。发行版、错误码以及开始和结束时间未知时为 NULL。创建和更新时间默认为当前时间，时间精度为毫秒。项目与创建时间索引用于查询历史，目标与状态索引用于互斥检查。在 READ COMMITTED 事务中锁定目标行，避免同一目标同时准备、发布或修改配置。
+- `host_setup_log_chunks` 随任务级联删除。任务 UUID 与从 1 开始的无符号整数 seq 构成主键，在任务行锁内分配序号。stream 为 system、stdout 或 stderr，content 为文本，ts 默认记录当前时间。准备流程只持久化 system 进度。
+- 回退时停用新入口并排空准备、发布任务，保留两表即可回退至 V1-2。提前保存自定义目标配置。回退程序不会撤销主机上的软件、服务、docker 组成员或目录权限，需由管理员逐项核查。
+- ssh-deploy-integration 还构建生成的 Go 和 Node 镜像，并在 SSH DinD 主机通过容器模式发布 Node。Debian 容器测试覆盖探测、规划、Nginx 安装和重复执行，未覆盖真实 LAVM、各 RPM 系发行版的软件源、完整 Docker 安装及 systemd 重启。

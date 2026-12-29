@@ -8,7 +8,9 @@ import { deployAudit, deployments } from '../src/schema';
 // Scripted SQL snapshots exercise the real repository without requiring a MySQL server.
 function database(responses: unknown[][]) {
   const values = vi.fn().mockResolvedValue(undefined);
+  const set = vi.fn(() => ({ where: vi.fn() }));
   const tx = {
+    update: vi.fn(() => ({ set })),
     select: vi.fn(() => {
       const rows = responses.shift();
       if (!rows) throw new Error('unexpected_select');
@@ -20,7 +22,7 @@ function database(responses: unknown[][]) {
   };
   const transaction = vi.fn(async (work: (transaction: typeof tx) => Promise<unknown>) => work(tx));
   const repository = new DeployRepository({ transaction } as unknown as DatabaseClient['db']);
-  return { repository, transaction, tx, values, responses };
+  return { repository, transaction, tx, values, responses, set };
 }
 
 const id = randomUUID(), releaseA = randomUUID(), now = new Date();
@@ -33,7 +35,7 @@ const original: DeploymentRow = { id: randomUUID(), projectId: id, buildId: id, 
   errorMessage: null, startedAt: now, finishedAt: now, createdAt: now, updatedAt: now };
 const input = { projectId: id, buildId: id, deployTargetId: id, actor: id, rollbackOf: original.id };
 function rollbackSnapshots(previous = original, active: unknown[] = []) {
-  return [[{ id }], [target], [], active,
+  return [[{ id }], [target], [], [], active,
     [{ id, projectId: id, status: 'succeeded', artifactKey: 'artifact', artifactSha256: 'a'.repeat(64) }],
     [previous], [{ id, projectId: id, name: 'production', createdAt: now, updatedAt: now }]];
 }
@@ -62,6 +64,11 @@ describe('B12 repository recovery and locking', () => {
     await expect(repository.create(input)).rejects.toBeInstanceOf(DeployConflictError);
     expect(values).not.toHaveBeenCalled();
   });
+  it('主机正在准备时拒绝回滚', async () => {
+    const { repository, values } = database([[{ id }], [target], [{ id }]]);
+    await expect(repository.create(input)).rejects.toBeInstanceOf(DeployConflictError);
+    expect(values).not.toHaveBeenCalled();
+  });
   it('uses transaction-local READ COMMITTED for absent-target insertion', async () => {
     const { repository, transaction } = database([[{ id }], [], []]);
     await repository.saveTarget(id, randomUUID(), id, { name: 'site', host: 'example.com', port: 22,
@@ -76,4 +83,22 @@ it('回滚复用原版本配置，不套用后来修改的端口或健康检查'
   snapshots[1] = [{ ...target, mode: 'container', config: DeployConfigSchema.parse({ containerPort: 9000 }) }];
   const { repository } = database(snapshots);
   expect(await repository.create(input)).toMatchObject({ mode: 'container', config });
+});
+
+describe('应用推荐的事务边界', () => {
+  const current = { ...target, mode: 'static' as const, config: null };
+  const config = DeployConfigSchema.parse({ containerPort: 8080 });
+  it('不回写 SSH 数据，记录独立审计', async () => {
+    const { repository, values, set } = database([[current], [], [], [], []]);
+    await repository.applyRecommendation(current, id, 'container', config);
+    expect(set).toHaveBeenCalledWith({ mode: 'container', config });
+    expect(values).toHaveBeenCalledWith({ projectId: id, actorUserId: id, targetId: id, action: 'recommendation_applied' });
+  });
+  it('禁止历史目标改模式、并发覆盖或准备期间修改', async () => {
+    for (const rows of [[[current], [], [], [], [{ id }]], [[current], [{ id }]], [[{ ...current, updatedAt: new Date(0) }]]]) {
+      const { repository, set } = database(rows);
+      await expect(repository.applyRecommendation(current, id, 'container', config)).rejects.toBeInstanceOf(DeployConflictError);
+      expect(set).not.toHaveBeenCalled();
+    }
+  });
 });

@@ -2,7 +2,8 @@ import { createHash } from 'node:crypto';
 import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
-import type { LocalFsArtifactStore } from '@forgekit/artifact-store';
+import { analyzeDirectory } from '@forgekit/stack-detect';
+import { safeRelativePath, type LocalFsArtifactStore } from '@forgekit/artifact-store';
 import { decryptDeployKey, type DeploymentRow, type DeployTargetRow } from '@forgekit/db';
 import { DeployConfigSchema, DeployModeSchema, PreflightErrorSchema, type DeployPreflight, VariableNameSchema, DeployTargetCreateSchema } from '@forgekit/contracts';
 import { boundedCommand, SshDeployError, sshArguments } from './ssh-command';
@@ -92,8 +93,12 @@ export class SshDeployer implements Deployer {
         const digest = createHash('sha256');
         for (const entry of manifest.sort(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) digest.update(JSON.stringify(entry) + '\n');
         if ((mode === 'static' && !hasIndex) || (!imageOnly && digest.digest('hex') !== artifact.sha256)) throw new SshDeployError('artifact_integrity_failed');
-        if ((mode === 'container' && !config.imageRef && !manifest.some(([path]) => path === 'Dockerfile')) ||
-          (mode === 'compose' && !manifest.some(([path]) => path === config.composeFile))) throw new SshDeployError('deploy_artifact_invalid');
+        // 只补齐本次发布私有副本中的缺失入口，保留既有文件、原始制品及其摘要。
+        const paths = new Set(manifest.map(([path]) => path));
+        if (mode !== 'static' && !config.imageRef && !paths.has(mode === 'compose' ? config.composeFile : 'Dockerfile')) {
+          await prepareDeployFiles(source, mode, config.composeFile, signal);
+          await log('已在发布副本中生成缺失的容器配置。\n');
+        }
         archive = join(work, 'site.tar');
         await writeFile(archive, '', { mode: 0o600, flag: 'wx' });
         // 先在私有工作区规范权限，兼容 BSD tar 和 GNU tar。只处理已核验的普通制品文件。
@@ -133,4 +138,17 @@ export function dockerEnv(variables: Readonly<Record<string, string>>) {
 export function serializeDotEnv(variables: Readonly<Record<string, string>>): string {
   return Object.entries(variables).sort(([a], [b]) => a.localeCompare(b))
     .map(([name, value]) => `${VariableNameSchema.parse(name)}=${shellQuote(value)}\n`).join('');
+}
+
+export async function prepareDeployFiles(source: string, mode: 'container' | 'compose', composeFile: string, signal: AbortSignal) {
+  const { preview } = await analyzeDirectory(source);
+  const entry = mode === 'compose' ? composeFile : 'Dockerfile';
+  if (preview.mode !== mode || !preview.files.some(file => file.path === entry)) {
+    throw new SshDeployError('deploy_artifact_invalid');
+  }
+  for (const file of preview.files) {
+    signal.throwIfAborted();
+    if (file.existing) continue;
+    await writeFile(join(source, ...safeRelativePath(file.path)), file.content, { flag: 'wx', mode: 0o644 });
+  }
 }

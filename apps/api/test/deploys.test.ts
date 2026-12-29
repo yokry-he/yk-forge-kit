@@ -1,4 +1,9 @@
 import 'reflect-metadata';
+import { mkdtemp, rm, writeFile } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { LocalFsArtifactStore } from '@forgekit/artifact-store';
+import { BuildRepository, HostSetupRepository, HostSetupLogRepository, HostSetupConflictError } from '@forgekit/db';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, Module, NotFoundException, UnauthorizedException, type INestApplication } from '@nestjs/common';
@@ -26,6 +31,7 @@ const listTargets = vi.spyOn(DeployRepository.prototype, 'listTargets'), remove 
 const create = vi.spyOn(DeployRepository.prototype, 'create'), get = vi.spyOn(DeployRepository.prototype, 'get'), transition = vi.spyOn(DeployRepository.prototype, 'transition');
 const auditPreflight = vi.spyOn(DeployRepository.prototype, 'auditPreflight');
 const retained = vi.spyOn(DeployRepository.prototype, 'retained');
+const planSetup = vi.fn(), takePlan = vi.fn(), enqueueSetup = vi.fn();
 const preflight = vi.fn(), enqueue = vi.fn(), requireConfigured = vi.fn(), consume = vi.fn();
 @Module({ controllers: [DeploysController], providers: [DeploysService, ProjectApiGuard,
   { provide: DatabaseService, useValue: { db: {} } },
@@ -35,7 +41,7 @@ const preflight = vi.fn(), enqueue = vi.fn(), requireConfigured = vi.fn(), consu
       if (id !== projectId || auth.subject === 'outsider') throw new NotFoundException();
       if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
     },
-  } }, { provide: DeployQueueService, useValue: { enqueue, requireConfigured, preflight } },
+  } }, { provide: DeployQueueService, useValue: { enqueue, requireConfigured, preflight, planSetup, takePlan, enqueueSetup } },
   { provide: InvitationRateLimiter, useValue: { consume } },
   { provide: AuthService, useValue: { authenticate: async (header?: string) => {
     const subject = header?.replace('Bearer ', ''); if (!subject) throw new UnauthorizedException(); return { issuer: 'https://issuer.example', subject };
@@ -141,5 +147,92 @@ describe('V1 多栈部署', () => {
     expect(await (await request(path, 'GET', undefined, 'viewer')).json()).toMatchObject([{ id: job.id }]);
     expect(getTarget).toHaveBeenCalledWith(projectId, targetId);
     expect(retained).toHaveBeenCalledWith(targetId);
+  });
+});
+
+describe('V1-3 技术栈与环境准备', () => {
+  const path = '/deploy-targets/' + targetId, setup = path + '/setup';
+  const planToken = randomUUID(), planHash = 'f'.repeat(64);
+  const confirm = { mirror: 'aliyun', confirmed: true, planToken };
+  const row = { id: randomUUID(), projectId, deployTargetId: targetId, status: 'pending' as const, distro: null, errorCode: null,
+    startedAt: null, finishedAt: null, updatedAt: now, createdAt: now };
+  const status = '/host-setup-jobs/' + row.id;
+  const apply = vi.spyOn(DeployRepository.prototype, 'applyRecommendation').mockResolvedValue(undefined);
+  const readBuild = vi.spyOn(BuildRepository.prototype, 'get');
+  const audit = vi.spyOn(DeployRepository.prototype, 'auditAnalysis').mockResolvedValue(undefined);
+  const auditPlan = vi.spyOn(DeployRepository.prototype, 'auditHostSetup').mockResolvedValue(undefined);
+  const start = vi.spyOn(HostSetupRepository.prototype, 'create').mockResolvedValue(row);
+  const lookup = vi.spyOn(HostSetupRepository.prototype, 'get').mockResolvedValue(row);
+  const failed = vi.spyOn(HostSetupRepository.prototype, 'transition').mockResolvedValue(undefined);
+  const list = vi.spyOn(HostSetupLogRepository.prototype, 'listSince');
+  it('仅限管理成员，拒绝额外路径、镜像地址、未确认命令和无效游标', async () => {
+    for (const [url, data] of [['/deployments/analyze', { buildId }], [path + '/apply-recommendation', { buildId }],
+      [setup + '/plan', {}], [setup, confirm], [status, undefined], [status + '/logs', undefined]] as const) {
+      expect((await request(url, data ? 'POST' : 'GET', data, 'viewer')).status).toBe(403);
+    }
+    for (const [url, data] of [['/deployments/analyze', { buildId, directory: '/etc' }], [path + '/apply-recommendation', { buildId, config: {} }],
+      [setup + '/plan', { mirror: 'https://example.org' }], [setup, { ...confirm, confirmed: false }], [setup, { confirmed: true }],
+      [setup, { ...confirm, command: 'pwd' }]] as const) {
+      expect((await request(url, 'POST', data)).status).toBe(400);
+    }
+    expect((await request(status + '/logs?seq=-1')).status).toBe(400);
+    expect(start).not.toHaveBeenCalled();
+    expect(readBuild).not.toHaveBeenCalled();
+  });
+  it('分析真实封存目录，应用服务器重新计算的推荐，保留 SSH 密钥并隔离项目', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'stack-api-'));
+    const source = await mkdtemp(join(tmpdir(), 'stack-source-'));
+    try {
+      vi.stubEnv('FORGEKIT_ARTIFACT_DIR', dir);
+      await writeFile(join(source, 'go.mod'), 'module example.com/app\ngo 1.22\n');
+      await writeFile(join(source, '.dockerignore'), 'internal-private-content');
+      const artifact = await new LocalFsArtifactStore(dir).put(buildId, source, new AbortController().signal);
+      const build = { id: buildId, projectId, status: 'succeeded', target: 'h5', artifactKey: artifact.key,
+        artifactSha256: artifact.sha256, sourceRef: 'deploy:source:' + randomUUID() } as NonNullable<Awaited<ReturnType<BuildRepository['get']>>>;
+      readBuild.mockResolvedValueOnce({ ...build, projectId: randomUUID() }).mockResolvedValueOnce({ ...build, status: 'failed' }).mockResolvedValue(build);
+      const analyze = () => request('/deployments/analyze', 'POST', { buildId });
+      expect((await analyze()).status).toBe(404);
+      expect((await analyze()).status).toBe(409);
+      const result = await analyze();
+      expect(result.status).toBe(200);
+      const body = await result.json();
+      expect(body).toMatchObject({ detection: { frameworks: ['go'] }, preview: { mode: 'container', config: { containerPort: 8080 } } });
+      expect(JSON.stringify(body)).not.toContain('internal-private-content');
+      expect(audit).toHaveBeenCalledWith(projectId, buildId, actorId);
+      const applied = await request(path + '/apply-recommendation', 'POST', { buildId });
+      expect(applied.status).toBe(200);
+      expect(apply).toHaveBeenCalledWith(target, actorId, 'container', expect.objectContaining({ containerPort: 8080 }));
+      expect(save).not.toHaveBeenCalled();
+      expect(await applied.text()).not.toContain('encrypted-secret');
+    } finally { await Promise.all([dir, source].map(d => rm(d, { recursive: true, force: true }))); }
+  });
+  it('计划只读，凭证绑定操作者与目标版本，执行入队失败时归位', async () => {
+    planSetup.mockResolvedValue({ planToken, distro: 'debian' });
+    expect((await request(setup + '/plan', 'POST', { mirror: 'aliyun' })).status).toBe(200);
+    expect(auditPlan).toHaveBeenCalledWith(projectId, targetId, actorId, 'host_setup_planned');
+    expect(start).not.toHaveBeenCalled();
+    takePlan.mockResolvedValue(planHash);
+    const response = await request(setup, 'POST', confirm);
+    expect(response.status).toBe(202);
+    expect(await response.json()).toMatchObject({ id: row.id, status: 'pending' });
+    expect(takePlan).toHaveBeenCalledWith({ projectId, targetId, mirror: 'aliyun', targetVersion: now.toISOString() }, actorId, planToken);
+    expect(enqueueSetup).toHaveBeenCalledWith({ jobId: row.id, mirror: 'aliyun', planHash });
+    start.mockRejectedValueOnce(new HostSetupConflictError());
+    expect((await request(setup, 'POST', confirm)).status).toBe(409);
+    enqueueSetup.mockRejectedValueOnce(new Error('private-error'));
+    const error = await request(setup, 'POST', confirm);
+    expect(error.status).toBe(500);
+    expect(await error.text()).not.toContain('private-error');
+    expect(failed).toHaveBeenCalledWith(row.id, 'pending', 'failed', undefined, 'host_setup_enqueue_failed');
+  });
+  it('按项目授权状态与增量日志，轮询单独限流', async () => {
+    lookup.mockResolvedValueOnce({ ...row, projectId: randomUUID() });
+    expect((await request(status + '/logs')).status).toBe(404);
+    expect(list).not.toHaveBeenCalled();
+    expect((await request(status)).status).toBe(200);
+    list.mockResolvedValue([{ jobId: row.id, seq: 3, content: '完成', stream: 'system', ts: now }]);
+    expect(await (await request(status + '/logs?seq=2&limit=1')).json()).toMatchObject([{ seq: 3, ts: now.toISOString() }]);
+    expect(list).toHaveBeenCalledWith(row.id, 2, 1);
+    expect(consume).toHaveBeenCalledWith('runtime-poll', 'https://issuer.example', 'owner');
   });
 });

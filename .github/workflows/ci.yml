@@ -213,7 +213,7 @@ jobs:
 
   ssh-deploy-integration:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 22
     services:
       redis:
         image: redis:7
@@ -247,6 +247,8 @@ jobs:
       - run: corepack pnpm install --frozen-lockfile
       - run: corepack pnpm db:migrations:check
       - run: corepack pnpm --filter @forgekit/api... --filter @forgekit/worker build
+      - name: V1-3 Debian host planning, Nginx installation and repeat run
+        run: node apps/worker/test/debian-host-setup.mjs
       - name: B13/B15 MySQL claims, target locks, log ordering and runtime quotas
         run: corepack pnpm --filter @forgekit/db exec vitest run --no-file-parallelism test/domain-repositories.mysql.test.ts test/runtime-log-repositories.mysql.test.ts
       - name: Build disposable Linux sshd (no cloud credentials)
@@ -256,7 +258,7 @@ jobs:
           docker build -t forgekit-ssh-container-test:v1 infra/ssh-container-test
           docker pull node:22-alpine
           docker save -o "$RUNNER_TEMP/ssh-node.tar" node:22-alpine
-      - name: B12/B15 SSH, runtime logs, pinning, SSE and V1 container/Compose health rollback
+      - name: B12/B15 SSH, SSE, container/Compose rollback, generated Go and Node images and setup confirmation
         env:
           FORGEKIT_SSH_CONTAINER_INTEGRATION: '1'
           FORGEKIT_SSH_NODE_ARCHIVE: ${{ runner.temp }}/ssh-node.tar

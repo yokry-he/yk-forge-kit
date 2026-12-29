@@ -41,9 +41,10 @@ describe('static SSH adapter preparation', () => {
         expect((await stat(input!)).mode & 0o777).toBe(0o600);
         const archived = execFileSync('tar', ['-tf', input!], { encoding: 'utf8' });
         expect(archived).toContain('./index.html'); expect(archived).not.toContain('identity'); expect(archived).not.toContain('known_hosts');
-        const extracted = join(work, 'extracted'); await mkdir(extracted);
-        // Match remote extraction under its explicit umask 022.
-        execFileSync('sh', ['-c', 'umask 022; exec tar -xf "$1" -C "$2" --no-same-owner --no-same-permissions', 'sh', input!, extracted]);
+        const extracted = join(work, 'extracted');
+        // 与 releaseScript 一致，在 umask 022 下创建暂存目录。BSD tar 会保留已存在目录的权限。
+        expect((await stat(join(privateDirectory, 'site'))).mode & 0o777).toBe(0o755);
+        execFileSync('sh', ['-c', 'umask 022; mkdir "$2" && exec tar -xf "$1" -C "$2" --no-same-owner --no-same-permissions', 'sh', input!, extracted]);
         expect((await stat(join(extracted, '.forgekit-env'))).mode & 0o777).toBe(0o600);
         expect(await readFile(join(extracted, '.forgekit-env'), 'utf8')).toBe("APP_TOKEN='" + appSecret + "'\n");
         for (const path of ['', 'assets', 'assets/nested']) expect((await stat(join(extracted, path))).mode & 0o777).toBe(0o755);
@@ -58,5 +59,29 @@ describe('static SSH adapter preparation', () => {
       await expect(deployer.run(job, target, { key: artifact.key, sha256: '0'.repeat(64) }, [], log, signal)).rejects.toThrow('artifact_integrity_failed');
       expect(ssh.mock.calls.some(([program]) => program === 'ssh')).toBe(false);
     } finally { process.umask(previousUmask); await rm(work, { recursive: true, force: true }); }
+  });
+});
+
+describe('在已校验的私有发布副本中补全文件', () => {
+  it('生成分离上下文，保留自有 Dockerfile 和 Nginx 配置，拒绝不匹配模式', async () => {
+    const { prepareDeployFiles } = await import('../src/ssh-deployer');
+    const dir = await mkdtemp(join(tmpdir(), 'deploy-source-'));
+    try {
+      await mkdir(join(dir, 'web'));
+      await mkdir(join(dir, 'api'));
+      await writeFile(join(dir, 'api/Dockerfile'), 'FROM scratch');
+      await writeFile(join(dir, 'api/go.mod'), 'module example.com/app');
+      await writeFile(join(dir, 'web/package.json'), '{"dependencies":{"vue":"3"}}');
+      await writeFile(join(dir, 'web/nginx.conf'), 'custom');
+      const signal = new AbortController().signal;
+      await expect(prepareDeployFiles(dir, 'container', 'compose.yaml', signal)).rejects.toThrow('deploy_artifact_invalid');
+      await expect(prepareDeployFiles(dir, 'compose', 'custom.yml', signal)).rejects.toThrow('deploy_artifact_invalid');
+      await prepareDeployFiles(dir, 'compose', 'compose.yaml', signal);
+      expect(await readFile(join(dir, 'api/Dockerfile'), 'utf8')).toBe('FROM scratch');
+      expect(await readFile(join(dir, 'web/nginx.conf'), 'utf8')).toBe('custom');
+      expect(await readFile(join(dir, 'web/Dockerfile'), 'utf8')).toContain('FROM nginx');
+      expect(await readFile(join(dir, 'web/.dockerignore'), 'utf8')).toContain('.env');
+      expect(await readFile(join(dir, 'compose.yaml'), 'utf8')).toContain('build: ./api');
+    } finally { await rm(dir, { recursive: true, force: true }); }
   });
 });

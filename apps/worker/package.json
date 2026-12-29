@@ -19,6 +19,7 @@
     "@forgekit/contracts": "workspace:*",
     "@forgekit/db": "workspace:*",
     "@forgekit/project-core": "workspace:*",
+    "@forgekit/stack-detect": "workspace:*",
     "bullmq": "^5.0.0",
     "dotenv": "^16.6.0",
     "minidev": "2.2.5",

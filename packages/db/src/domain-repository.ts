@@ -2,7 +2,7 @@ import { randomBytes, randomUUID } from 'node:crypto';
 import { and, asc, desc, eq, inArray, lt, ne, or, isNull, isNotNull, sql } from 'drizzle-orm';
 import { DomainNameSchema, type DomainOperation, type DomainTlsMode } from '@forgekit/contracts';
 import type { DatabaseClient } from './index';
-import { domains, domainOperations, deployments, deployTargets, deployAudit, projects } from './schema';
+import { domains, domainOperations, hostSetupJobs, deployments, deployTargets, deployAudit, projects } from './schema';
 import { DeployConflictError, DeployNotFoundError } from './deploy-repository';
 export type DomainRow = typeof domains.$inferSelect;
 export type DomainOperationRow = typeof domainOperations.$inferSelect;
@@ -15,7 +15,9 @@ async function lockTarget(tx: Transaction, projectId: string, targetId: string) 
   if (!target || target.disabledAt || !target.encryptedPrivateKey || !target.currentReleaseId) throw new DeployConflictError();
   const active = await tx.select({ id: domainOperations.id }).from(domainOperations).where(and(eq(domainOperations.deployTargetId, targetId), inArray(domainOperations.status, [...busy]))).limit(1);
   const deploy = await tx.select({ id: deployments.id }).from(deployments).where(and(eq(deployments.deployTargetId, targetId), inArray(deployments.status, [...busy]))).limit(1);
-  if (active.length || deploy.length) throw new DeployConflictError();
+  const setup = await tx.select({ id: hostSetupJobs.id }).from(hostSetupJobs)
+    .where(and(eq(hostSetupJobs.deployTargetId, targetId), inArray(hostSetupJobs.status, [...busy]))).limit(1);
+  if (active.length || deploy.length || setup.length) throw new DeployConflictError();
   return target;
 }
 export class DomainRepository {

@@ -1,0 +1,13 @@
+{
+  "name": "@forgekit/stack-detect",
+  "description": "YKForgeKit 技术栈探测与默认 Dockerfile/Compose 生成、主机环境规划",
+  "version": "0.0.0",
+  "license": "Apache-2.0",
+  "private": true,
+  "type": "module",
+  "types": "./src/index.ts",
+  "exports": { ".": { "types": "./src/index.ts", "default": "./dist/index.js" } },
+  "scripts": { "build": "tsc", "typecheck": "tsc --noEmit", "test": "vitest run" },
+  "dependencies": { "@forgekit/contracts": "workspace:*" },
+  "devDependencies": { "@types/node": "^22.0.0", "typescript": "^5.9.0", "vitest": "^3.2.0" }
+}
