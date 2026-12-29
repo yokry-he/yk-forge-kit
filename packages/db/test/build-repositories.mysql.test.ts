@@ -220,7 +220,9 @@ describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B07 MySQL reposito
       const [env] = await client.db.select().from(environments).where(eq(environments.id, environment!.id));
       expect(EnvironmentSchema.parse(wire(env)).name).toBe('preview');
       const [host] = await client.db.select().from(deployTargets).where(eq(deployTargets.id, target.id));
-      const { encryptedPrivateKey, ...publicHost } = host!;
+      // V1-1 adds nullable cloud link columns to deploy_targets; they are storage metadata, not part of the public target shape.
+      const { encryptedPrivateKey, cloudProvider, cloudAccountId, cloudRegion, cloudInstanceId, ...publicHost } = host!;
+      expect([cloudProvider, cloudAccountId, cloudRegion, cloudInstanceId]).toEqual([null, null, null, null]);
       expect(encryptedPrivateKey).toBeNull();
       expect(DeployTargetSchema.parse(wire(publicHost)).host).toBeNull();
       expect(DeployTargetSchema.safeParse(wire(host)).success).toBe(false);
