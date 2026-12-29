@@ -21,6 +21,8 @@ import { showToast } from '../../toast/toast';
 import { useI18n } from '../../i18n/useI18n';
 
 const scrolled = ref(false);
+// 表单内的下拉只向下展开，避免贴近底部时向上翻转到凭据输入框上方。
+const formSelectFallback: ('bottom-start' | 'bottom-end')[] = ['bottom-start', 'bottom-end'];
 const props = defineProps<{ projectId: string; canManage: boolean }>();
 const emit = defineEmits<{ imported: []; unauthorized: []; forbidden: [] }>();
 const { t } = useI18n();
@@ -279,7 +281,8 @@ onBeforeUnmount(() => { ++generation; });
 
       <form v-if="formProvider && canManage" class="cloud-form" @submit.prevent="saveAccount">
         <label class="cloud-field">{{ t('cloud.provider') }}
-          <ElSelect :model-value="accountForm.provider" :aria-label="t('cloud.provider')" :disabled="busy" @update:model-value="chooseProvider">
+          <ElSelect :model-value="accountForm.provider" :aria-label="t('cloud.provider')" :disabled="busy"
+            placement="bottom-start" :fallback-placements="formSelectFallback" popper-class="cloud-form-select-popper" @update:model-value="chooseProvider">
             <ElOption v-for="provider in discoverable" :key="provider.id" :label="provider.name" :value="provider.id" />
           </ElSelect>
         </label>
@@ -291,7 +294,8 @@ onBeforeUnmount(() => { ++generation; });
             :type="field.secret ? 'password' : 'text'" :disabled="busy" autocomplete="off" :maxlength="4096" />
         </label>
         <label class="cloud-field">{{ t('cloud.defaultRegion') }}
-          <ElSelect v-model="accountForm.defaultRegion" :aria-label="t('cloud.defaultRegion')" :placeholder="t('cloud.region')" :disabled="busy">
+          <ElSelect v-model="accountForm.defaultRegion" :aria-label="t('cloud.defaultRegion')" :placeholder="t('cloud.region')" :disabled="busy"
+            placement="bottom-start" :fallback-placements="formSelectFallback" popper-class="cloud-form-select-popper">
             <ElOption v-for="r in formProvider.regions" :key="r.id" :label="`${r.id} · ${r.name}`" :value="r.id" />
           </ElSelect>
         </label>
@@ -413,4 +417,9 @@ onBeforeUnmount(() => { ++generation; });
 .cloud-region { display: grid; gap: .375rem; width: min(20rem, 100%); min-width: 0; font-size: .75rem; color: var(--ink-secondary); }
 :deep(.el-dialog) { --el-bg-color: var(--bg-surface); --el-text-color-primary: var(--ink-primary); --el-text-color-regular: var(--ink-secondary); }
 :deep(.el-dialog label) { display: block; margin: .9rem 0 .3rem; font-size: .75rem; color: var(--ink-secondary); }
+</style>
+
+<style>
+/* 下拉浮层挂载在 body 下，需使用非 scoped 样式；限制高度并在列表内部滚动。 */
+.cloud-form-select-popper .el-select-dropdown__wrap { max-height: min(280px, 60vh); }
 </style>

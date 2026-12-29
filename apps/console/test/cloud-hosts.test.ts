@@ -103,6 +103,19 @@ describe('CloudHostsPanel', () => {
     expect(createCloudAccount).not.toHaveBeenCalled();
   });
 
+  it('添加账号表单的厂商与默认地域下拉只向下展开，不向上遮挡凭据输入', async () => {
+    const wrapper = await render();
+    await wrapper.findAll('button').find(button => button.text() === '添加云账号')!.trigger('click');
+    const selects = wrapper.get('.cloud-form').findAllComponents(ElSelect);
+    expect(selects).toHaveLength(2);
+    for (const select of selects) {
+      expect(select.props('placement')).toBe('bottom-start');
+      expect(select.props('fallbackPlacements')).toEqual(['bottom-start', 'bottom-end']);
+      expect(select.props('popperClass')).toBe('cloud-form-select-popper');
+    }
+    expect(wrapper.find('select').exists()).toBe(false);
+  });
+
   it('厂商选择器只允许可发现实例的厂商，按元数据更新凭据、地域并清空旧值', async () => {
     const wrapper = await render();
     await wrapper.findAll('button').find(button => button.text() === '添加云账号')!.trigger('click');
