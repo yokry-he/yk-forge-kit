@@ -78,6 +78,7 @@ function toggle() {
       <strong>{{ target.name }}</strong>
       <ElTag type="info">{{ t('deploy.mode.' + mode) }}</ElTag>
       <small class="deploy-note">{{ target.username }}@{{ target.host }}:{{ target.port }} · {{ t('deploy.retention', { n: target.retention }) }}</small>
+      <small v-if="target.proxyListen" class="deploy-note">{{ t('deploy.listen') }} · <code>{{ target.proxyListen }}</code></small>
     </div>
     <small class="deploy-note">{{ t('deploy.current') }} · {{ target.currentReleaseId || t('deploy.unpublished') }}</small>
     <div class="deploy-toolbar">

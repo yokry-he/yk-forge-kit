@@ -117,6 +117,8 @@ export const deployTargets = mysqlTable('deploy_targets', {
   encryptedPrivateKey: text('encrypted_private_key'),
   basePath: varchar('base_path', { length: 255 }),
   retention: int('retention', { unsigned: true }).notNull().default(5),
+  // 专用 Nginx 监听地址随目标生效，发布与回滚共用。NULL 沿用 80 或 Caddy 下的回环 8080。
+  proxyListen: varchar('proxy_listen', { length: 64 }),
   currentReleaseId: varchar('current_release_id', { length: 36 }),
   disabledAt: timestamp('disabled_at', { fsp: 3 }),
   cloudProvider: varchar('cloud_provider', { length: 64 }),

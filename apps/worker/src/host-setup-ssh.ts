@@ -3,7 +3,10 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { DeployTargetCreateSchema, type HostSetupMirror, type HostSetupPlan } from '@forgekit/contracts';
 import { decryptDeployKey, type DeployTargetRow } from '@forgekit/db';
-import { detectDistro, hostSetupStepCommand, osReleaseCommand, parseOsReleaseOutput, planHostSetup } from '@forgekit/stack-detect';
+import {
+  detectDistro, hostProbeCommand, hostSetupStepCommand, osReleaseCommand, parseHostProbeOutput,
+  parseOsReleaseOutput, planHostSetup, type HostProbe,
+} from '@forgekit/stack-detect';
 import { boundedCommand, SshDeployError, sshArguments } from './ssh-command';
 
 const sudoCheckCommand = 'export PATH="$PATH:/usr/local/bin:/usr/sbin:/sbin"; command -v sudo >/dev/null 2>&1 && sudo -n true >/dev/null 2>&1 || { echo host_setup_sudo; exit 1; }';
@@ -44,9 +47,16 @@ export class SshHostSetupHost implements HostSetupHost {
       catch { throw new SshDeployError('host_setup_os_detect_failed'); }
       const distro = detectDistro(release);
       if (distro === 'unknown') throw new SshDeployError('host_setup_unsupported');
+      let probe: HostProbe | undefined;
+      try { probe = parseHostProbeOutput(await ssh(hostProbeCommand)); }
+      catch {
+        // 共存提示是可选信息。探测失败或输出不完整时仍可规划，但不能吞掉任务取消。
+        signal.throwIfAborted();
+        probe = undefined;
+      }
       try {
         return planHostSetup({ distro, mirror, username: target.username!, basePath: target.basePath!,
-          versionId: release.versionId, codename: release.codename });
+          versionId: release.versionId, codename: release.codename, probe, proxyListen: target.proxyListen });
       } catch { throw new SshDeployError('host_setup_os_detect_failed'); }
     });
   }

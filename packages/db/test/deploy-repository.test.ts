@@ -27,10 +27,12 @@ function database(responses: unknown[][]) {
 
 const id = randomUUID(), releaseA = randomUUID(), now = new Date();
 const target: DeployTargetRow = { id, projectId: id, kind: 'ssh', name: 'site', host: 'example.com', port: 22,
-  username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5,
+  username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5, proxyListen: null,
+  mode: 'static', config: null, cloudProvider: null, cloudAccountId: null, cloudRegion: null, cloudInstanceId: null,
   currentReleaseId: releaseA, encryptedPrivateKey: 'test-only-ciphertext', disabledAt: null,
   createdBy: id, createdAt: now, updatedAt: now };
 const original: DeploymentRow = { id: randomUUID(), projectId: id, buildId: id, deployTargetId: id, environmentId: id,
+  mode: 'static', config: null,
   status: 'succeeded', action: 'deploy', releaseId: releaseA, rollbackOf: null, triggeredBy: id, retained: true,
   errorMessage: null, startedAt: now, finishedAt: now, createdAt: now, updatedAt: now };
 const input = { projectId: id, buildId: id, deployTargetId: id, actor: id, rollbackOf: original.id };
@@ -70,10 +72,22 @@ describe('B12 repository recovery and locking', () => {
     expect(values).not.toHaveBeenCalled();
   });
   it('uses transaction-local READ COMMITTED for absent-target insertion', async () => {
-    const { repository, transaction } = database([[{ id }], [], []]);
+    const { repository, transaction, values } = database([[{ id }], [], []]);
     await repository.saveTarget(id, randomUUID(), id, { name: 'site', host: 'example.com', port: 22,
-      username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5 }, 'test-only-ciphertext', true);
+      username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5,
+      proxyListen: '127.0.0.1:18090' }, 'test-only-ciphertext', true);
+    expect(values).toHaveBeenCalledWith(expect.objectContaining({ proxyListen: '127.0.0.1:18090' }));
     expect(transaction).toHaveBeenCalledWith(expect.any(Function), { isolationLevel: 'read committed' });
+  });
+  it('已有发布历史时可单独调整或清除监听地址，省略字段时不覆盖旧值', async () => {
+    const old = { ...target, mode: 'container', proxyListen: '127.0.0.1:18090' };
+    const metadata = { name: 'site', host: 'example.com', port: 22, username: 'deploy',
+      hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5 };
+    for (const patch of [{ proxyListen: '[::1]:18091' }, { proxyListen: null }, {}]) {
+      const { repository, set } = database([[{ id }], [old], [], [], [], [{ id: original.id }]]);
+      await repository.saveTarget(id, id, id, { ...metadata, ...patch }, undefined);
+      expect(set).toHaveBeenCalledWith({ ...metadata, ...patch });
+    }
   });
 });
 

@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { ProxyListenSchema } from './deploy-config';
 
 // 主机一键准备环境：探测发行版、规划幂等的 Docker Engine + Compose 插件 + Nginx 安装命令并执行。
 export const HOST_SETUP_PLAN_JOB_NAME = 'host-setup-plan';
@@ -19,11 +20,24 @@ export const HostSetupStepSchema = z.strictObject({
 });
 export type HostSetupStep = z.infer<typeof HostSetupStepSchema>;
 
+/** 与已有 Web 服务（BaoTa、1Panel、OpenResty、系统 Nginx）共存的探测结果。 */
+export const HostSetupNginxKindSchema = z.enum(['system', 'baota', '1panel', 'openresty', 'custom', 'none']);
+export type HostSetupNginxKind = z.infer<typeof HostSetupNginxKindSchema>;
+export const HostSetupCoexistenceSchema = z.strictObject({
+  port80InUse: z.boolean(),
+  port80Owner: z.string().max(64).nullable().default(null),
+  nginxKind: HostSetupNginxKindSchema.default('none'),
+  suggestedProxyListen: ProxyListenSchema.nullable().default(null),
+  reverseProxySnippet: z.string().max(4096).nullable().default(null),
+});
+export type HostSetupCoexistence = z.infer<typeof HostSetupCoexistenceSchema>;
+
 export const HostSetupPlanSchema = z.strictObject({
   distro: HostSetupDistroSchema,
   mirror: HostSetupMirrorSchema,
   requiresSudo: z.boolean(),
   steps: z.array(HostSetupStepSchema),
+  coexistence: HostSetupCoexistenceSchema.optional(),
 });
 export type HostSetupPlan = z.infer<typeof HostSetupPlanSchema>;
 

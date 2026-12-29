@@ -14,7 +14,7 @@ afterEach(() => vi.restoreAllMocks());
 const id = randomUUID();
 describe('allowlisted log command', () => {
   it.each(['container', 'compose'] as const)('仅按当前版本构造 %s 命令，隐藏历史环境值和失败输出', async mode => {
-    const target = { id, projectId: id, basePath: '/srv/site', currentReleaseId: id, mode } as DeployTargetRow;
+    const target = { id, projectId: id, basePath: '/srv/site', proxyListen: null, currentReleaseId: id, mode } as DeployTargetRow;
     const input = RuntimeLogInputSchema.parse({ source: 'container', deployTargetId: id, lines: 27, keyword: '$(id)' });
     expect(containerLogCommand(target, input)).not.toContain('$(id)');
     for (const override of [{ currentReleaseId: null }, { currentReleaseId: '$(id)' }, { mode: 'static' as const }, { id: randomUUID() }]) {
@@ -83,7 +83,7 @@ exec(program)
       execFileSync('ssh-keygen', ['-q', '-t', 'ed25519', '-N', '', '-f', keyFile]);
       const privateKey = await readFile(keyFile, 'utf8');
       const target: DeployTargetRow = { id, projectId: id, kind: 'ssh', name: 'test', host: 'host.example', port: 22, username: 'deploy',
-        hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5, disabledAt: null, currentReleaseId: id,
+        hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5, proxyListen: null, disabledAt: null, currentReleaseId: id,
         encryptedPrivateKey: encryptDeployKey(privateKey, key, id, id), createdBy: id, createdAt: new Date(), updatedAt: new Date() };
       await writeFile(file, 'older\nrecent 中文 fixture-private-secret\n');
       vi.spyOn(command, 'streamingCommand').mockImplementation(async (program, args, signal, budget, consume) => {

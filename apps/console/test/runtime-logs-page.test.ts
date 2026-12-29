@@ -31,7 +31,7 @@ async function render() {
 beforeEach(() => {
   vi.clearAllMocks();
   vi.mocked(listDomains).mockResolvedValue([{ id, deployTargetId: id, hostname: 'site.example', status: 'active', verifiedAt: '2026-11-21T00:00:00Z' } as Domain]);
-  vi.mocked(listDeployTargets).mockResolvedValue([{ id, name: '站点主机' } as DeployTarget]);
+  vi.mocked(listDeployTargets).mockResolvedValue([{ id, name: '站点主机', proxyListen: null } as DeployTarget]);
   vi.mocked(createRuntimeSession).mockResolvedValue(session); vi.mocked(cancelRuntimeSession).mockResolvedValue(undefined);
 });
 describe('runtime logs read-only console', () => {

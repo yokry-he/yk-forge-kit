@@ -169,6 +169,13 @@
       "when": 1798521463693,
       "tag": "0023_fearless_kingpin",
       "breakpoints": true
+    },
+    {
+      "idx": 24,
+      "version": "5",
+      "when": 1799000000000,
+      "tag": "0024_deploy_target_proxy_listen",
+      "breakpoints": true
     }
   ]
 }

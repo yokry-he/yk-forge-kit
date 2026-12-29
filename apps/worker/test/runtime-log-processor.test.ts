@@ -10,7 +10,7 @@ function fixture() {
   const row: RuntimeLogRow = { id, projectId: id, domainId: id, deployTargetId: id, actorUserId: id, hostHash: 'a'.repeat(64),
     input, status: 'running', bytes: 0, lastSeq: 0, leaseOwner: null, leaseUntil: new Date(Date.now() + 5000),
     createdAt: now, expiresAt: new Date(Date.now() + 60000), errorCode: null };
-  const target = { id, projectId: id, currentReleaseId: id, disabledAt: null, encryptedPrivateKey: 'v1.cipher.fixture' } as DeployTargetRow;
+  const target = { id, projectId: id, proxyListen: null, currentReleaseId: id, disabledAt: null, encryptedPrivateKey: 'v1.cipher.fixture' } as DeployTargetRow;
   const domain = { id, projectId: id, deployTargetId: id, status: 'active', claimedHostname: 'site.example' } as DomainRow;
   const sessions = { start: vi.fn().mockResolvedValue(true), get: vi.fn().mockResolvedValue(row), append: vi.fn().mockResolvedValue(undefined), finish: vi.fn().mockResolvedValue(undefined) };
   const host = { read: vi.fn() };

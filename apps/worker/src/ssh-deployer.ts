@@ -116,7 +116,7 @@ export class SshDeployer implements Deployer {
       } else {
         await log('正在启动候选服务，探活通过后切换代理。\n');
         checkContainerResult(await ssh(containerCommand({ basePath, projectId: job.projectId, targetId: target.id, domains,
-          operation: job.id, releaseId, mode, config, rollback, prune: plan.prune }), archive));
+          operation: job.id, releaseId, mode, config, rollback, prune: plan.prune, proxyListen: target.proxyListen }), archive));
       }
       await log('远端版本切换和保留期清理已完成。\n');
       return plan.keep;

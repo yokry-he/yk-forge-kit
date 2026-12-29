@@ -24,7 +24,7 @@ const domain = DomainSchema.parse({ id, projectId: id, deployTargetId: id, hostn
   certificateExpiresAt: '2026-12-20T00:00:00Z', certificateFingerprint: 'a'.repeat(64), errorCode: null, createdAt: ts, updatedAt: ts });
 const op = DomainOperationSchema.parse({ id: opId, projectId: id, domainId: id, deployTargetId: id, status: 'succeeded', action: 'verify', errorCode: null,
   finishedAt: ts, createdAt: ts, updatedAt: ts });
-const target = DeployTargetSchema.parse({ id, projectId: id, kind: 'ssh', name: '站点主机', host: '192.0.2.1', port: 22, username: 'deploy',
+const target = DeployTargetSchema.parse({ id, projectId: id, kind: 'ssh', proxyListen: null, name: '站点主机', host: '192.0.2.1', port: 22, username: 'deploy',
   hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', currentReleaseId: id, retention: 2, createdBy: id, createdAt: ts, updatedAt: ts });
 async function render(detail = '') {
   const router = createRouter({ history: createMemoryHistory(), routes: [

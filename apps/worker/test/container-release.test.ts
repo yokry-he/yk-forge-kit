@@ -9,6 +9,7 @@ import { checkContainerResult, containerCommand, containerProgram, deployMain } 
 import { nginxProxy, nginxSite } from '../src/deploy-proxy';
 import { parsePreflight, preflightCommand } from '../src/ssh-preflight';
 import { dockerEnv } from '../src/ssh-deployer';
+import { domainCommand } from '../src/domain-ssh';
 import { domainRemoteProgram } from '../src/domain-remote';
 
 const config = DeployConfigSchema.parse({ healthRetries: 2, healthTimeout: 1 });
@@ -19,7 +20,7 @@ describe('动态发布命令边界', () => {
   it('只接收固定探测结果，静态发布无需 Docker', () => {
     expect(preflightCommand('/srv/site', 'static')).not.toContain('docker');
     const command = preflightCommand('/srv/site', 'compose');
-    for (const part of ['docker info', 'docker compose version', 'nginx -p', 'df -Pk']) expect(command).toContain(part);
+    for (const part of ['docker info', 'docker compose version', '"$nginx_test" -p', 'df -Pk']) expect(command).toContain(part);
     expect(parsePreflight('FK_CHECKED\n')).toEqual({ ok: true, errors: [] });
     expect(parsePreflight('preflight_disk\npreflight_nginx\nFK_CHECKED\n')).toEqual({ ok: false, errors: ['preflight_disk', 'preflight_nginx'] });
     for (const raw of ['', 'private key\nFK_CHECKED', 'preflight_disk']) expect(() => parsePreflight(raw)).toThrow('deploy_remote_result_invalid');
@@ -36,21 +37,29 @@ describe('动态发布命令边界', () => {
     expect(() => containerCommand({ ...input, prune: ['../'] })).toThrow();
     expect(() => containerCommand({ ...input, config: { ...config, imageRef: '--privileged' } })).toThrow();
     expect(containerCommand(input)).toContain('flock -w 10');
+    expect(() => containerCommand({ ...input, proxyListen: '127.0.0.1:8080;include bad' })).toThrow();
+    const command = containerCommand({ ...input, proxyListen: '[::1]:18090' });
+    const data = command.split("'").at(-2)!;
+    expect(JSON.parse(Buffer.from(data, 'base64').toString())).toMatchObject({ proxyListen: '[::1]:18090' });
   });
   it('保留 Docker 原始单行值，拒绝注入新的变量行', () => {
     expect(dockerEnv({ TOKEN: "a'b $4 #" })).toBe("TOKEN=a'b $4 #\n");
     expect(() => dockerEnv({ TOKEN: 'a\nEXTRA=x' })).toThrow('deploy_environment_invalid');
   });
-  it('HTTPS 动态站点仅代理至 Nginx，不公开源码', async () => {
+  it.each([
+    [null, '127.0.0.1:8080'], ['[::]:18090', '[::1]:18090'], ['0.0.0.0:18091', '127.0.0.1:18091'],
+  ])('HTTPS 动态站点仅代理至 Nginx %s，不公开源码', async (proxyListen, dial) => {
     const basePath = await mkdtemp(join(tmpdir(), 'forgekit-caddy-config-'));
     try {
       const upstreamHost = 'fk-' + input.targetId + '.localhost';
-      const entry = { hostname: 'web.example.org', tlsMode: 'internal', serving: true, upstreamHost, siteRoot: '/private-source' };
+      const command = domainCommand({ id: randomUUID(), action: 'verify', basePath, hostname: 'web.example.org',
+        tlsMode: 'internal', upstreamHost, proxyListen, siteRoot: '/private-source' });
+      const entry = { ...JSON.parse(Buffer.from(command.split("'").at(-2)!, 'base64').toString()), serving: true };
       const program = domainRemoteProgram.split('\ntry:\n    if not root.is_dir()')[0] +
         "\nprint(json.dumps(config(p['entries'], 80, 443)['apps']['http']['servers']['https']['routes'][0]['handle']))";
       const payload = Buffer.from(JSON.stringify({ basePath, entries: { [randomUUID()]: entry } })).toString('base64');
       const result = execFileSync('python3', ['-I', '-c', program, payload], { encoding: 'utf8' });
-      expect(JSON.parse(result)).toMatchObject([{ handler: 'reverse_proxy', upstreams: [{ dial: '127.0.0.1:8080' }],
+      expect(JSON.parse(result)).toMatchObject([{ handler: 'reverse_proxy', upstreams: [{ dial }],
         headers: { request: { set: { Host: [upstreamHost], 'X-Forwarded-Host': [entry.hostname] } } } }]);
       expect(result).not.toContain(entry.siteRoot);
     } finally { await rm(basePath, { recursive: true, force: true }); }
@@ -60,6 +69,11 @@ describe('动态发布命令边界', () => {
 // 使用真实 Python、tar、文件系统与代理切换程序。只替换 Docker/Nginx CLI 和网络探测。
 const doubles = String.raw`
 actual = run
+binary = '/www/server/nginx/sbin/nginx'
+shutil.which = lambda name: None
+real_file, real_access = os.path.isfile, os.access
+os.path.isfile = lambda path: path == binary if isinstance(path, str) and path.endswith('/nginx') else real_file(path)
+os.access = lambda path, mode: path == binary if isinstance(path, str) and path.endswith('/nginx') else real_access(path, mode)
 def record(line):
     with (base / 'events').open('a') as writer: writer.write(line + '\n')
 def run(args, read=False, upload=False, required=True):
@@ -67,13 +81,13 @@ def run(args, read=False, upload=False, required=True):
     if upload: return actual(args, read, upload, required)
     if 'port' in args: return '127.0.0.1:49501'
     if 'config' in args: return '{"services":{"app":{"build":{"context":"."}}}}'
-    if args[0] == 'nginx' and p['fault'] in args and not (base / 'rejected').exists():
+    if args[0] == binary and p['fault'] in args and not (base / 'rejected').exists():
         (base / 'rejected').touch()
         raise RuntimeError('fixture')
     return 0
-def probe(number, path, timeout, expected=None):
-    record('probe ' + path)
-    return p['fault'] != 'health'
+def probe(host, number, path, timeout, expected=None):
+    record('probe ' + path + ' ' + host + ' ' + str(number))
+    return p['fault'] != ('version' if expected else 'health')
 time.sleep = lambda seconds: None
 `;
 
@@ -87,9 +101,9 @@ describe.each(['container', 'compose'])('%s 候选版本切换', mode => {
       await writeFile(join(source, '.forgekit-env'), 'TOKEN=private-value\n');
       await writeFile(join(source, 'Dockerfile'), 'FROM scratch');
       const archive = execFileSync('tar', ['-cf', '-', '-C', source, '.']);
-      const execute = async (release: string, fault = '', rollback = false, prune: string[] = [], imageRef = '') => {
+      const execute = async (release: string, fault = '', rollback = false, prune: string[] = [], imageRef = '', proxyListen: string | null = null) => {
         await writeFile(join(base, 'events'), '');
-        const payload = { ...input, root, release, mode, fault, rollback, prune, config: { ...config, imageRef },
+        const payload = { ...input, root, release, mode, fault, rollback, prune, proxyListen, config: { ...config, imageRef },
           site: nginxSite({ ...input, releaseId: release }) };
         const output = execFileSync('python3', ['-I', '-c', containerProgram + nginxProxy.program + doubles + deployMain,
           Buffer.from(JSON.stringify(payload)).toString('base64')], { input: rollback ? '' : archive, encoding: 'utf8' });
@@ -104,9 +118,12 @@ describe.each(['container', 'compose'])('%s 候选版本切换', mode => {
       expect(first.events.indexOf('probe /health')).toBeLessThan(first.events.indexOf('nginx -p'));
       const original = await readFile(site, 'utf8');
       expect(original).toContain('127.0.0.1:49501');
-      for (const fault of ['health', '-t', 'reload']) {
+      expect(original).toContain('listen 80 default_server;');
+      expect(first.events).toContain('probe /.__forgekit_release 127.0.0.1 80');
+      expect(first.events).toContain(`/www/server/nginx/sbin/nginx -p ${base}/.forgekit-nginx/ -c nginx.conf -s reload`);
+      for (const fault of ['health', '-t', 'reload', 'version']) {
         await rm(join(base, 'rejected'), { force: true });
-        const failed = await execute(b, fault);
+        const failed = await execute(b, fault, false, [], '', '127.0.0.1:18090');
         expect(failed.output).toBe(fault === 'health' ? 'FK_ERROR:deploy_health_failed' : 'FK_ERROR:deploy_proxy_failed');
         expect(await readFile(site, 'utf8')).toEqual(original);
         expect(await readlink(join(root, 'current'))).toBe('releases/' + a);
@@ -117,16 +134,25 @@ describe.each(['container', 'compose'])('%s 候选版本切换', mode => {
         }
         expect(failed.events).toContain(mode === 'container' ? 'docker rm -f' : 'down --rmi');
       }
+      await mkdir(join(base, '.forgekit-caddy'));
+      await writeFile(join(base, '.forgekit-caddy/settings.json'), '{}');
       const success = await execute(b);
+      expect(await readFile(site, 'utf8')).toContain('listen 127.0.0.1:8080 default_server;');
+      expect(success.events).toContain('probe /.__forgekit_release 127.0.0.1 8080');
       expect(success.output).toBe('FK_DEPLOYED');
       expect(success.events.indexOf('stop -t')).toBeGreaterThan(success.events.indexOf('-s reload'));
-      const rollback = await execute(a, '', true);
+      const rollback = await execute(a, '', true, [], '', '[::]:18090');
+      expect(await readFile(site, 'utf8')).toContain('listen [::]:18090 default_server;');
+      expect(rollback.events).toContain('probe /.__forgekit_release ::1 18090');
       expect(rollback.output).toBe('FK_DEPLOYED');
       expect(rollback.events).not.toContain('build');
       expect(await readlink(join(root, 'current'))).toBe('releases/' + a);
       expect((await execute(a, '', true)).events).toContain('start');
       const c = randomUUID(), ref = mode === 'container' ? 'registry.example.org/app:2' : '';
-      const third = await execute(c, '', false, [b], ref);
+      const third = await execute(c, '', false, [b], ref, '127.0.0.2:18091');
+      expect(await readFile(site, 'utf8')).toContain('listen 127.0.0.2:18091 default_server;');
+      expect(third.events).toContain('probe /.__forgekit_release 127.0.0.2 18091');
+      expect(third.events).toContain('probe /health 127.0.0.1 49501');
       expect(third.output).toBe('FK_DEPLOYED');
       if (ref) {
         expect(third.events).toContain('docker pull ' + ref);

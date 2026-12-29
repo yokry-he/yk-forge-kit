@@ -1,4 +1,4 @@
-import { deploySettings } from './deploy-config';
+import { deploySettings, ProxyListenFieldSchema } from './deploy-config';
 import { TemplateSourceSnapshotSchema } from './template-variables';
 import { z } from 'zod';
 import { BuildDiagnosisSchema } from './build-diagnosis';
@@ -89,6 +89,7 @@ export const DeployTargetSchema = z.strictObject({
   host: z.string().min(1).max(255).nullable(), port: z.number().int().min(1).max(65535).nullable(),
   username: z.string().min(1).max(150).nullable(), createdBy: id, createdAt: time, updatedAt: time,
   hostKey: z.string().nullable().default(null), basePath: z.string().nullable().default(null), retention: z.number().int().min(1).max(50).default(5),
+  proxyListen: ProxyListenFieldSchema,
   currentReleaseId: id.nullable().default(null), disabledAt: time.nullable().default(null),
 });
 export type DeployTarget = z.infer<typeof DeployTargetSchema>;
