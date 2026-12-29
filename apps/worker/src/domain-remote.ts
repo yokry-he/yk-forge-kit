@@ -59,7 +59,7 @@ def config(entries, http_port, https_port):
         if entry.get('serving'):
             # 动态 release 保存私有源码，绝不允许 file_server 读取。固定目标名在首次绑定时也能路由。
             if entry.get('upstreamHost'):
-                handler = {'handler': 'reverse_proxy', 'upstreams': [{'dial': '127.0.0.1:8080'}],
+                handler = {'handler': 'reverse_proxy', 'upstreams': [{'dial': entry.get('upstreamDial') or '127.0.0.1:8080'}],
                     'headers': {'request': {'set': {'Host': [entry['upstreamHost']], 'X-Forwarded-Host': [name]}}}}
             else:
                 handler = {'handler': 'file_server', 'root': entry['siteRoot'], 'hide': ['.forgekit-complete']}
@@ -149,7 +149,8 @@ try:
                 if (not p.get('upstreamHost') and not (site / 'index.html').is_file()) or not (site / '.forgekit-complete').is_file(): raise RuntimeError('domain_release_missing')
                 # Retrying an already-serving record leaves the previous route serving during certificate checks.
                 serving = entries.get(p['id'], {}).get('serving', False)
-                entries[p['id']] = {'hostname': p['hostname'], 'siteRoot': str(site), 'tlsMode': p['tlsMode'], 'serving': serving, 'upstreamHost': p.get('upstreamHost')}
+                entries[p['id']] = {'hostname': p['hostname'], 'siteRoot': str(site), 'tlsMode': p['tlsMode'], 'serving': serving, 'upstreamHost': p.get('upstreamHost'),
+                    'upstreamDial': p.get('upstreamDial')}
                 apply(config(entries, hp, sp))
                 deadline = time.monotonic() + 120
                 while True:

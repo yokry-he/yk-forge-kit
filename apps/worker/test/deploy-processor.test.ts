@@ -8,7 +8,7 @@ const now = new Date(), id = randomUUID();
 const row: DeploymentRow = { id, projectId: id, buildId: id, deployTargetId: id, environmentId: id, action: 'deploy', releaseId: id,
   status: 'pending', rollbackOf: null, triggeredBy: id, retained: false, errorMessage: null, startedAt: null, finishedAt: null, createdAt: now, updatedAt: now };
 function fixture() {
-  const jobs = { get: vi.fn().mockResolvedValue(row), target: vi.fn().mockResolvedValue({ id, projectId: id } satisfies Partial<DeployTargetRow>),
+  const jobs = { get: vi.fn().mockResolvedValue(row), target: vi.fn().mockResolvedValue({ id, projectId: id, proxyListen: null } satisfies Partial<DeployTargetRow>),
     retained: vi.fn().mockResolvedValue([]), transition: vi.fn().mockResolvedValue(undefined) } satisfies Pick<DeployRepository, 'get' | 'target' | 'retained' | 'transition'>;
   const builds = { get: vi.fn().mockResolvedValue({ projectId: id, status: 'succeeded', artifactKey: 'artifact', artifactSha256: 'a'.repeat(64) }) } satisfies Pick<BuildRepository, 'get'>;
   const logs = { append: vi.fn().mockResolvedValue(undefined) };
@@ -34,7 +34,7 @@ describe('deploy job orchestration', () => {
   it.each(['final log', 'success transition'])('can restore A after B switches but its %s fails', async failure => {
     const { processor, jobs, logs, deployer } = fixture();
     const releaseA = randomUUID();
-    const sqlTarget = { id, projectId: id, currentReleaseId: releaseA };
+    const sqlTarget = { id, projectId: id, proxyListen: null, currentReleaseId: releaseA };
     let remoteRelease = releaseA;
     jobs.target.mockResolvedValue(sqlTarget);
     jobs.retained.mockResolvedValue([{ ...row, id: releaseA, releaseId: releaseA, status: 'succeeded', retained: true }]);

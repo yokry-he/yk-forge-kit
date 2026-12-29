@@ -23,6 +23,7 @@ const now = new Date(), key = randomBytes(32);
 const privateKey = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
 const input = { name: '站点', host: 'example.com', port: 22, username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/forgekit', retention: 5 };
 const target: DeployTargetRow = { ...input, id: targetId, projectId, kind: 'ssh', encryptedPrivateKey: 'encrypted-secret', currentReleaseId: null,
+  mode: 'static', config: null, proxyListen: null, cloudProvider: null, cloudAccountId: null, cloudRegion: null, cloudInstanceId: null,
   disabledAt: null, createdBy: actorId, createdAt: now, updatedAt: now };
 const job: DeploymentRow = { id: randomUUID(), projectId, buildId, deployTargetId: targetId, environmentId: randomUUID(), status: 'pending', action: 'deploy',
   releaseId: randomUUID(), rollbackOf: null, triggeredBy: actorId, retained: false, errorMessage: null, startedAt: null, finishedAt: null, createdAt: now, updatedAt: now };
@@ -110,6 +111,37 @@ describe('B12 authorized deploy APIs', () => {
 });
 
 describe('V1 多栈部署', () => {
+  it('创建、读取和编辑代理监听地址，区分省略与显式清空', async () => {
+    const path = '/deploy-targets/' + targetId;
+    const mode = 'container', proxyListen = '127.0.0.1:18090';
+    const configured = { ...target, mode, proxyListen } as const;
+    getTarget.mockResolvedValueOnce(configured);
+    const created = await request('/deploy-targets', 'POST', { ...input, mode, privateKey, proxyListen });
+    expect(created.status).toBe(201);
+    expect(save.mock.calls[0]?.[3]).toMatchObject({ proxyListen });
+    expect(await created.json()).toMatchObject({ proxyListen });
+    listTargets.mockResolvedValueOnce([configured]);
+    expect(await (await request('/deploy-targets')).json()).toMatchObject([{ proxyListen }]);
+
+    for (const [patch, expected] of [[{}, proxyListen], [{ proxyListen: '[::1]:18091' }, '[::1]:18091'],
+      [{ proxyListen: '' }, null], [{ proxyListen: null }, null]] as const) {
+      getTarget.mockResolvedValueOnce({ ...configured, proxyListen: expected });
+      const response = await request(path, 'PATCH', { ...input, mode, ...patch });
+      expect(response.status).toBe(200);
+      const metadata = save.mock.calls.at(-1)?.[3];
+      if ('proxyListen' in patch) expect(metadata).toMatchObject({ proxyListen: expected });
+      else expect(metadata).not.toHaveProperty('proxyListen');
+      expect(await response.json()).toMatchObject({ proxyListen: expected });
+    }
+  });
+  it('拒绝非法监听地址及只读成员的修改，均不写入仓库', async () => {
+    const path = '/deploy-targets/' + targetId;
+    const body = { ...input, mode: 'container', proxyListen: '127.0.0.1:18090; include bad' };
+    expect((await request('/deploy-targets', 'POST', { ...body, privateKey })).status).toBe(400);
+    expect((await request(path, 'PATCH', body)).status).toBe(400);
+    expect((await request(path, 'PATCH', { ...body, proxyListen: '127.0.0.1:18090' }, 'viewer')).status).toBe(403);
+    expect(save).not.toHaveBeenCalled();
+  });
   it('校验模式与配置，目标响应只返回公开配置', async () => {
     const path = '/deploy-targets/' + targetId;
     for (const value of [{ mode: 'shell' }, { mode: 'compose', config: { composeFile: '../../etc/passwd' } },

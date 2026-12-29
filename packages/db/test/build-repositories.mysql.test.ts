@@ -224,7 +224,7 @@ describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B07 MySQL reposito
       const { encryptedPrivateKey, cloudProvider, cloudAccountId, cloudRegion, cloudInstanceId, ...publicHost } = host!;
       expect([cloudProvider, cloudAccountId, cloudRegion, cloudInstanceId]).toEqual([null, null, null, null]);
       expect(encryptedPrivateKey).toBeNull();
-      expect(DeployTargetSchema.parse(wire(publicHost)).host).toBeNull();
+      expect(DeployTargetSchema.parse(wire(publicHost))).toMatchObject({ host: null, proxyListen: null });
       expect(DeployTargetSchema.safeParse(wire(host)).success).toBe(false);
       await expect(client.db.insert(environments).values({ ...environment, id: randomUUID() })).rejects.toThrow();
       const deployment = { id: randomUUID(), projectId, buildId: running.id, environmentId: environment!.id, deployTargetId: target.id };

@@ -32,16 +32,18 @@ it('识别和应用只提交构建标识，准备环境仅提交确认凭证与�
       reasons: ['framework_vue'], files: { dockerfile: null, compose: null, staticDir: 'dist' } },
     preview: { mode: 'static', files: [], config: {} },
   };
-  const target = { id, projectId: id, kind: 'ssh', name: '测试主机', host: 'example.com', port: 22,
+  const target = { id, projectId: id, kind: 'ssh', proxyListen: null, name: '测试主机', host: 'example.com', port: 22,
     username: 'deploy', createdBy: id, createdAt: now, updatedAt: now };
-  const plan = { distro: 'ubuntu', mirror: 'ustc', requiresSudo: true, steps: [], planToken: id };
+  const plan = { distro: 'ubuntu', mirror: 'ustc', requiresSudo: true, steps: [], planToken: id,
+    coexistence: { port80InUse: true, nginxKind: 'system', port80Owner: 'caddy', suggestedProxyListen: '[::1]:18090',
+      reverseProxySnippet: 'proxy_pass http://[::1]:18090;' } };
   const job = { id, projectId: id, deployTargetId: id, status: 'pending', createdAt: now, startedAt: null, finishedAt: null };
   const fetch = vi.fn();
   for (const data of [analysis, target, plan, job, job, []]) fetch.mockResolvedValueOnce({ ok: true, json: async () => data });
   vi.stubGlobal('fetch', fetch);
   await analyzeDeploySource(id, id);
   await applyDeployRecommendation(id, id, id);
-  await planHostSetup(id, id, 'ustc');
+  await expect(planHostSetup(id, id, 'ustc')).resolves.toEqual(plan);
   await executeHostSetup(id, id, 'ustc', id);
   await getHostSetupJob(id, id);
   await listHostSetupLogs(id, id, 18);

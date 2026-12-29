@@ -25,7 +25,7 @@ describe('static SSH adapter preparation', () => {
       const store = new LocalFsArtifactStore(join(work, 'artifacts')), artifact = await store.put(id, source, signal);
       const now = new Date();
       const target: DeployTargetRow = { id, projectId: id, kind: 'ssh', name: 'test', host: 'example.com', port: 22, username: 'deploy',
-        hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5, disabledAt: null, currentReleaseId: null,
+        hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5, proxyListen: null, disabledAt: null, currentReleaseId: null,
         encryptedPrivateKey: encryptDeployKey(text, key, id, id), createdBy: id, createdAt: now, updatedAt: now };
       const job: DeploymentRow = { id, projectId: id, buildId: id, environmentId: id, deployTargetId: id, status: 'running', action: 'deploy',
         releaseId: id, rollbackOf: null, triggeredBy: id, retained: false, errorMessage: null, startedAt: now, finishedAt: null, createdAt: now, updatedAt: now };

@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, onBeforeUnmount, reactive, ref, watch } from 'vue';
+import { computed, onBeforeUnmount, reactive, ref, useId, watch } from 'vue';
 import { RouterLink, useRoute, useRouter } from 'vue-router';
 import { ElButton, ElInput, ElInputNumber, ElForm, ElFormItem, ElAlert } from 'element-plus';
 import 'element-plus/theme-chalk/el-button.css';
@@ -11,7 +11,7 @@ import 'element-plus/theme-chalk/el-alert.css';
 import 'element-plus/theme-chalk/el-tag.css';
 import 'element-plus/theme-chalk/el-popconfirm.css';
 import type { Deployment, DeployTarget, DeployMode, HostSetupPlanResponse } from '@forgekit/contracts';
-import { DeployConfigSchema, DeployTargetCreateSchema, DeployTargetUpdateSchema, deployIsActive } from '@forgekit/contracts';
+import { DeployConfigSchema, DeployTargetCreateSchema, DeployTargetUpdateSchema, ProxyListenFieldSchema, deployIsActive } from '@forgekit/contracts';
 import { useBuildProjectAccess } from '../composables/useBuildProjectAccess';
 import { listDeployTargets, saveDeployTarget, removeDeployTarget, listDeployments, getDeployment, rollbackDeployment } from '../api/deploys';
 import { ProjectApiError } from '../api/projects';
@@ -33,11 +33,13 @@ const loaded = ref(false);
 // 权限定时复核会短暂卸载目标行，仅在本页保留待审计划及任务 ID，不保留确认状态或日志。
 const setupPlans = ref<Record<string, HostSetupPlanResponse | undefined>>({});
 const setupJobs = ref<Record<string, string>>({});
-const defaults = () => ({ mode: 'static' as DeployMode, config: DeployConfigSchema.parse({}), name: '', host: '', port: 22, username: 'deploy', hostKey: '', basePath: '/srv/forgekit', retention: 5, privateKey: '' });
+const defaults = () => ({ mode: 'static' as DeployMode, config: DeployConfigSchema.parse({}), name: '', host: '', port: 22, username: 'deploy', hostKey: '', basePath: '/srv/forgekit', retention: 5, proxyListen: '', privateKey: '' });
 const form = reactive(defaults());
+const listenHintId = useId(), listenTouched = ref(false);
+const invalidListen = computed(() => listenTouched.value && !ProxyListenFieldSchema.safeParse(form.proxyListen).success);
 let disposed = false, requestVersion = 0;
 let generation = 0, refreshTimer: ReturnType<typeof setTimeout> | undefined;
-function clearForm() { Object.assign(form, defaults()); editing.value = null; formVisible.value = false; }
+function clearForm() { Object.assign(form, defaults()); listenTouched.value = false; editing.value = null; formVisible.value = false; }
 function clearData() { setupPlans.value = {}; setupJobs.value = {}; loaded.value = false; targets.value = []; jobs.value = []; selected.value = null; clearForm(); }
 async function failure(reason: unknown) {
   error.value = reason instanceof ProjectApiError ? reason.message : t('deploy.error');
@@ -61,7 +63,7 @@ async function refresh() {
 function edit(target?: DeployTarget) {
   clearForm(); editing.value = target?.id ?? null;
   if (target) Object.assign(form, { name: target.name, host: target.host ?? '', port: target.port ?? 22, username: target.username ?? '',
-    hostKey: target.hostKey ?? '', basePath: target.basePath ?? '', retention: target.retention,
+    hostKey: target.hostKey ?? '', basePath: target.basePath ?? '', retention: target.retention, proxyListen: target.proxyListen ?? '',
     mode: target.mode ?? 'static', config: DeployConfigSchema.parse(target.config ?? {}) });
   formVisible.value = true;
 }
@@ -70,6 +72,8 @@ const immutableConnection = computed(() => !!editing.value && (!!targets.value.f
 async function save() {
   if (!project.value || !canRun.value || busy.value) return;
   error.value = '';
+  listenTouched.value = true;
+  if (invalidListen.value) return;
   // 模式切换保留本地草稿，只提交当前模式可见的选项。
   const { imageRef, composeFile, service, frontendService, frontendPort, ...shared } = form.config;
   const config = form.mode === 'static' ? null : form.mode === 'container' ? { ...shared, imageRef }
@@ -136,6 +140,12 @@ onBeforeUnmount(() => { disposed = true; ++generation; clearTimeout(refreshTimer
           <ElFormItem :label="t('deploy.pin')"><ElInput v-model="form.hostKey" :aria-label="t('cloud.hostKey')" type="textarea" :disabled="busy" /></ElFormItem>
           <ElFormItem :label="t('cloud.basePath')"><ElInput v-model="form.basePath" :aria-label="t('cloud.basePath')" :disabled="busy || immutableConnection" /></ElFormItem>
           <p v-if="immutableConnection" class="deploy-note">{{ t('deploy.immutable') }}</p>
+          <ElFormItem :label="t('deploy.proxyListen')">
+            <ElInput v-model="form.proxyListen" :aria-label="t('deploy.proxyListen')" :aria-describedby="listenHintId"
+              :aria-invalid="invalidListen" :disabled="busy" placeholder="127.0.0.1:18090" @blur="listenTouched = true" />
+            <span v-if="invalidListen" :id="listenHintId" class="deploy-error" role="alert">{{ t('deploy.invalidProxyListen') }}</span>
+            <span v-else :id="listenHintId" class="deploy-note">{{ t('deploy.proxyListenHint') }}</span>
+          </ElFormItem>
           <ElFormItem :label="t('cloud.retention')"><ElInputNumber v-model="form.retention" :aria-label="t('cloud.retention')" :min="1" :max="50" :disabled="busy" /></ElFormItem>
           <ElFormItem :label="t(editing ? 'deploy.keepKey' : 'cloud.privateKey')">
             <ElInput v-model="form.privateKey" :aria-label="t('deploy.key')" type="textarea" :rows="4" autocomplete="off" :disabled="busy" />

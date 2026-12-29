@@ -10,7 +10,7 @@ function fixture() {
   const plan = planHostSetup({ distro: 'debian', codename: 'bookworm' });
   const payload = { jobId, mirror: 'none', planHash: hostSetupPlanHash(plan) };
   const get = vi.fn().mockResolvedValue({ projectId, deployTargetId: targetId, status: 'pending' });
-  const target = vi.fn().mockResolvedValue({ id: targetId, projectId, updatedAt, mode: 'static' });
+  const target = vi.fn().mockResolvedValue({ id: targetId, projectId, updatedAt, mode: 'static', proxyListen: null });
   const transition = vi.fn(), append = vi.fn(), execute = vi.fn();
   const preflight = vi.fn().mockResolvedValue({ ok: true, errors: [] });
   const host = { plan: vi.fn().mockResolvedValue(plan), execute };

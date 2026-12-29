@@ -14,7 +14,27 @@ const plan = defineModel<HostSetupPlanResponse>('plan');
 const submitting = defineModel<boolean>('submitting', { required: true });
 const disclosureId = useId();
 const expandedSteps = ref(new Set<string>());
-watch(plan, () => expandedSteps.value.clear());
+const coexistence = computed(() => plan.value?.coexistence);
+const portOwner = computed(() => {
+  const key = 'setup.owner.' + coexistence.value?.port80Owner;
+  const owner = t(key);
+  return owner === key ? t('setup.owner.unknown') : owner;
+});
+const copyState = ref<'idle' | 'pending' | 'copied' | 'failed'>('idle');
+watch(plan, () => { expandedSteps.value.clear(); copyState.value = 'idle'; });
+
+async function copySnippet() {
+  const current = plan.value;
+  const snippet = current?.coexistence?.reverseProxySnippet;
+  if (!snippet || copyState.value === 'pending') return;
+  copyState.value = 'pending';
+  try {
+    await navigator.clipboard.writeText(snippet);
+    if (current === plan.value) copyState.value = 'copied';
+  } catch {
+    if (current === plan.value) copyState.value = 'failed';
+  }
+}
 
 function toggleStep(id: string) {
   if (expandedSteps.value.has(id)) expandedSteps.value.delete(id);
@@ -108,6 +128,24 @@ watch(jobId, id => void poll(id), { immediate: true });
     </div>
     <div v-if="pending === 'plan' || pending === 'execute'" role="status" class="deploy-note">{{ t('setup.loading.' + pending) }}</div>
     <template v-if="plan">
+      <aside v-if="coexistence?.port80InUse" class="setup-coexistence">
+        <strong role="status">{{ t('setup.portInUse', { owner: portOwner }) }}</strong>
+        <div v-if="coexistence.suggestedProxyListen">
+          {{ t(target.proxyListen === coexistence.suggestedProxyListen ? 'deploy.listen' : 'setup.suggestListen') }}
+          · <code>{{ coexistence.suggestedProxyListen }}</code>
+        </div>
+        <div class="deploy-note">{{ t('setup.coexistHint') }}</div>
+        <template v-if="coexistence.reverseProxySnippet">
+          <div class="deploy-toolbar setup-snippet-header">
+            <strong>{{ t('setup.snippet') }}</strong>
+            <ElButton class="deploy-button" :loading="copyState === 'pending'" @click="copySnippet">
+              <span aria-live="polite">{{ t(copyState === 'copied' ? 'setup.copied' : 'setup.copy') }}</span>
+            </ElButton>
+          </div>
+          <div v-if="copyState === 'failed'" class="deploy-error" role="alert">{{ t('setup.copyError') }}</div>
+          <pre class="deploy-preview setup-command" tabindex="0" :aria-label="t('setup.snippet')">{{ coexistence.reverseProxySnippet }}</pre>
+        </template>
+      </aside>
       <strong>{{ t('setup.commands') }} · {{ plan.distro }}</strong>
       <ol v-if="plan.steps.length" class="setup-commands">
         <li v-for="step in plan.steps" :key="step.id" class="setup-step">
@@ -165,6 +203,12 @@ watch(jobId, id => void poll(id), { immediate: true });
   display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; padding: 1rem;
   border: 1px solid var(--border-subtle); border-radius: var(--radius); font-size: .875rem;
 }
+.setup-coexistence {
+  display: grid; grid-template-columns: minmax(0, 1fr); gap: .625rem; padding: .875rem;
+  background: color-mix(in srgb, var(--primary) 6%, var(--bg-surface));
+  border: 1px solid color-mix(in srgb, var(--primary) 25%, var(--border-subtle)); border-radius: var(--radius);
+}
+.setup-snippet-header { justify-content: space-between; }
 .setup-commands { display: grid; gap: .875rem; margin: 0; padding-left: 1.5rem; grid-template-columns: minmax(0, 1fr); }
 .setup-step { min-width: 0; font-size: .8125rem; line-height: 1.7; }
 .setup-summary {

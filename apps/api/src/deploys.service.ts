@@ -196,7 +196,8 @@ export function serializeTarget(row: DeployTargetRow) {
   // Explicit allowlist: never spread a secret-bearing row into API output.
   return DeployTargetSchema.parse({ id: row.id, projectId: row.projectId, kind: row.kind, name: row.name,
     host: row.host, port: row.port, username: row.username, hostKey: row.hostKey, basePath: row.basePath,
-    mode: row.mode, config: row.config, retention: row.retention, currentReleaseId: row.currentReleaseId, disabledAt: row.disabledAt?.toISOString() ?? null,
+    mode: row.mode, config: row.config, retention: row.retention, proxyListen: row.proxyListen ?? null,
+    currentReleaseId: row.currentReleaseId, disabledAt: row.disabledAt?.toISOString() ?? null,
     createdBy: row.createdBy, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 }
 export function serializeDeployment(row: DeploymentRow) {

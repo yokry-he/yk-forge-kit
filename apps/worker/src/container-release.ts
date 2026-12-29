@@ -1,4 +1,4 @@
-import { BuildIdSchema, DeployConfigSchema, DeployModeSchema } from '@forgekit/contracts';
+import { BuildIdSchema, DeployConfigSchema, DeployModeSchema, ProxyListenFieldSchema } from '@forgekit/contracts';
 import { nginxProxy, type DeployProxy, type ProxySite } from './deploy-proxy';
 import { releaseRoot, shellQuote } from './ssh-release';
 import { SshDeployError } from './ssh-command';
@@ -19,6 +19,7 @@ interface Release extends ProxySite {
   mode: 'container' | 'compose';
   rollback: boolean;
   prune: string[];
+  proxyListen?: string | null;
 }
 export function containerCommand(input: Release, proxy: DeployProxy = nginxProxy) {
   const root = releaseRoot(input.basePath, input.projectId, input.targetId);
@@ -26,6 +27,7 @@ export function containerCommand(input: Release, proxy: DeployProxy = nginxProxy
     mode: DeployModeSchema.exclude(['static']).parse(input.mode), operation: BuildIdSchema.parse(input.operation),
     targetId: input.targetId, root, release: BuildIdSchema.parse(input.releaseId), rollback: input.rollback,
     prune: input.prune.map(id => BuildIdSchema.parse(id)), config: DeployConfigSchema.parse(input.config),
+    proxyListen: ProxyListenFieldSchema.parse(input.proxyListen) ?? null,
     site: proxy.render(input),
   };
   const data = Buffer.from(JSON.stringify(payload)).toString('base64');
@@ -82,8 +84,8 @@ def port(service, number):
     if not match or not 1 <= int(match[1]) <= 65535: raise RuntimeError('deploy_start_failed')
     return match[1]
 
-def probe(number, path, timeout, expected=None):
-    conn = http.client.HTTPConnection('127.0.0.1', int(number), timeout=timeout)
+def probe(host, number, path, timeout, expected=None):
+    conn = http.client.HTTPConnection(host, int(number), timeout=timeout)
     try:
         conn.request('GET', path, headers={'Host': 'fk-' + p['targetId'] + '.localhost', 'Connection': 'close'})
         response = conn.getresponse()
@@ -158,7 +160,7 @@ def deploy():
         frontend = port(cfg['frontendService'], cfg['frontendPort']) if cfg['frontendService'] else ''
         step = 'deploy_health_failed'
         for attempt in range(cfg['healthRetries']):
-            if probe(backend, cfg['healthPath'], cfg['healthTimeout']) and (not frontend or probe(frontend, '/', cfg['healthTimeout'])): break
+            if probe('127.0.0.1', backend, cfg['healthPath'], cfg['healthTimeout']) and (not frontend or probe('127.0.0.1', frontend, '/', cfg['healthTimeout'])): break
             if attempt + 1 < cfg['healthRetries']: time.sleep(1)
         else: raise RuntimeError(step)
         step = 'deploy_proxy_failed'

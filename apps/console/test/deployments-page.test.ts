@@ -26,7 +26,7 @@ vi.mock('../src/composables/useBuildProjectAccess', () => ({ useBuildProjectAcce
 }) }));
 vi.mock('../src/components/deploys/DeployLogViewer.vue', () => ({ default: { template: '<pre>历史部署日志</pre>', props: ['projectId', 'deploymentId'] } }));
 enableAutoUnmount(afterEach);
-const target = DeployTargetSchema.parse({ id, projectId: id, kind: 'ssh', name: '站点主机', host: 'example.com', port: 22, username: 'deploy',
+const target = DeployTargetSchema.parse({ id, projectId: id, kind: 'ssh', proxyListen: null, name: '站点主机', host: 'example.com', port: 22, username: 'deploy',
   hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 2, createdBy: id, createdAt: '2026-11-20T00:00:00Z', updatedAt: '2026-11-20T00:00:00Z' });
 const job = DeploymentSchema.parse({ id: jobId, projectId: id, buildId: id, environmentId: id, deployTargetId: id, status: 'succeeded',
   action: 'deploy', releaseId: jobId, retained: true, startedAt: null, finishedAt: null, createdAt: '2026-11-20T00:00:00Z', updatedAt: '2026-11-20T00:00:00Z' });
@@ -96,6 +96,36 @@ describe('Chinese deployment console', () => {
 });
 
 describe('多技术栈 SSH 发布', () => {
+  it('创建目标时校验代理监听地址，通过后保留 IPv6 方括号', async () => {
+    const wrapper = await render();
+    await button(wrapper, '添加目标').trigger('click');
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'container');
+    await wrapper.get('input[aria-label="名称"]').setValue('容器站点');
+    await wrapper.get('input[aria-label="主机 IPv4 或域名"]').setValue('example.com');
+    await wrapper.get('textarea[aria-label="主机公钥"]').setValue(target.hostKey!);
+    await wrapper.get('textarea[aria-label="SSH 私钥"]').setValue('-----BEGIN PRIVATE KEY-----fixture-----END PRIVATE KEY-----');
+    const input = wrapper.get('input[aria-label="代理监听地址（选填）"]');
+    expect(input.attributes('placeholder')).toBe('127.0.0.1:18090');
+    await input.setValue('localhost:18090;');
+    await wrapper.get('form').trigger('submit');
+    expect(saveDeployTarget).not.toHaveBeenCalled();
+    expect(wrapper.get('.deploy-error').text()).toContain('[IPv6]:端口');
+    await input.setValue('[::1]:18090');
+    await wrapper.get('form').trigger('submit'); await flushPromises();
+    expect(saveDeployTarget).toHaveBeenCalledWith(id, undefined, expect.objectContaining({ mode: 'container', proxyListen: '[::1]:18090' }));
+  });
+  it('在目标行及编辑表单回显监听地址，清空后显式提交 null', async () => {
+    const proxyListen = '127.0.0.1:18090';
+    vi.mocked(listDeployTargets).mockResolvedValue([{ ...target, mode: 'compose', proxyListen }]);
+    const wrapper = await render();
+    expect(wrapper.get('.deploy-target').text()).toContain('代理监听地址 · ' + proxyListen);
+    await button(wrapper, '编辑').trigger('click');
+    const input = wrapper.get<HTMLInputElement>('input[aria-label="代理监听地址（选填）"]');
+    expect(input.element.value).toBe(proxyListen);
+    await input.setValue('');
+    await wrapper.get('form').trigger('submit'); await flushPromises();
+    expect(saveDeployTarget).toHaveBeenCalledWith(id, id, expect.objectContaining({ mode: 'compose', proxyListen: null }));
+  });
   it('在导入的目标上使用主题下拉框选择模式，仅提交所选模式的配置', async () => {
     vi.mocked(listDeployments).mockResolvedValue([]);
     const wrapper = await render();
@@ -225,6 +255,38 @@ describe('技术栈推荐和主机准备', () => {
     wrapper.unmount(); access.role = 'viewer';
     const viewer = await render();
     for (const text of ['识别技术栈', '一键准备环境']) expect(viewer.text()).not.toContain(text);
+  });
+  it('端口被占用时提示共存，支持键盘查看、复制失败后重试及重新预览', async () => {
+    const snippet = 'location / {\n    proxy_pass http://127.0.0.1:18090;\n}\n';
+    const coexistence = { port80InUse: true, port80Owner: 'baota', nginxKind: 'baota' as const,
+      suggestedProxyListen: '127.0.0.1:18090', reverseProxySnippet: snippet };
+    vi.mocked(planHostSetup).mockResolvedValueOnce({ ...plan, steps: [...plan.steps], coexistence })
+      .mockResolvedValueOnce({ ...plan, steps: [...plan.steps], coexistence: { ...coexistence, port80InUse: false } });
+    const wrapper = await render();
+    await button(wrapper, '一键准备环境').trigger('click');
+    await button(wrapper, '预览安装计划').trigger('click'); await flushPromises();
+    const banner = wrapper.get('.setup-coexistence');
+    expect(banner.text()).toContain('宝塔 Nginx 正在使用 80 端口');
+    expect(banner.get('code').text()).toBe('127.0.0.1:18090');
+    const pre = banner.get('pre.setup-command');
+    expect(pre.attributes('tabindex')).toBe('0');
+    expect(pre.element.textContent).toBe(snippet);
+    const writeText = vi.fn().mockRejectedValueOnce(new Error('denied')).mockResolvedValueOnce(undefined);
+    vi.stubGlobal('navigator', { clipboard: { writeText } });
+    try {
+      await button(wrapper, '复制配置').trigger('click'); await flushPromises();
+      expect(banner.get('[role="alert"]').text()).toContain('手动');
+      await button(wrapper, '复制配置').trigger('click'); await flushPromises();
+      expect(writeText).toHaveBeenLastCalledWith(snippet);
+      expect(banner.text()).toContain('已复制');
+      expect(banner.find('[role="alert"]').exists()).toBe(false);
+    } finally { vi.unstubAllGlobals(); }
+    useI18n().setLocale('en'); await flushPromises();
+    expect(banner.text()).toContain('Port 80 is in use by BaoTa Nginx');
+    expect(banner.text()).toContain('Copied');
+    await button(wrapper, 'Preview setup plan').trigger('click'); await flushPromises();
+    expect(wrapper.find('.setup-coexistence').exists()).toBe(false);
+    expect(executeHostSetup).not.toHaveBeenCalled();
   });
   it('安装计划默认折叠命令，每个步骤独立展开和收起', async () => {
     vi.mocked(planHostSetup).mockResolvedValue({ ...plan, steps: [...plan.steps,

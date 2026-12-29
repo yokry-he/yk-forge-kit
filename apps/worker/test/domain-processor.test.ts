@@ -10,7 +10,7 @@ const domain: DomainRow = { id: domainId, projectId, deployTargetId: targetId, h
 const op: DomainOperationRow = { id: randomUUID(), projectId, deployTargetId: targetId, domainId, actorUserId: randomUUID(), action: 'verify', status: 'pending',
   errorCode: null, finishedAt: null, createdAt: now, updatedAt: now };
 const target: DeployTargetRow = { id: targetId, projectId, kind: 'ssh', name: 'host', host: '192.0.2.10', port: 22, username: 'deploy', basePath: '/srv/forgekit',
-  hostKey: 'ssh-ed25519 AAAA', encryptedPrivateKey: 'secret', currentReleaseId: randomUUID(), disabledAt: null, retention: 5, createdBy: op.actorUserId, createdAt: now, updatedAt: now };
+  hostKey: 'ssh-ed25519 AAAA', encryptedPrivateKey: 'secret', currentReleaseId: randomUUID(), disabledAt: null, retention: 5, proxyListen: null, createdBy: op.actorUserId, createdAt: now, updatedAt: now };
 const repo = { operation: vi.fn(), get: vi.fn(), start: vi.fn(), claim: vi.fn(), update: vi.fn(), finish: vi.fn() };
 const targets = { target: vi.fn() }, logs = { append: vi.fn() }, dns = { verify: vi.fn() }, host = { run: vi.fn() };
 let processor: DomainProcessor;

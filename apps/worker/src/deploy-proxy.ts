@@ -1,4 +1,5 @@
 import { BuildIdSchema, DeployConfigSchema, DomainNameSchema, type DeployConfig } from '@forgekit/contracts';
+import { nginxBinaryCandidates } from '@forgekit/stack-detect';
 import { releaseRoot } from './ssh-release';
 
 export interface ProxySite {
@@ -45,20 +46,46 @@ export function nginxSite(site: ProxySite) {
 export const nginxProxy: DeployProxy = {
   render: nginxSite,
   program: String.raw`
+def resolve_nginx():
+    # 优先命令路径，再回退服务端候选，最后解析符号链接到真实二进制。
+    n = shutil.which('nginx')
+    candidates = ([n] if n else []) + ${JSON.stringify(nginxBinaryCandidates)}
+    for candidate in candidates:
+        if os.path.isfile(candidate) and os.access(candidate, os.X_OK):
+            return os.path.realpath(candidate)
+    raise RuntimeError('deploy_proxy_failed')
+
+def parse_listen(listen):
+    # listen 已由契约校验；这里只解析探活的 host 与 port。
+    if listen.startswith('['):
+        host, _, port = listen[1:].partition(']:')
+    else:
+        host, _, port = listen.rpartition(':')
+    if host == '0.0.0.0': host = '127.0.0.1'
+    elif re.fullmatch('[0:]+', host): host = '::1'
+    return host, port
+
 def switch(backend, frontend):
     prefix = base / '.forgekit-nginx'
     site = prefix / 'sites' / (p['targetId'] + '.conf')
-    nginx = ['nginx', '-p', str(prefix) + '/', '-c', 'nginx.conf']
+    nginx_bin = resolve_nginx()
+    nginx = [nginx_bin, '-p', str(prefix) + '/', '-c', 'nginx.conf']
     # nginx -t 也会尝试绑定监听端口。只允许与当前系统二进制一致的授权副本参与校验。
     import filecmp
     verifier = '/usr/local/lib/forgekit/nginx-%d/nginx' % os.getuid()
     test = nginx + ['-t']
-    if os.access(verifier, os.X_OK) and filecmp.cmp('/usr/sbin/nginx', verifier, shallow=False):
+    if os.access(verifier, os.X_OK) and filecmp.cmp(nginx_bin, verifier, shallow=False):
         test[0] = verifier
     tls = (base / '.forgekit-caddy/settings.json').is_file()
-    port = 8080 if tls else 80
+    custom = p.get('proxyListen')
+    if custom:
+        listen = custom
+        probe_host, port = parse_listen(custom)
+    else:
+        listen = '127.0.0.1:8080' if tls else '80'
+        probe_host, port = ('127.0.0.1', '8080') if tls else ('127.0.0.1', '80')
     text = (p['site'].replace('@BACKEND@', backend).replace('@FRONTEND@', frontend)
-            .replace('@LISTEN@', '127.0.0.1:8080' if tls else '80')
+            .replace('@LISTEN@', listen)
             .replace('@HOST@', '$http_x_forwarded_host' if tls else '$host')
             .replace('@PROTO@', 'https' if tls else '$scheme'))
     def replace(content):
@@ -75,7 +102,7 @@ def switch(backend, frontend):
             run(test)
             run(nginx + ['-s', 'reload'])
             for attempt in range(30):
-                if probe(str(port), '/.__forgekit_release', 1, rid): break
+                if probe(probe_host, port, '/.__forgekit_release', 1, rid): break
                 time.sleep(0.1)
             else: raise RuntimeError('deploy_proxy_failed')
             link = root / ('.current-' + p['operation'])

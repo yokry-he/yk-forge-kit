@@ -11,7 +11,8 @@ export { detectStack } from './detect.js';
 export { generatePreview, GENERATED_SPA_NGINX_CONF } from './generate.js';
 export {
   shQuote, parseOsRelease, detectDistro, osReleaseCommand, parseOsReleaseOutput, planHostSetup, hostSetupStepCommand,
-  type OsRelease,
+  hostProbeCommand, parseHostProbeOutput, detectMimeTypesCandidates, detectLuaModule, buildReverseProxySnippet, resolveNginxShell, nginxBinaryCandidates,
+  type OsRelease, type HostProbe,
 } from './host-setup.js';
 
 /** API 只读预览和 Worker 私有目录使用相同的文件清单及生成规则。 */

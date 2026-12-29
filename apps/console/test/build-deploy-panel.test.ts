@@ -11,7 +11,7 @@ import { ProjectApiError } from '../src/api/projects';
 vi.mock('../src/api/deploys', () => ({ listDeployTargets: vi.fn(), triggerDeployment: vi.fn() }));
 enableAutoUnmount(afterEach);
 const id = '11111111-1111-4111-8111-111111111111';
-const target = DeployTargetSchema.parse({ id, projectId: id, kind: 'ssh', name: '站点主机', host: 'example.com', port: 22,
+const target = DeployTargetSchema.parse({ id, projectId: id, kind: 'ssh', proxyListen: null, name: '站点主机', host: 'example.com', port: 22,
   username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 2, createdBy: id,
   createdAt: '2026-11-20T00:00:00Z', updatedAt: '2026-11-20T00:00:00Z' });
 const deployment = DeploymentSchema.parse({ id, projectId: id, buildId: id, environmentId: id, deployTargetId: id,

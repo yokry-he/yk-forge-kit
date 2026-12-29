@@ -40,13 +40,43 @@ API 与 Worker 的 `FORGEKIT_ARTIFACT_DIR` 须指向同一批不可变制品，A
 
 ## 在新 LAVM 上一键准备环境
 
-1. 选择专用的 systemd Linux 主机，确保有可写基础目录，或使用新建的 `/srv/forgekit`。核对 80 端口未被其他服务占用。使用非 root 部署账号，仅在准备期间由管理员授权非交互 `sudo -n` 执行审阅过的安装命令。此操作会将账号加入 docker 组，[该权限相当于主机管理员](https://docs.docker.com/engine/install/linux-postinstall/)，仅允许可信成员管理目标。
-2. 在「主机预检」旁点击「一键准备环境」，选择 Docker CE 软件源。默认 `none` 使用官方源，也可选 `aliyun`、`tencent` 或 `ustc`。选择仅用于配置所需的软件仓库，不更改镜像拉取地址。计划阶段只通过固定公钥的 SSH 读取发行版信息，默认展示各步骤摘要。点击摘要或按 Enter、空格键可展开或收起该步骤的完整命令。
+1. 选择专用的 systemd Linux 主机，确保有可写基础目录，或使用新建的 `/srv/forgekit`。确认专用 Nginx 的监听端口可用。已有 Web 服务时，先按下文设置代理监听地址。使用非 root 部署账号，仅在准备期间由管理员授权非交互 `sudo -n` 执行审阅过的安装命令。此操作会将账号加入 docker 组，[该权限相当于主机管理员](https://docs.docker.com/engine/install/linux-postinstall/)，仅允许可信成员管理目标。
+2. 在「主机预检」旁点击「一键准备环境」，选择 Docker CE 软件源。默认 `none` 使用官方源，也可选 `aliyun`、`tencent` 或 `ustc`。选择仅用于配置所需的软件仓库，不更改镜像拉取地址。计划阶段通过固定公钥的 SSH 读取发行版信息、探测 Nginx 和 80 端口，仅展示共存提示与步骤摘要。点击摘要或按 Enter、空格键可展开或收起该步骤的完整命令。
 3. 核对主机、软件源和命令，勾选确认再执行。计划凭证与操作者、项目、目标版本和镜像选项绑定，5 分钟内仅能使用一次。Worker 重新探测并比对计划摘要，变化时须重新确认。只执行固定模板生成、参数经过校验和转义的命令，使用 `sudo -n -- sh -c`，不接收客户端脚本。
 4. [Ubuntu](https://docs.docker.com/engine/install/ubuntu/) 和 [Debian](https://docs.docker.com/engine/install/debian/) 使用 apt，CentOS、Rocky Linux、AlmaLinux、OpenCloudOS 和 Alibaba Cloud Linux（alinux）使用 dnf/yum 及兼容的 [Docker CE 仓库](https://docs.docker.com/engine/install/centos/)。缺失组件按需安装，已有组件不强制重装。启用 Docker 和专用 Nginx 服务。旧版系统、软件源不可达、包冲突或版本不足时，请手动处理后重新预检。
 5. 进度按序号增量读取，只保留步骤、结果和错误码，丢弃远端原始输出。安装结束后 Worker 重新连接，检查 Docker、Compose 和 Nginx，静态目标也做这次完整检查。无论成功或失败都应撤销临时 sudo 授权。失败、断线或超过 10 分钟时先核对远端进程、包管理器和服务状态，再重新查看计划并重试。不会自动卸载已安装的软件。
 
-仅停用本次新装的系统默认 Nginx，保留已有服务和站点配置。专用服务名为 `forgekit-nginx-<基础目录 SHA-256 前 32 位>.service`，以部署账号运行。需要低端口权限时，专用服务使用 CAP_NET_BIND_SERVICE，校验用的 nginx 副本位于 `/usr/local/lib/forgekit/nginx-<UID>/nginx`，由 root 管理并限制访问。升级系统 Nginx 后重新执行准备以同步校验副本，并安排重启专用服务。已有手动配置时请先核对进程和端口，避免重复启动。
+仅在找不到可用二进制时安装 Nginx。准备脚本不会停用、重启或重载系统或面板服务，也不会改写已有站点。发行版软件包可能自动启动默认服务，安装后请再次核对端口占用。专用服务名为 `forgekit-nginx-<基础目录 SHA-256 前 32 位>.service`，以部署账号运行。需要低端口权限时，专用服务使用 CAP_NET_BIND_SERVICE，校验用的 nginx 副本位于 `/usr/local/lib/forgekit/nginx-<UID>/nginx`，由 root 管理并限制访问。升级系统 Nginx 后重新执行准备以同步校验副本，并安排重启专用服务。已有手动配置时请先核对进程和端口，避免重复启动。
+
+## 与宝塔（BaoTa）、1Panel、OpenResty 或已有 Nginx 共存
+
+保留原入口负责公网域名和 TLS，专用 Nginx 只监听本机空闲端口。流量依次经过原入口、专用 Nginx 和应用容器。平台不会自动接管 80/443、修改面板站点或把建议地址写入目标。
+
+1. 预览准备计划。Worker 只读运行 `nginx -V` 和 `ss` 或 `netstat`，区分主机上的 Nginx 类型与实际监听 80 的进程。若能看到 Caddy 或 Apache 进程名，优先显示该进程。权限不足、容器端口映射或工具缺失时，归属可能不准确。探测失败仍可规划，没有提示也须核对端口。
+2. 新建或编辑部署目标，在「代理监听地址（选填）」中填写空闲地址，例如 `127.0.0.1:18090`。保存后重新预览并确认计划，完成准备和主机预检，再发布容器或 Compose 应用。静态发布不使用此字段。每个无绑定域名的默认站点应使用不同的监听地址。
+3. 由站点管理员在原入口配置转发。平台提供的 Nginx 示例仅供复制，请替换 `example.com`，已有站点只需相应的代理规则。不要在已由面板托管的同域名下重复创建 `server`。如果 1Panel 的代理运行在独立容器中，其回环地址指向容器自身，应先确认容器到宿主机的受限网络路径。平台不会进入面板容器安装软件。
+4. 在目标主机上用 `curl -H 'Host: app.example.com' http://127.0.0.1:18090/.__forgekit_release` 核对版本 UUID，再从公网域名验证应用。共存模式不需要对公网放行 18090。切换失败时核对原入口的上游、专用实例的站点文件和 current，避免把未确认的版本对外提供。
+
+### 宝塔反向代理示例
+
+假设站点为 `app.example.com`，宝塔 Nginx 与专用实例运行在同一宿主机网络。由管理员在该站点的反向代理设置中将目录 `/` 指向 `http://127.0.0.1:18090`，发送域名设为 `$host`。对应的 Nginx 规则如下，面板已生成规则时无需重复添加。
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:18090;
+    proxy_http_version 1.1;
+    proxy_set_header Host $host;
+    proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+    proxy_set_header X-Forwarded-Proto $scheme;
+}
+```
+
+### 监听地址与自动识别
+
+- `proxyListen` 接受 `IPv4:端口` 或 `[IPv6]:端口`，例如 `[::1]:18090`。端口为 1–65535，不接受主机名、协议、路径或 Nginx 指令。低于 1024 的端口可能需要绑定权限，选择 1024 及以上端口时跳过专用校验副本的 `setcap` 步骤。`0.0.0.0` 和 `[::]` 会监听所有对应地址，探活分别使用 `127.0.0.1` 和 `::1`。共存时优先使用回环地址。
+- 未配置时沿用 HTTP 80，启用平台托管的 Caddy 时默认使用 `127.0.0.1:8080`。变更随下一次动态发布或回滚生效。回滚复用历史应用配置，监听地址取目标当前值。恢复旧监听地址须先编辑目标，再发布或回滚，并同步核对原入口。
+- 主机准备、预检和发布优先查找 PATH 中的 `nginx`，再尝试系统路径、`/www/server/nginx/sbin/nginx`、`/usr/local/openresty/nginx/sbin/nginx` 等，解析符号链接。1Panel 仅在宿主机有可执行文件时可复用该二进制。校验和重载都指定 `-p <basePath>/.forgekit-nginx/ -c nginx.conf`，配置、站点、PID 和日志目录与面板分开。授权副本只有与当前二进制逐字节相同且可执行时才参与校验。
+- 首次生成专用配置时，从 `nginx -V` 的 `--conf-path` 所在目录和 `--prefix/conf` 查找 `mime.types`，再尝试系统、宝塔和 OpenResty 的常见路径，均缺失时写入基础类型映射。检测到 OpenResty 或 Lua 模块后，在编译前缀及常见 Lua 库目录中查找并补充 `lua_package_path`，保留默认搜索路径。已有专用配置不会被覆盖，升级后请由管理员复核其依赖路径。
 
 ## 主机与控制面
 
@@ -80,7 +110,7 @@ nginx -p "$prefix/" -c nginx.conf
 
 按发行版检查 mime.types 路径。由运维将该启动方式配置为随系统启动，确保 master 与 worker 均使用部署账号。直接 HTTP 模式需要该实例和 SSH 会话下执行校验的 nginx 进程都能绑定 80。仅对 master 授权可能导致首个站点的 nginx -t 报权限错误。初始空配置的预检无法证明 80 可用，建议在新主机首次启动前临时在 http 块中放入 `server { listen 80; return 404; }`，以部署账号校验，成功后移除该测试块。不要与其他服务抢占 80。每个目标一份 UUID 站点配置，发布时使用所有已验证且未撤销的域名。无绑定时使用 default_server，同一监听地址只允许一个默认站点。
 
-需要平台 HTTPS 时，**在动态发布之前**先按 B13 初始化同一基础目录下的 Caddy。发现 `.forgekit-caddy/settings.json` 后，Nginx 改为仅监听 127.0.0.1:8080，80/443 由 Caddy 管理。Caddy 使用目标专属主机名反代到 Nginx，动态版本的源码目录不会交给文件服务器。域名变更后重新发布或回滚可同步 Nginx 的 server_name。内网 8080 不对外开放。
+需要平台 HTTPS 时，**在动态发布之前**先按 B13 初始化同一基础目录下的 Caddy。发现 `.forgekit-caddy/settings.json` 后，Nginx 默认监听 `127.0.0.1:8080`，80/443 由 Caddy 管理。显式设置的 `proxyListen` 优先。Caddy 使用目标专属主机名反代到 Nginx，动态版本的源码目录不会交给文件服务器。域名变更后重新发布或回滚可同步 Nginx 的 server_name。不要对外开放内部端口。更改代理监听地址后，须重新发布并再次验证域名，才能让平台托管的 Caddy 更新上游。两步之间原地址可能不可用，请提前安排切换。
 
 ## 制品与参数
 
@@ -193,12 +223,12 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 | --- | --- | --- |
 | POST | `/deployments/analyze` | 提交 `{ "buildId": "…" }`，返回 detection 和 preview |
 | POST | `/deploy-targets/:targetId/apply-recommendation` | 提交 buildId，返回更新后的目标 |
-| POST | `/deploy-targets/:targetId/setup/plan` | 提交 `{ "mirror": "none" }`，返回发行版、提权要求、步骤及 planToken |
+| POST | `/deploy-targets/:targetId/setup/plan` | 提交 `{ "mirror": "none" }`，返回发行版、提权要求、步骤、planToken 和可选 coexistence 共存信息 |
 | POST | `/deploy-targets/:targetId/setup` | 提交相同 mirror、planToken 和 `confirmed: true`，202 返回任务 |
 | GET | `/host-setup-jobs/:jobId` | 任务状态、发行版、时间及错误码 |
 | GET | `/host-setup-jobs/:jobId/logs?seq=0&limit=500` | 返回大于 seq 的日志数组，单次上限 1000 |
-| GET / POST | `/deploy-targets` | 查询或创建，原 SSH 字段外增加 mode 与 config 对象 |
-| PATCH / DELETE | `/deploy-targets/:targetId` | 更新或停用，更新仍需完整 SSH 元数据，私钥可省略 |
+| GET / POST | `/deploy-targets` | 查询或创建，原 SSH 字段外支持 mode、config 和可选 proxyListen |
+| PATCH / DELETE | `/deploy-targets/:targetId` | 更新或停用，更新仍需完整 SSH 元数据，私钥可省略。省略 proxyListen 保留原值，传空串或 null 清除 |
 | POST | `/deploy-targets/:targetId/preflight` | 空对象，返回 ok 和 errors，队列超时返回 503 |
 | GET | `/deploy-targets/:targetId/releases` | 返回保留的原始成功部署，按创建时间倒序 |
 | GET / POST | `/deployments` | 最近 100 个任务，或以 buildId 和 deployTargetId 发起发布 |
@@ -233,3 +263,9 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 - `host_setup_log_chunks` 随任务级联删除。任务 UUID 与从 1 开始的无符号整数 seq 构成主键，在任务行锁内分配序号。stream 为 system、stdout 或 stderr，content 为文本，ts 默认记录当前时间。准备流程只持久化 system 进度。
 - 回退时停用新入口并排空准备、发布任务，保留两表即可回退至 V1-2。提前保存自定义目标配置。回退程序不会撤销主机上的软件、服务、docker 组成员或目录权限，需由管理员逐项核查。
 - ssh-deploy-integration 还构建生成的 Go 和 Node 镜像，并在 SSH DinD 主机通过容器模式发布 Node。Debian 容器测试覆盖探测、规划、Nginx 安装和重复执行，未覆盖真实 LAVM、各 RPM 系发行版的软件源、完整 Docker 安装及 systemd 重启。
+
+### V1-4 增量迁移
+
+`0024_deploy_target_proxy_listen` 在 `deploy_targets` 增加可空的 `proxy_listen varchar(64)`，保存每个目标的监听地址。默认 NULL 沿用原行为，无需回填。该列不参与唯一性、外键或级联，沿用按目标 ID 的查询和行锁，无新增索引。发布任务不另存此值。
+
+升级前备份并排空准备和部署任务，按上文执行迁移，再升级 API、Worker 和控制台。核对旧目标返回 `proxyListen: null`，新目标可保存、读取和清空地址。降级前排空任务，隔离依赖自定义地址的目标，保留新增列。旧 Worker 只使用默认端口，在确认入口、端口和回滚路径之前不要交给旧 Worker 发布。
