@@ -1,5 +1,5 @@
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, ref, watch } from 'vue';
+import { computed, nextTick, onBeforeUnmount, ref, useId, watch } from 'vue';
 import { ElButton, ElCheckbox, ElOption, ElSelect, ElTag } from 'element-plus';
 import { deployIsActive, HostSetupMirrorSchema, type HostSetupJob, type HostSetupPlanResponse, type HostSetupMirror, type DeployTarget } from '@forgekit/contracts';
 import { executeHostSetup, getHostSetupJob, listHostSetupLogs, planHostSetup } from '../../api/deploys';
@@ -12,6 +12,15 @@ const jobId = defineModel<string>('jobId', { required: true });
 const { t, locale } = useI18n();
 const plan = defineModel<HostSetupPlanResponse>('plan');
 const submitting = defineModel<boolean>('submitting', { required: true });
+const disclosureId = useId();
+const expandedSteps = ref(new Set<string>());
+watch(plan, () => expandedSteps.value.clear());
+
+function toggleStep(id: string) {
+  if (expandedSteps.value.has(id)) expandedSteps.value.delete(id);
+  else expandedSteps.value.add(id);
+}
+
 const mirror = ref<HostSetupMirror>(plan.value?.mirror ?? 'none');
 const job = ref<HostSetupJob>(), logs = ref(''), error = ref(''), confirmed = ref(false);
 const pending = ref<'plan' | 'execute' | 'poll'>();
@@ -102,8 +111,19 @@ watch(jobId, id => void poll(id), { immediate: true });
       <strong>{{ t('setup.commands') }} · {{ plan.distro }}</strong>
       <ol v-if="plan.steps.length" class="setup-commands">
         <li v-for="step in plan.steps" :key="step.id" class="setup-step">
-          {{ label(step.id, step.summary) }}
-          <pre class="deploy-preview" tabindex="0">{{ step.command }}</pre>
+          <ElButton text class="setup-summary" :aria-expanded="expandedSteps.has(step.id)"
+            :aria-controls="disclosureId + '-' + step.id" @click="toggleStep(step.id)">
+            <span class="setup-label">{{ label(step.id, step.summary) }}</span>
+            <span aria-hidden="true" class="setup-chevron"></span>
+          </ElButton>
+          <Transition name="setup-expand">
+            <div v-show="expandedSteps.has(step.id)" :id="disclosureId + '-' + step.id"
+              class="setup-body" :inert="!expandedSteps.has(step.id)">
+              <div class="setup-clip">
+                <pre class="deploy-preview" tabindex="0" :aria-label="label(step.id, step.summary)">{{ step.command }}</pre>
+              </div>
+            </div>
+          </Transition>
         </li>
       </ol>
       <div v-else class="deploy-note">{{ t('setup.empty') }}</div>
@@ -147,5 +167,24 @@ watch(jobId, id => void poll(id), { immediate: true });
 }
 .setup-commands { display: grid; gap: .875rem; margin: 0; padding-left: 1.5rem; grid-template-columns: minmax(0, 1fr); }
 .setup-step { font-size: .8125rem; line-height: 1.7; }
+.setup-summary {
+  justify-content: flex-start; width: 100%; height: auto; min-height: 2.5rem;
+  white-space: normal; text-align: left; color: var(--ink-primary);
+}
+.setup-label { line-height: 1.5; overflow-wrap: anywhere; }
+.setup-chevron {
+  flex: none; width: .5rem; height: .5rem; margin-left: .75rem; border: solid currentColor;
+  border-width: 0 1.5px 1.5px 0; transform: rotate(-45deg); transition: transform var(--dur-base) var(--ease-spring);
+}
+.setup-summary[aria-expanded="true"] .setup-chevron { transform: rotate(45deg); }
+.setup-body { display: grid; grid-template-rows: 1fr; grid-template-columns: minmax(0, 1fr); }
+.setup-clip { min-height: 0; overflow: hidden; }
+.setup-expand-enter-active, .setup-expand-leave-active {
+  transition: grid-template-rows var(--dur-base) var(--ease-spring), opacity var(--dur-fast) var(--ease-out);
+}
+.setup-expand-enter-from, .setup-expand-leave-to { grid-template-rows: 0fr; opacity: 0; }
+@media (prefers-reduced-motion: reduce) {
+  .setup-expand-enter-active, .setup-expand-leave-active, .setup-chevron { transition: none; }
+}
 .setup-check { white-space: normal; height: auto; }
 </style>

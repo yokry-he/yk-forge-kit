@@ -5,12 +5,12 @@ import type {
 } from '@forgekit/contracts';
 import { CloudAuthError, CloudNetworkError, CloudNotFoundError, CloudProviderError, CloudRateLimitError } from './errors.js';
 import { buildCanonicalQueryString, signJdcloudV2 } from './jdcloud-signer.js';
-import type { CloudProviderAdapter } from './types.js';
+import type { CloudFetch, CloudProviderAdapter, CloudProviderOptions, FetchResponse } from './types.js';
+import { ensurePorts } from './firewall.js';
 
 const SERVICE = 'lavm';
 const HOST = 'lavm.jdcloud-api.com';
 const ENDPOINT = `https://${HOST}`;
-const DEFAULT_SOURCE_CIDR = '0.0.0.0/0';
 const ACCESS_KEY_FIELD = 'accessKeyId';
 const SECRET_KEY_FIELD = 'secretAccessKey';
 
@@ -22,19 +22,9 @@ const REGIONS = [
   { id: 'cn-hongkong-1', name: '中国香港' },
 ];
 
-interface FetchResponse { ok: boolean; status: number; text(): Promise<string>; }
-export type CloudFetch = (url: string, init: {
-  method: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal;
-}) => Promise<FetchResponse>;
-
+export type { CloudFetch } from './types.js';
+export type JdcloudLavmOptions = CloudProviderOptions;
 const defaultFetch: CloudFetch = (url, init) => fetch(url, init);
-
-export interface JdcloudLavmOptions {
-  fetch?: CloudFetch;
-  now?: () => Date;
-  nonce?: () => string;
-  timeoutMs?: number;
-}
 
 type JsonObject = Record<string, unknown>;
 
@@ -135,19 +125,9 @@ export class JdcloudLavmAdapter implements CloudProviderAdapter {
   async ensureFirewallPorts(credentials: CloudCredentialValues, region: string, instanceId: string,
     ports: EnsureFirewallPort[]): Promise<EnsureFirewallPortsResponse> {
     const existing = await this.listFirewallRules(credentials, region, instanceId);
-    const created: CloudFirewallRule[] = [];
-    const alreadyPresent: CloudFirewallRule[] = [];
-    for (const port of ports) {
-      const providerPort = `${port.port}/${port.port}`;
-      const source = port.sourceAddress ?? DEFAULT_SOURCE_CIDR;
-      const match = existing.find((rule) => rule.protocol === port.protocol && rule.portRange === providerPort &&
-        (rule.sourceAddress ?? DEFAULT_SOURCE_CIDR) === source);
-      if (match) { alreadyPresent.push(match); continue; }
-      const rule = await this.createFirewallRule(credentials, region, instanceId, port.protocol, providerPort, source, port.remark);
-      created.push(rule);
-      existing.push(rule);
-    }
-    return { created, alreadyPresent };
+    return ensurePorts(existing, ports, (port, source) => this.createFirewallRule(
+      credentials, region, instanceId, port.protocol, `${port.port}/${port.port}`, source, port.remark,
+    ));
   }
 
   private async createFirewallRule(credentials: CloudCredentialValues, region: string, instanceId: string,

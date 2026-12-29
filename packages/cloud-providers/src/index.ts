@@ -1,9 +1,14 @@
-/** Pluggable cloud-provider layer: JD Cloud LAVM signer/adapter plus a metadata-only generic-SSH entry. */
 import { CloudProviderRegistry } from './registry.js';
-import { JdcloudLavmAdapter, type JdcloudLavmOptions } from './jdcloud-lavm.js';
+import { JdcloudLavmAdapter } from './jdcloud-lavm.js';
+import type { CloudProviderOptions } from './types.js';
+import { TencentLighthouseAdapter } from './tencent-lighthouse.js';
+import { AliyunSwasAdapter } from './aliyun-swas.js';
 import { GenericSshProvider } from './generic-ssh.js';
 
-export type { CloudProviderAdapter } from './types.js';
+export { TencentLighthouseAdapter, AliyunSwasAdapter };
+export { signTencentV3, type TencentCredentials, type TencentSignInput } from './tencent-signer.js';
+export { signAliyunV3, type AliyunCredentials, type AliyunSignInput } from './aliyun-signer.js';
+export type { CloudProviderAdapter, CloudProviderOptions } from './types.js';
 export { EMPTY_PROVIDER_CREDENTIALS } from './types.js';
 export * from './errors.js';
 export { maskCredentialValue } from './mask.js';
@@ -17,9 +22,11 @@ export {
 } from './jdcloud-signer.js';
 
 /** Assemble the process registry with production adapters; pass a mock fetch to override in tests. */
-export function createDefaultCloudProviderRegistry(options: JdcloudLavmOptions = {}): CloudProviderRegistry {
+export function createDefaultCloudProviderRegistry(options: CloudProviderOptions = {}): CloudProviderRegistry {
   const registry = new CloudProviderRegistry();
   registry.register(new JdcloudLavmAdapter(options));
+  registry.register(new TencentLighthouseAdapter(options));
+  registry.register(new AliyunSwasAdapter(options));
   registry.register(new GenericSshProvider());
   return registry;
 }

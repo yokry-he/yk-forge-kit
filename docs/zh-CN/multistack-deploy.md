@@ -1,4 +1,4 @@
-# V1-3 · 在 Linux 和京东云轻量云主机上发布应用
+# V1-4 · 在 Linux 和轻量云主机上发布应用
 
 三种模式共享项目的 SSH 目标、主机公钥固定、构建记录、生产环境变量、发布队列、日志和回滚入口。选择模式前先确认应用如何对外提供 HTTP 服务。
 
@@ -8,7 +8,7 @@
 | HTTP API、SSR 或前后端打包在一起 | `container` | 源码和已有或自动生成的 Dockerfile，或目标配置中的预构建镜像 | Nginx 将请求转到单个容器，可单独托管静态目录 |
 | 独立前端、后端及依赖 | `compose` | 已有或自动生成的 Compose 文件及各服务的构建上下文 | Nginx 按路径转发到应用服务和可选前端服务 |
 
-## 从京东云 LAVM 开始
+## 从京东云 LAVM、腾讯云 Lighthouse 或阿里云 SWAS 开始
 
 1. 按[云主机指南](cloud-providers.md)添加并校验账号，选择地域、加载实例，确认实例处于运行中。准备一台专用 Linux 主机和非 root 用户，例如 `deploy`。在实例控制台核对 SSH 公钥，把专用密钥的公钥写入该用户的 authorized_keys。选择「导入为目标」，填入 SSH 地址、端口、公钥、私钥和基础目录。普通 Linux 主机可直接「添加目标」。
 2. 在「防火墙规则」放行 TCP 80、443，同步检查操作系统防火墙。SSH 仅允许可信 Worker 出口访问。应用容器端口由 Docker 动态映射到回环地址，无需开放。放行 443 本身不会签发证书。
@@ -41,7 +41,7 @@ API 与 Worker 的 `FORGEKIT_ARTIFACT_DIR` 须指向同一批不可变制品，A
 ## 在新 LAVM 上一键准备环境
 
 1. 选择专用的 systemd Linux 主机，确保有可写基础目录，或使用新建的 `/srv/forgekit`。核对 80 端口未被其他服务占用。使用非 root 部署账号，仅在准备期间由管理员授权非交互 `sudo -n` 执行审阅过的安装命令。此操作会将账号加入 docker 组，[该权限相当于主机管理员](https://docs.docker.com/engine/install/linux-postinstall/)，仅允许可信成员管理目标。
-2. 在「主机预检」旁点击「一键准备环境」，选择 Docker CE 软件源。默认 `none` 使用官方源，也可选 `aliyun`、`tencent` 或 `ustc`。选择仅用于配置所需的软件仓库，不更改镜像拉取地址。计划阶段只通过固定公钥的 SSH 读取发行版信息，逐条展示即将运行的命令。
+2. 在「主机预检」旁点击「一键准备环境」，选择 Docker CE 软件源。默认 `none` 使用官方源，也可选 `aliyun`、`tencent` 或 `ustc`。选择仅用于配置所需的软件仓库，不更改镜像拉取地址。计划阶段只通过固定公钥的 SSH 读取发行版信息，默认展示各步骤摘要。点击摘要或按 Enter、空格键可展开或收起该步骤的完整命令。
 3. 核对主机、软件源和命令，勾选确认再执行。计划凭证与操作者、项目、目标版本和镜像选项绑定，5 分钟内仅能使用一次。Worker 重新探测并比对计划摘要，变化时须重新确认。只执行固定模板生成、参数经过校验和转义的命令，使用 `sudo -n -- sh -c`，不接收客户端脚本。
 4. [Ubuntu](https://docs.docker.com/engine/install/ubuntu/) 和 [Debian](https://docs.docker.com/engine/install/debian/) 使用 apt，CentOS、Rocky Linux、AlmaLinux、OpenCloudOS 和 Alibaba Cloud Linux（alinux）使用 dnf/yum 及兼容的 [Docker CE 仓库](https://docs.docker.com/engine/install/centos/)。缺失组件按需安装，已有组件不强制重装。启用 Docker 和专用 Nginx 服务。旧版系统、软件源不可达、包冲突或版本不足时，请手动处理后重新预检。
 5. 进度按序号增量读取，只保留步骤、结果和错误码，丢弃远端原始输出。安装结束后 Worker 重新连接，检查 Docker、Compose 和 Nginx，静态目标也做这次完整检查。无论成功或失败都应撤销临时 sudo 授权。失败、断线或超过 10 分钟时先核对远端进程、包管理器和服务状态，再重新查看计划并重试。不会自动卸载已安装的软件。

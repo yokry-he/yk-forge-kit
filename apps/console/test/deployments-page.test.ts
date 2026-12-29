@@ -30,7 +30,7 @@ const target = DeployTargetSchema.parse({ id, projectId: id, kind: 'ssh', name: 
   hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 2, createdBy: id, createdAt: '2026-11-20T00:00:00Z', updatedAt: '2026-11-20T00:00:00Z' });
 const job = DeploymentSchema.parse({ id: jobId, projectId: id, buildId: id, environmentId: id, deployTargetId: id, status: 'succeeded',
   action: 'deploy', releaseId: jobId, retained: true, startedAt: null, finishedAt: null, createdAt: '2026-11-20T00:00:00Z', updatedAt: '2026-11-20T00:00:00Z' });
-async function render(selected = '') {
+async function render(selected = '', attachTo?: HTMLElement) {
   const router = createRouter({ history: createMemoryHistory(), routes: [
     { path: '/projects/:slug/deployments/:deploymentId?', name: 'project-deployments', component: DeploymentsPage },
     { path: '/projects/:slug', name: 'project-detail', component: { template: '<div />' } },
@@ -38,7 +38,7 @@ async function render(selected = '') {
     { path: '/projects/:slug/domains/:operationId?', name: 'project-domains', component: { template: '<div />' } },
   ] });
   await router.push('/projects/site/deployments' + selected); await router.isReady();
-  const wrapper = mount(DeploymentsPage, { global: { plugins: [router], stubs: { ElPopconfirm: { template: '<span><slot name="reference" /><button class="confirm" @click="$emit(\'confirm\')">确认操作</button></span>' } } } });
+  const wrapper = mount(DeploymentsPage, { attachTo, global: { plugins: [router], stubs: { ElPopconfirm: { template: '<span><slot name="reference" /><button class="confirm" @click="$emit(\'confirm\')">确认操作</button></span>' } } } });
   await flushPromises(); return wrapper;
 }
 function button(wrapper: Awaited<ReturnType<typeof render>>, text: string) { return wrapper.findAll('button').find(button => button.text() === text)!; }
@@ -225,6 +225,29 @@ describe('技术栈推荐和主机准备', () => {
     wrapper.unmount(); access.role = 'viewer';
     const viewer = await render();
     for (const text of ['识别技术栈', '一键准备环境']) expect(viewer.text()).not.toContain(text);
+  });
+  it('安装计划默认折叠命令，每个步骤独立展开和收起', async () => {
+    vi.mocked(planHostSetup).mockResolvedValue({ ...plan, steps: [...plan.steps,
+      { id: 'docker_install', summary: '安装 Docker', command: 'apt-get install -y docker.io' }] });
+    // 挂到文档后，jsdom 才会在 v-show 变化时刷新可见性。
+    const wrapper = await render('', document.body);
+    await button(wrapper, '一键准备环境').trigger('click');
+    await button(wrapper, '预览安装计划').trigger('click'); await flushPromises();
+    const steps = wrapper.findAll('.setup-step');
+    expect(steps).toHaveLength(2);
+    for (const step of steps) {
+      expect(step.get('button').attributes('aria-expanded')).toBe('false');
+      expect(step.get('button').attributes('aria-controls')).toBe(step.get('.setup-body').attributes('id'));
+      expect(step.get('pre').isVisible()).toBe(false);
+    }
+    const toggle = button(wrapper, '安装 Nginx');
+    await toggle.trigger('click');
+    expect(toggle.attributes('aria-expanded')).toBe('true');
+    expect(steps[0]!.get('pre').isVisible()).toBe(true);
+    expect(steps[1]!.get('pre').isVisible()).toBe(false);
+    await toggle.trigger('click');
+    expect(steps[0]!.get('pre').isVisible()).toBe(false);
+    expect(executeHostSetup).not.toHaveBeenCalled();
   });
   it('更换镜像后必须重新预览和确认，按签发计划执行并补齐日志、重新预检', async () => {
     vi.mocked(planHostSetup).mockImplementation(async (_, __, mirror) => ({ ...plan, mirror, steps: [...plan.steps] }));

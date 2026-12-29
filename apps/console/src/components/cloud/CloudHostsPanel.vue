@@ -10,7 +10,7 @@ import 'element-plus/theme-chalk/el-select.css';
 import 'element-plus/theme-chalk/el-option.css';
 import 'element-plus/theme-chalk/el-popconfirm.css';
 import 'element-plus/theme-chalk/el-tag.css';
-import type { CloudAccount, CloudFirewallRule, CloudImportTarget, CloudInstance, CloudProviderMetadata } from '@forgekit/contracts';
+import type { CloudAccount, CloudAccountCreate, CloudFirewallRule, CloudImportTarget, CloudInstance, CloudProviderMetadata } from '@forgekit/contracts';
 import { CloudImportTargetSchema } from '@forgekit/contracts';
 import {
   createCloudAccount, ensureCloudFirewall, importCloudTarget, listCloudAccounts, listCloudFirewall, listCloudInstances,
@@ -26,6 +26,7 @@ const emit = defineEmits<{ imported: []; unauthorized: []; forbidden: [] }>();
 const { t } = useI18n();
 
 const providers = ref<CloudProviderMetadata[]>([]);
+const catalogState = ref<'loading' | 'loaded' | 'error'>('loading');
 const accounts = ref<CloudAccount[]>([]);
 const selectedAccountId = ref('');
 const region = ref('');
@@ -35,8 +36,8 @@ const loadingFirewall = ref(false);
 const firewall = ref<CloudFirewallRule[]>([]);
 const busy = ref(false);
 const error = ref('');
-const addVisible = ref(false);
-const accountForm = reactive({ name: '', accessKey: '', secretKey: '', defaultRegion: '' });
+const accountError = ref('');
+const accountForm = reactive<CloudAccountCreate>({ provider: '', name: '', credentials: {}, defaultRegion: '' });
 const importVisible = ref(false);
 const importing = ref<CloudInstance | null>(null);
 const importForm = reactive({ name: '', host: '', port: 22, username: 'deploy', hostKey: '', basePath: '/srv/forgekit', retention: 5, privateKey: '' });
@@ -45,9 +46,25 @@ const customPort = ref('');
 let generation = 0;
 
 const selectedAccount = computed(() => accounts.value.find((account) => account.id === selectedAccountId.value) ?? null);
-const selectedProvider = computed(() => providers.value.find((provider) => provider.id === selectedAccount.value?.provider) ?? null);
-const jdcloudProvider = computed(() => providers.value.find((provider) => provider.id === 'jdcloud-lavm') ?? null);
+const providerById = computed(() => new Map(providers.value.map(provider => [provider.id, provider])));
+const selectedProvider = computed(() => providerById.value.get(selectedAccount.value?.provider ?? ''));
+const discoverable = computed(() => providers.value.filter(provider => provider.supportsInstanceDiscovery && !provider.comingSoon));
+const formProvider = computed(() => discoverable.value.find(provider => provider.id === accountForm.provider));
 const regionOptions = computed(() => selectedProvider.value?.regions ?? []);
+
+function maskedIdentifier(account: CloudAccount) {
+  const field = providerById.value.get(account.provider)?.credentialFields.find(field => !field.secret);
+  return field ? account.maskedCredentials[field.key] : undefined;
+}
+
+function chooseProvider(id: string) {
+  accountError.value = '';
+  accountForm.provider = id;
+  // 不同厂商可能共用字段名，切换和关闭表单都必须清空原凭据。
+  accountForm.credentials = {};
+  accountForm.defaultRegion = formProvider.value?.regions[0]?.id ?? '';
+  if (!id) accountForm.name = '';
+}
 
 function statusLabel(status: string) {
   const key = 'cloud.state.' + status.trim().toLowerCase();
@@ -55,21 +72,26 @@ function statusLabel(status: string) {
   return label === key ? t('cloud.state.unknown') : label;
 }
 
-function failure(reason: unknown): void {
-  error.value = reason instanceof ProjectApiError ? reason.message : t('cloud.error');
+function failure(reason: unknown, destination = error): void {
+  destination.value = reason instanceof ProjectApiError ? reason.message : t('cloud.error');
   if (reason instanceof ProjectApiError && reason.status === 401) emit('unauthorized');
   if (reason instanceof ProjectApiError && [403, 404].includes(reason.status)) emit('forbidden');
 }
 
 async function refresh(): Promise<void> {
   const gen = generation;
+  catalogState.value = 'loading';
+  error.value = '';
   try {
     const [nextProviders, nextAccounts] = await Promise.all([listCloudProviders(props.projectId), listCloudAccounts(props.projectId)]);
     if (gen !== generation) return;
     providers.value = nextProviders.providers;
     accounts.value = nextAccounts;
-    if (selectedAccountId.value && !nextAccounts.some((account) => account.id === selectedAccountId.value)) selectedAccountId.value = '';
-  } catch (reason) { if (gen === generation) failure(reason); }
+    if (selectedAccountId.value && !selectedAccount.value) selectAccount('');
+    catalogState.value = 'loaded';
+  } catch (reason) {
+    if (gen === generation) { catalogState.value = 'error'; failure(reason); }
+  }
 }
 
 function selectAccount(id: string): void {
@@ -88,32 +110,37 @@ function resetInstances() {
 }
 
 async function saveAccount(): Promise<void> {
-  if (!props.canManage || busy.value) return;
-  error.value = '';
-  if (!accountForm.name.trim() || !accountForm.accessKey.trim() || !accountForm.secretKey.trim() || !accountForm.defaultRegion) {
-    error.value = t('cloud.accountError');
+  const provider = formProvider.value;
+  if (!props.canManage || busy.value || !provider) return;
+  accountError.value = '';
+  const credentials: Record<string, string> = {};
+  for (const field of provider.credentialFields) {
+    const value = accountForm.credentials[field.key]?.trim();
+    if (value) credentials[field.key] = value;
+  }
+  if (!accountForm.name.trim() || !accountForm.defaultRegion || provider.credentialFields.some(field => field.required && !credentials[field.key])) {
+    accountError.value = t('cloud.accountError');
     return;
   }
   const gen = generation; busy.value = true;
   try {
     const account = await createCloudAccount(props.projectId, {
-      provider: 'jdcloud-lavm', name: accountForm.name.trim(), defaultRegion: accountForm.defaultRegion,
-      credentials: { accessKeyId: accountForm.accessKey.trim(), secretAccessKey: accountForm.secretKey.trim() },
+      provider: provider.id, name: accountForm.name.trim(), defaultRegion: accountForm.defaultRegion, credentials,
     });
     if (gen !== generation) return;
-    accountForm.name = ''; accountForm.accessKey = ''; accountForm.secretKey = ''; accountForm.defaultRegion = '';
-    addVisible.value = false;
+    chooseProvider('');
     await refresh();
-    if (gen === generation) selectAccount(account.id);
-  } catch (reason) { if (gen === generation) failure(reason); }
+    if (gen === generation && accounts.value.some(item => item.id === account.id)) selectAccount(account.id);
+  } catch (reason) { if (gen === generation) failure(reason, accountError); }
   finally { if (gen === generation) busy.value = false; }
 }
 
-async function validateAccount(accountId: string): Promise<void> {
+async function validateAccount(account: CloudAccount): Promise<void> {
   if (!props.canManage || busy.value) return;
   const gen = generation; busy.value = true; error.value = '';
   try {
-    await validateCloudAccount(props.projectId, accountId, region.value || undefined);
+    const chosen = account.id === selectedAccountId.value ? region.value : account.defaultRegion;
+    await validateCloudAccount(props.projectId, account.id, chosen);
     if (gen === generation) showToast(t('cloud.validated'));
   } catch (reason) { if (gen === generation) failure(reason); }
   finally { if (gen === generation) busy.value = false; }
@@ -214,55 +241,69 @@ onBeforeUnmount(() => { ++generation; });
   <section class="panel cloud-panel" :aria-label="t('cloud.section')">
     <h2>{{ t('cloud.section') }}</h2>
     <p>{{ t('cloud.intro') }}</p>
-    <p v-if="error" role="alert">{{ error }}</p>
+    <div v-if="error" role="alert" class="deploy-error">{{ error }}</div>
+    <p v-if="catalogState === 'loading'" role="status">{{ t('cloud.loadingCatalog') }}</p>
+    <ElButton v-if="catalogState === 'error'" @click="refresh">{{ t('projects.retry') }}</ElButton>
 
-    <div class="cloud-providers">
+    <div v-if="catalogState === 'loaded'" class="cloud-providers">
       <h3>{{ t('cloud.providers') }}</h3>
+      <p v-if="!providers.length">{{ t('cloud.noProviders') }}</p>
       <article v-for="provider in providers" :key="provider.id" class="cloud-row" :data-provider="provider.id">
         <div class="cloud-description">
           <strong>{{ provider.name }}</strong>
           <small>{{ provider.description }}</small>
         </div>
         <ElTag v-if="provider.comingSoon" type="info">{{ t('cloud.comingSoon') }}</ElTag>
-        <ElTag v-else-if="provider.supportsInstanceDiscovery" type="success">LAVM</ElTag>
       </article>
-      <p class="cloud-coming"><strong>{{ t('cloud.roadmap') }}</strong> {{ t('cloud.roadmapNote') }}</p>
     </div>
 
-    <div class="cloud-accounts">
+    <div v-if="catalogState === 'loaded'" class="cloud-accounts">
       <h3>{{ t('cloud.accounts') }}</h3>
-      <ElButton v-if="canManage" :disabled="busy" @click="addVisible = true">{{ t('cloud.addAccount') }}</ElButton>
+      <ElButton v-if="canManage && discoverable.length" :disabled="busy || !!formProvider"
+        @click="chooseProvider(discoverable[0]!.id)">{{ t('cloud.addAccount') }}</ElButton>
       <p v-if="!accounts.length">{{ t('cloud.noCloud') }}</p>
       <div v-for="account in accounts" :key="account.id" class="cloud-row cloud-account" :class="{ 'is-selected': account.id === selectedAccountId }">
         <button type="button" class="cloud-select" :aria-pressed="account.id === selectedAccountId" :disabled="busy" @click="selectAccount(account.id)">
           <strong>{{ account.name }}</strong>
-          <small>{{ account.provider }} · {{ account.defaultRegion }} · <code>{{ account.maskedCredentials.accessKeyId }}</code></small>
+          <small>{{ providerById.get(account.provider)?.name ?? account.provider }} · {{ account.defaultRegion }}
+            <template v-if="maskedIdentifier(account)"> · <code>{{ maskedIdentifier(account) }}</code></template>
+          </small>
         </button>
         <div v-if="canManage" class="deploy-toolbar">
-          <ElButton class="deploy-button" :disabled="busy" @click="validateAccount(account.id)">{{ t('cloud.validate') }}</ElButton>
+          <ElButton class="deploy-button" :disabled="busy" @click="validateAccount(account)">{{ t('cloud.validate') }}</ElButton>
           <ElPopconfirm :title="t('cloud.deleteConfirm')" :confirm-button-text="t('cloud.delete')" :cancel-button-text="t('cloud.cancel')" @confirm="deleteAccount(account.id)">
             <template #reference><ElButton class="deploy-button" type="danger" plain :disabled="busy">{{ t('cloud.delete') }}</ElButton></template>
           </ElPopconfirm>
         </div>
       </div>
 
-      <div v-if="addVisible && canManage" class="cloud-form">
-        <label>{{ t('cloud.accountName') }}<ElInput v-model="accountForm.name" :aria-label="t('cloud.accountName')" :disabled="busy" /></label>
-        <label>{{ t('cloud.accessKey') }}<ElInput v-model="accountForm.accessKey" aria-label="Access Key" :disabled="busy" autocomplete="off" /></label>
-        <label>{{ t('cloud.secretKey') }}<ElInput v-model="accountForm.secretKey" aria-label="Secret Key" type="password" :disabled="busy" autocomplete="off" /></label>
-        <label>{{ t('cloud.defaultRegion') }}
-          <ElSelect v-model="accountForm.defaultRegion" :aria-label="t('cloud.defaultRegion')" :placeholder="t('cloud.region')" :disabled="busy">
-            <ElOption v-for="r in (jdcloudProvider?.regions ?? [])" :key="r.id" :label="`${r.id} · ${r.name}`" :value="r.id" />
+      <form v-if="formProvider && canManage" class="cloud-form" @submit.prevent="saveAccount">
+        <label class="cloud-field">{{ t('cloud.provider') }}
+          <ElSelect :model-value="accountForm.provider" :aria-label="t('cloud.provider')" :disabled="busy" @update:model-value="chooseProvider">
+            <ElOption v-for="provider in discoverable" :key="provider.id" :label="provider.name" :value="provider.id" />
           </ElSelect>
         </label>
+        <label class="cloud-field">{{ t('cloud.accountName') }}
+          <ElInput v-model="accountForm.name" :aria-label="t('cloud.accountName')" :disabled="busy" :maxlength="150" />
+        </label>
+        <label v-for="field in formProvider.credentialFields" :key="formProvider.id + ':' + field.key" class="cloud-field">{{ field.label }}
+          <ElInput v-model="accountForm.credentials[field.key]" :aria-label="field.label" :placeholder="field.placeholder"
+            :type="field.secret ? 'password' : 'text'" :disabled="busy" autocomplete="off" :maxlength="4096" />
+        </label>
+        <label class="cloud-field">{{ t('cloud.defaultRegion') }}
+          <ElSelect v-model="accountForm.defaultRegion" :aria-label="t('cloud.defaultRegion')" :placeholder="t('cloud.region')" :disabled="busy">
+            <ElOption v-for="r in formProvider.regions" :key="r.id" :label="`${r.id} · ${r.name}`" :value="r.id" />
+          </ElSelect>
+        </label>
+        <div v-if="accountError" role="alert" class="deploy-error">{{ accountError }}</div>
         <div class="deploy-toolbar">
-          <ElButton class="deploy-button" type="primary" :loading="busy" @click="saveAccount">{{ t('cloud.saveAccount') }}</ElButton>
-          <ElButton class="deploy-button" :disabled="busy" @click="addVisible = false">{{ t('cloud.cancel') }}</ElButton>
+          <ElButton class="deploy-button" type="primary" native-type="submit" :loading="busy">{{ t('cloud.saveAccount') }}</ElButton>
+          <ElButton class="deploy-button" :disabled="busy" @click="chooseProvider('')">{{ t('cloud.cancel') }}</ElButton>
         </div>
-      </div>
+      </form>
     </div>
 
-    <template v-if="selectedAccount && selectedProvider">
+    <template v-if="catalogState === 'loaded' && selectedAccount && selectedProvider">
       <div class="cloud-instances">
         <h3>{{ t('cloud.instances') }}</h3>
         <div class="cloud-toolbar">
@@ -297,7 +338,7 @@ onBeforeUnmount(() => { ++generation; });
                 <td class="deploy-cell deploy-cell--actions">
                   <div class="deploy-action-group">
                     <ElButton v-if="canManage" class="deploy-button" :disabled="busy" @click="openImport(instance)">{{ t('cloud.import') }}</ElButton>
-                    <ElButton class="deploy-button" :disabled="busy" @click="openFirewall(instance)">{{ t('cloud.firewall') }}</ElButton>
+                    <ElButton v-if="selectedProvider.supportsFirewallManagement" class="deploy-button" :disabled="busy" @click="openFirewall(instance)">{{ t('cloud.firewall') }}</ElButton>
                   </div>
                 </td>
               </tr>
@@ -311,7 +352,7 @@ onBeforeUnmount(() => { ++generation; });
         <div class="cloud-toolbar">
           <ElButton v-if="canManage" :disabled="busy" @click="openPorts([{ protocol: 'TCP', port: '80' }])">{{ t('cloud.open80') }}</ElButton>
           <ElButton v-if="canManage" :disabled="busy" @click="openPorts([{ protocol: 'TCP', port: '443', remark: 'https' }])">{{ t('cloud.open443') }}</ElButton>
-          <ElInput v-if="canManage" v-model="customPort" :aria-label="t('cloud.customPort')" :placeholder="t('cloud.customPort')" :disabled="busy" />
+          <ElInput v-if="canManage" class="cloud-port" v-model="customPort" :aria-label="t('cloud.customPort')" :placeholder="t('cloud.customPort')" :disabled="busy" />
           <ElButton v-if="canManage" :disabled="busy" @click="openCustomPort">{{ t('cloud.openCustom') }}</ElButton>
         </div>
         <p v-if="loadingFirewall" role="status">{{ t('cloud.loadingRules') }}</p>
@@ -325,7 +366,7 @@ onBeforeUnmount(() => { ++generation; });
               <th class="deploy-cell deploy-cell--head">{{ t('cloud.remark') }}</th>
             </tr></thead>
             <tbody>
-              <tr v-for="rule in firewall" :key="rule.ruleId">
+              <tr v-for="rule in firewall" :key="rule.ruleId + ':' + rule.protocol">
                 <td class="deploy-cell">{{ rule.protocol }}</td>
                 <td class="deploy-cell deploy-cell--number">{{ rule.portRange }}</td>
                 <td class="deploy-cell">{{ rule.sourceAddress || '—' }}</td>
@@ -355,7 +396,7 @@ onBeforeUnmount(() => { ++generation; });
 </template>
 
 <style scoped>
-.cloud-panel { --el-color-primary: var(--brand); }
+.cloud-panel { min-width: 0; }
 .cloud-panel h3 { margin: 1.5rem 0 .75rem; font-size: .875rem; }
 .cloud-row { display: flex; align-items: center; gap: .75rem; flex-wrap: wrap; border-top: 1px solid var(--line, var(--border-subtle)); padding: .8rem 0; }
 .cloud-description, .cloud-select { flex: 1 1 19rem; min-width: 0; overflow-wrap: anywhere; }
@@ -365,12 +406,11 @@ onBeforeUnmount(() => { ++generation; });
 .cloud-row code { font-family: var(--font-mono); font-size: .6875rem; }
 .cloud-select { text-align: left; border: 0; background: transparent; color: inherit; padding: 0; }
 .cloud-account.is-selected { background: var(--primary-soft); border-color: var(--primary-ring); }
-.cloud-form { display: grid; gap: .75rem; max-width: 560px; margin-top: .75rem; border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: .9rem; }
-.cloud-form label { font-size: .75rem; color: var(--ink-secondary); }
-.cloud-form :deep(.el-input), .cloud-form :deep(.el-select) { margin-top: .3rem; }
+.cloud-form { display: grid; grid-template-columns: minmax(0, 1fr); gap: .75rem; max-width: 560px; margin-top: .75rem; border: 1px solid var(--border-subtle); border-radius: var(--radius); padding: .9rem; }
+.cloud-field { display: grid; grid-template-columns: minmax(0, 1fr); gap: .3rem; font-size: .75rem; color: var(--ink-secondary); }
 .cloud-toolbar { display: flex; align-items: flex-end; gap: .75rem; flex-wrap: wrap; margin-bottom: .75rem; }
+.cloud-toolbar .cloud-port { width: min(100%, 10rem); }
 .cloud-region { display: grid; gap: .375rem; width: min(20rem, 100%); min-width: 0; font-size: .75rem; color: var(--ink-secondary); }
-.cloud-coming { margin-top: 1rem; font-size: .75rem; color: var(--ink-secondary); }
 :deep(.el-dialog) { --el-bg-color: var(--bg-surface); --el-text-color-primary: var(--ink-primary); --el-text-color-regular: var(--ink-secondary); }
 :deep(.el-dialog label) { display: block; margin: .9rem 0 .3rem; font-size: .75rem; color: var(--ink-secondary); }
 </style>
