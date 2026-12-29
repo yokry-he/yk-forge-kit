@@ -1,6 +1,6 @@
 {
   "name": "@forgekit/cloud-providers",
-  "description": "YKForgeKit 可插拔云厂商适配层（京东云轻量云主机 / 通用 SSH）",
+  "description": "YKForgeKit 可插拔云厂商适配层（京东云 LAVM / 腾讯云 Lighthouse / 阿里云 SWAS / 通用 SSH）",
   "version": "0.0.0",
   "license": "Apache-2.0",
   "private": true,

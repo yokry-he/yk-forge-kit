@@ -79,7 +79,7 @@ beforeEach(() => {
   removeAccount.mockResolvedValue(undefined); saveTarget.mockResolvedValue(undefined); getTarget.mockResolvedValue(target);
 });
 
-describe('V1-1 cloud host APIs', () => {
+describe('云主机 API', () => {
   it('authenticates, denies viewer/outsider writes and hides the catalog from anonymous users', async () => {
     for (const [path, method, body] of [['/cloud-accounts', 'POST', { provider: 'jdcloud-lavm', name: 'x', defaultRegion: 'cn-north-1', credentials }], [`/cloud-accounts/${accountId}/validate`, 'POST', {}], [`/cloud-accounts/${accountId}/instances/i-abc/import-target`, 'POST', confidential]] as const) {
       expect((await request(path, method, body, null)).status).toBe(401);
@@ -90,10 +90,10 @@ describe('V1-1 cloud host APIs', () => {
     await expect(app.get(CloudService).listAccounts(projectId, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
   });
 
-  it('publishes the provider catalog with JD Cloud LAVM and Generic SSH', async () => {
+  it('按注册顺序列出三个轻量云厂商和通用 SSH', async () => {
     const response = await request('/cloud-providers'); expect(response.status).toBe(200);
     const body = await response.json();
-    expect(body.providers.map((p: { id: string }) => p.id)).toEqual(['jdcloud-lavm', 'generic-ssh']);
+    expect(body.providers.map((p: { id: string }) => p.id)).toEqual(['jdcloud-lavm', 'tencent-lighthouse', 'aliyun-swas', 'generic-ssh']);
     expect(response.headers.get('cache-control')).toBe('no-store');
   });
 
@@ -107,6 +107,34 @@ describe('V1-1 cloud host APIs', () => {
     const body = JSON.parse(text);
     expect(body.maskedCredentials.accessKeyId).toBe('AKID****3456');
     expect(body.maskedCredentials.secretAccessKey).toBe('********');
+  });
+
+  it.each([
+    ['tencent-lighthouse', 'ap-shanghai', 'secretId', 'secretKey'],
+    ['aliyun-swas', 'cn-shanghai', 'accessKeyId', 'accessKeySecret'],
+  ])('根据 %s 的凭据元数据加密和掩码', async (provider, defaultRegion, idField, keyField) => {
+    const values = { [idField]: 'TESTidentifier1234', [keyField]: 'example-secret' };
+    const response = await request('/cloud-accounts', 'POST', { provider, name: '测试', defaultRegion, credentials: values });
+    expect(response.status).toBe(201);
+    expect((await response.json()).maskedCredentials).toEqual({ [idField]: 'TEST****1234', [keyField]: '********' });
+    const call = createAccount.mock.calls[0]!;
+    expect(decryptCloudAccount(call[3].encryptedCredentials, key, projectId, call[1]).toString()).toBe(JSON.stringify(values));
+  });
+
+  it('拒绝非发现型厂商、跨厂商地域和错误凭据字段，且不写入账号', async () => {
+    const input = { provider: 'tencent-lighthouse', name: '测试', defaultRegion: 'ap-shanghai',
+      credentials: { secretId: 'example-id', secretKey: 'example-secret' } };
+    for (const change of [{ provider: 'generic-ssh' }, { provider: 'unknown' }, { defaultRegion: 'cn-hangzhou' },
+      { credentials }, { credentials: { ...input.credentials, secretKey: '  ' } },
+      { credentials: { ...input.credentials, secretAccessKey: 'wrong-secret' } }]) {
+      const response = await request('/cloud-accounts', 'POST', { ...input, ...change });
+      expect(response.status).toBe(400);
+      expect(await response.text()).not.toContain('wrong-secret');
+    }
+    expect(createAccount).not.toHaveBeenCalled();
+    expect((await request(`/cloud-accounts/${accountId}/instances?region=ap-shanghai`)).status).toBe(400);
+    expect((await request(`/cloud-accounts/${accountId}/validate`, 'POST', { region: 'cn-hangzhou' })).status).toBe(400);
+    expect(audit).not.toHaveBeenCalled();
   });
 
   it('validates a stored account against the provider and audits the action', async () => {

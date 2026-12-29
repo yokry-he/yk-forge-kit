@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  CloudProviderRegistry, GenericSshProvider, JdcloudLavmAdapter, createDefaultCloudProviderRegistry,
+  AliyunSwasAdapter, TencentLighthouseAdapter, CloudProviderRegistry, GenericSshProvider, JdcloudLavmAdapter, createDefaultCloudProviderRegistry,
   maskCredentialValue, CloudUnsupportedError,
 } from '../src/index';
 
@@ -20,6 +20,11 @@ describe('CloudProviderRegistry', () => {
 
   it('resolves known providers and throws a typed unsupported error for unknown ids', () => {
     const registry = createDefaultCloudProviderRegistry();
+    const catalog = registry.catalog().providers;
+    expect(catalog.map(provider => provider.id)).toEqual(['jdcloud-lavm', 'tencent-lighthouse', 'aliyun-swas', 'generic-ssh']);
+    expect(catalog.map(provider => provider.regions.length)).toEqual([5, 16, 14, 0]);
+    expect(registry.get('tencent-lighthouse')).toBeInstanceOf(TencentLighthouseAdapter);
+    expect(registry.get('aliyun-swas')).toBeInstanceOf(AliyunSwasAdapter);
     expect(registry.get('jdcloud-lavm')).toBeInstanceOf(JdcloudLavmAdapter);
     expect(registry.get('generic-ssh')).toBeInstanceOf(GenericSshProvider);
     expect(() => registry.get('aliyun-sw-as')).toThrow(CloudUnsupportedError);

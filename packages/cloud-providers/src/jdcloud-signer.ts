@@ -1,4 +1,6 @@
-import { createHash, createHmac } from 'node:crypto';
+import { createHmac } from 'node:crypto';
+import { buildCanonicalQueryString, buildCanonicalRequest, hmacBuffer, sha256Hex } from './signing.js';
+export { buildCanonicalQueryString, buildCanonicalRequest, uriEncode as jdcloudUriEncode } from './signing.js';
 
 export const JDCLOUD_ALGORITHM = 'JDCLOUD2-HMAC-SHA256';
 export const JDCLOUD_TERMINATOR = 'jdcloud2_request';
@@ -28,27 +30,9 @@ export interface JdcloudSignedRequest {
   authorization: string;
 }
 
-function sha256Hex(value: string): string {
-  return createHash('sha256').update(value, 'utf8').digest('hex');
-}
-
-function hmacBuffer(key: string | Buffer, value: string): Buffer {
-  return createHmac('sha256', key).update(value, 'utf8').digest();
-}
-
 /** `YYYY-MM-DDTHH:mm:ssZ` -> `YYYYMMDDTHHmmssZ` (the x-jdcloud-date format). */
 export function formatJdcloudDate(date: Date): string {
   return date.toISOString().replace(/\.\d{3}Z$/, 'Z').replace(/[-:]/g, '');
-}
-
-/** AWS/JDCloud-compatible URI escaping: unreserved `A-Za-z0-9-_.~` stay, everything else is `%XX`. */
-export function jdcloudUriEncode(value: string): string {
-  return encodeURIComponent(value).replace(/[!'()*]/g, (ch) => `%${ch.charCodeAt(0).toString(16).toUpperCase()}`);
-}
-
-export function buildCanonicalQueryString(query: Record<string, string | undefined>): string {
-  const keys = Object.keys(query).filter((key) => query[key] !== undefined).sort();
-  return keys.map((key) => `${jdcloudUriEncode(key)}=${jdcloudUriEncode(query[key] ?? '')}`).join('&');
 }
 
 export function canonicalHeaderValue(value: string): string {
@@ -59,12 +43,6 @@ export function buildSignedHeaders(headers: Record<string, string>): { names: st
   const names = Object.keys(headers).map((name) => name.toLowerCase()).sort();
   const lines = names.map((name) => `${name}:${canonicalHeaderValue(headers[name] ?? '')}`).join('\n');
   return { names, lines };
-}
-
-export function buildCanonicalRequest(
-  method: string, path: string, query: string, headerLines: string, signedHeaders: string, payloadHash: string,
-): string {
-  return [method, path, query, headerLines, '', signedHeaders, payloadHash].join('\n');
 }
 
 export function buildCredentialScope(date: string, regionId: string, serviceName: string): string {

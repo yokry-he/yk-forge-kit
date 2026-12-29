@@ -83,6 +83,20 @@ describe('JdcloudLavmAdapter', () => {
     expect(JSON.parse(create.init.body ?? '{}')).toEqual({ instanceId: 'i-abc123', sourceAddress: '0.0.0.0/0', ruleProtocol: 'TCP', port: '443/443', remark: 'https' });
   });
 
+  it('放行时兼容单端口和已覆盖该端口的区间，并区分协议和来源', async () => {
+    const firewallRules = ['80', '443-443', '1024/1055'].map(port =>
+      ({ ruleId: 'fw-' + port, ruleProtocol: 'TCP', port, sourceAddress: '0.0.0.0/0' }));
+    const { api, calls } = adapter([{ body: { result: { firewallRules } } },
+      { body: { result: { firewallId: 'fw-udp' } } }, { body: { result: { firewallId: 'fw-source' } } }]);
+    const result = await api.ensureFirewallPorts(credentials, 'cn-north-1', 'i-abc123', [
+      { protocol: 'TCP', port: '80' }, { protocol: 'TCP', port: '443' }, { protocol: 'TCP', port: '1050' },
+      { protocol: 'UDP', port: '80' }, { protocol: 'TCP', port: '80', sourceAddress: '192.0.2.0/24' },
+    ]);
+    expect(result.alreadyPresent).toHaveLength(3);
+    expect(result.created.map(rule => rule.ruleId)).toEqual(['fw-udp', 'fw-source']);
+    expect(calls).toHaveLength(3);
+  });
+
   it('does not create duplicates for the same port within one ensure call', async () => {
     const { api, calls } = adapter([
       { body: { result: { firewallRules: [], totalCount: 0 } } },

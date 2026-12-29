@@ -21,3 +21,15 @@ export interface CloudProviderAdapter {
  * and `supportsFirewallManagement` as false and throw an unsupported error for discovery/firewall calls.
  */
 export const EMPTY_PROVIDER_CREDENTIALS: CloudCredentialValues = {};
+
+export interface FetchResponse { ok: boolean; status: number; text(): Promise<string>; }
+export type CloudFetch = (url: string, init: {
+  method: string; headers?: Record<string, string>; body?: string; signal?: AbortSignal;
+}) => Promise<FetchResponse>;
+
+export interface CloudProviderOptions {
+  fetch?: CloudFetch;
+  now?: () => Date;
+  nonce?: () => string;
+  timeoutMs?: number;
+}

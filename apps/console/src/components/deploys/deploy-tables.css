@@ -23,5 +23,6 @@
 .deploy-error { color: var(--danger-strong); font-size: .8125rem; overflow-wrap: anywhere; }
 @media (max-width: 560px) {
   .deploy-action-group { display: grid; gap: .5rem; justify-items: start; }
-  .deploy-action-group .deploy-button { margin: 0; }
+  /* 窄屏按钮分行时，仅由网格管理间距，抵消 Element Plus 相邻按钮的横向间距。 */
+  .deploy-action-group .deploy-button + .deploy-button { margin-left: 0; }
 }

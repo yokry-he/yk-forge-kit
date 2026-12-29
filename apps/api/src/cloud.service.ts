@@ -87,8 +87,18 @@ export class CloudService {
     });
   }
 
+  private requireRegion(metadata: CloudProviderMetadata, chosen: string): string {
+    if (!metadata.supportsInstanceDiscovery || metadata.comingSoon) {
+      throw new BadRequestException('该云厂商不支持添加云账号。');
+    }
+    if (!metadata.regions.some(item => item.id === chosen)) {
+      throw new BadRequestException('请从该云厂商支持的地域中选择。');
+    }
+    return chosen;
+  }
+
   private regionOf(account: CloudAccountRow, region?: string): string {
-    return region && region.length > 0 ? region : account.defaultRegion;
+    return this.requireRegion(this.requireProvider(account.provider), region ?? account.defaultRegion);
   }
 
   async providers(projectId: string, auth: ProjectAuthContext) {
@@ -105,8 +115,14 @@ export class CloudService {
   async createAccount(projectId: string, input: CloudAccountCreate, auth: ProjectAuthContext): Promise<CloudAccount> {
     const actor = await this.authorize(projectId, auth, true);
     const metadata = this.requireProvider(input.provider);
-    for (const field of metadata.credentialFields) {
-      if (field.required && !input.credentials[field.key]) throw new BadRequestException(`缺少必填凭据字段：${field.key}。`);
+    this.requireRegion(metadata, input.defaultRegion);
+    const { credentialFields } = metadata;
+    // 仅保存目录声明的字段，避免误存切换厂商前的凭据。
+    if (Object.keys(input.credentials).some(key => !credentialFields.some(field => field.key === key))) {
+      throw new BadRequestException('凭据字段与所选云厂商不匹配。');
+    }
+    for (const field of credentialFields) {
+      if (field.required && !input.credentials[field.key]?.trim()) throw new BadRequestException(`缺少必填凭据字段：${field.key}。`);
     }
     let key: Buffer | undefined;
     try {
@@ -137,8 +153,8 @@ export class CloudService {
   async validateAccount(projectId: string, accountId: string, region: string | undefined, auth: ProjectAuthContext): Promise<CloudValidateResponse> {
     const actor = await this.authorize(projectId, auth, true);
     const account = await this.fetchAccount(projectId, accountId);
-    const credentials = await this.decryptCredentials(account);
     const chosen = this.regionOf(account, region);
+    const credentials = await this.decryptCredentials(account);
     try {
       await this.registry.get(account.provider).validateCredentials(credentials, chosen);
     } catch (error) { throw cloudHttpError(error); }
@@ -149,8 +165,8 @@ export class CloudService {
   async listInstances(projectId: string, accountId: string, region: string | undefined, auth: ProjectAuthContext) {
     await this.authorize(projectId, auth, false);
     const account = await this.fetchAccount(projectId, accountId);
-    const credentials = await this.decryptCredentials(account);
     const chosen = this.regionOf(account, region);
+    const credentials = await this.decryptCredentials(account);
     try {
       const instances = await this.registry.get(account.provider).listInstances(credentials, chosen);
       return CloudInstanceListSchema.parse({ instances });
@@ -161,8 +177,8 @@ export class CloudService {
     input: CloudImportTarget, auth: ProjectAuthContext) {
     const actor = await this.authorize(projectId, auth, true);
     const account = await this.fetchAccount(projectId, accountId);
-    const credentials = await this.decryptCredentials(account);
     const chosen = this.regionOf(account, region);
+    const credentials = await this.decryptCredentials(account);
     let instance;
     try { instance = await this.registry.get(account.provider).getInstanceDetail(credentials, chosen, instanceId); }
     catch (error) { throw cloudHttpError(error); }
@@ -193,8 +209,8 @@ export class CloudService {
   async listFirewall(projectId: string, accountId: string, instanceId: string, region: string | undefined, auth: ProjectAuthContext) {
     await this.authorize(projectId, auth, false);
     const account = await this.fetchAccount(projectId, accountId);
-    const credentials = await this.decryptCredentials(account);
     const chosen = this.regionOf(account, region);
+    const credentials = await this.decryptCredentials(account);
     try {
       const rules = await this.registry.get(account.provider).listFirewallRules(credentials, chosen, instanceId);
       return CloudFirewallListSchema.parse({ rules });
@@ -205,8 +221,8 @@ export class CloudService {
     ports: EnsureFirewallPort[], auth: ProjectAuthContext) {
     const actor = await this.authorize(projectId, auth, true);
     const account = await this.fetchAccount(projectId, accountId);
-    const credentials = await this.decryptCredentials(account);
     const chosen = this.regionOf(account, region);
+    const credentials = await this.decryptCredentials(account);
     try {
       const result = await this.registry.get(account.provider).ensureFirewallPorts(credentials, chosen, instanceId, ports);
       await this.accounts.audit(projectId, actor, { accountId, instanceId, action: 'firewall_ensured' });

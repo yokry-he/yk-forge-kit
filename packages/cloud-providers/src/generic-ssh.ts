@@ -13,7 +13,7 @@ export class GenericSshProvider implements CloudProviderAdapter {
   readonly metadata: CloudProviderMetadata = {
     id: 'generic-ssh',
     name: '通用 SSH 主机',
-    description: '已在自有 Linux 主机上手动配置 SSH 部署的常规目标；不调用任何云厂商 API。',
+    description: '通过 SSH 连接任意 Linux 主机，手动填写地址与凭据，不调用任何云厂商 API。',
     supportsInstanceDiscovery: false,
     supportsFirewallManagement: false,
     regions: [],
