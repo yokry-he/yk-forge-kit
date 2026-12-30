@@ -254,8 +254,6 @@ onUnmounted(() => {
 
 <template>
   <div class="content build-detail-page">
-    <p class="eyebrow">构建详情</p>
-
     <div v-if="accessLoading" class="state-card" role="status">
       正在验证项目访问权限…
     </div>
@@ -265,7 +263,8 @@ onUnmounted(() => {
 
     <div v-if="readDenied" class="state-card" role="alert">{{ readDenied }} <button type="button" class="subtle-button" @click="refreshAccess">重试</button></div>
     <template v-if="project && !accessError && !readDenied">
-      <div class="section-toolbar">
+      <div class="build-detail-card section-toolbar">
+        <p class="eyebrow">构建详情</p>
         <RouterLink
           :to="{ name: 'project-builds', params: { slug: project.slug } }"
           class="inline-link"
@@ -317,7 +316,7 @@ onUnmounted(() => {
           </dl>
         </section>
 
-        <section v-if="isActiveBuild && canCancel" class="build-actions">
+        <section v-if="isActiveBuild && canCancel" class="build-actions build-detail-card">
           <button
             type="button"
             class="subtle-button"
@@ -329,8 +328,7 @@ onUnmounted(() => {
           <p v-if="cancelError" role="alert">{{ cancelError }}</p>
         </section>
 
-        <p v-if="!oidcEnabled" role="status">本机模式仅支持查看构建</p>
-        <section v-if="showTriggerForm" class="build-actions">
+        <section v-if="showTriggerForm" class="build-actions build-detail-card">
           <BuildTriggerForm
             :project-id="project.id"
             :can-run="canRun"
@@ -350,12 +348,12 @@ onUnmounted(() => {
         </section>
 
         <div class="build-detail-panels">
-          <RouterLink v-if="build.target === 'mp-weixin' && build.status === 'succeeded'" :to="{ name: 'project-weapp', params: { slug: project.slug }, query: { buildId: build.id } }">微信上传与预览</RouterLink>
-          <RouterLink v-if="build.target === 'mp-alipay' && build.status === 'succeeded'" :to="{ name: 'project-alipay', params: { slug: project.slug }, query: { buildId: build.id } }">支付宝上传与预览</RouterLink>
-          <BuildDeployPanel v-if="build.target !== 'mp-weixin' && build.target !== 'mp-alipay' && build.status === 'succeeded' && oidcEnabled" :key="`deploy:${project.id}:${build.id}`"
+          <RouterLink v-if="oidcEnabled && build.target === 'mp-weixin' && build.status === 'succeeded'" :to="{ name: 'project-weapp', params: { slug: project.slug }, query: { buildId: build.id } }">微信上传与预览</RouterLink>
+          <RouterLink v-if="oidcEnabled && build.target === 'mp-alipay' && build.status === 'succeeded'" :to="{ name: 'project-alipay', params: { slug: project.slug }, query: { buildId: build.id } }">支付宝上传与预览</RouterLink>
+          <BuildDeployPanel v-if="build.target !== 'mp-weixin' && build.target !== 'mp-alipay' && build.status === 'succeeded'" :key="`deploy:${project.id}:${build.id}`"
             :project-id="project.id" :slug="project.slug" :build-id="build.id" :can-manage="canRun" :deploy-source="deploySource"
             @unauthorized="handleUnauthorized" @forbidden="handleForbidden" />
-          <PreviewLinkPanel v-if="!deploySource && build.target !== 'mp-weixin' && build.target !== 'mp-alipay' && build.status === 'succeeded' && oidcEnabled"
+          <PreviewLinkPanel v-if="!deploySource && build.target !== 'mp-weixin' && build.target !== 'mp-alipay' && build.status === 'succeeded'"
             :key="`preview:${project.id}:${build.id}`" :project-id="project.id" :build-id="build.id" :can-manage="canRun"
             @unauthorized="handleUnauthorized" @forbidden="refreshAccess" />
           <BuildFailureDiagnosis :build="build" @view-logs="logViewer?.showLogs($event)" />

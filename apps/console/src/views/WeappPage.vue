@@ -18,7 +18,7 @@ import { ProjectApiError } from '../api/projects';
 import WeappLogViewer from '../components/weapp/WeappLogViewer.vue';
 const route = useRoute(), router = useRouter();
 const slug = computed(() => String(route.params.slug ?? ''));
-const { project, accessVerified, loading, error: accessError, canRun } = useBuildProjectAccess(slug);
+const { project, accessVerified, loading, error: accessError, canRun } = useBuildProjectAccess(slug, 'mobile-publish');
 const config = ref<WeappConfig | null>(null), builds = ref<Build[]>([]), jobs = ref<WeappJob[]>([]);
 const form = reactive({ appId: '', privateKey: '', ipWhitelistNote: '' });
 const input = reactive({ buildId: '', action: 'upload_preview', target: 'dev', version: '1.0.0', description: '', robot: 1 });

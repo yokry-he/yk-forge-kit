@@ -2,6 +2,7 @@ import { ref, watch, onScopeDispose, type Ref } from 'vue';
 import { BuildLogChunkSchema, DomainStreamStatusSchema, DomainStreamEndSchema, BuildStreamErrorSchema,
   type DomainOperation, type BuildLogChunk, type DomainStreamEnd } from '@forgekit/contracts';
 import { listDomainLogs, createDomainStreamTicket, domainLogStreamUrl } from '../api/domains';
+import { oidcEnabled } from '../auth/session';
 import { ProjectApiError } from '../api/projects';
 import { createBuildLogTextSanitizer } from '../utils/build-log-text';
 
@@ -81,7 +82,7 @@ export function useDomainLogStream(projectId: Readonly<Ref<string>>, operationId
     invalidate(); const gen = generation;
     state.value = 'connecting'; error.value = ''; accessError.value = null; end.value = null;
     try {
-      const ticket = (await createDomainStreamTicket(projectId.value, operationId.value)).ticket;
+      const ticket = oidcEnabled ? (await createDomainStreamTicket(projectId.value, operationId.value)).ticket : undefined;
       if (gen !== generation) return;
       const es = new EventSource(domainLogStreamUrl(projectId.value, operationId.value, { after: lastSeq.value, ...(ticket ? { ticket } : {}) }));
       source = es;

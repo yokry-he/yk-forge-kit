@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { LOCAL_ADMIN_ID } from '../src/project-authorization';
+import type { ProjectAuthContext } from '../src/project-auth-context';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, HttpException, Module, NotFoundException, UnauthorizedException, type INestApplication } from '@nestjs/common';
@@ -26,10 +28,10 @@ const list = vi.spyOn(BuildRepository.prototype, 'listByProject');
 const update = vi.spyOn(BuildRepository.prototype, 'updateStatus');
 const logs = vi.spyOn(BuildLogRepository.prototype, 'listSince');
 const projects = {
-  findUserId: vi.fn(async () => actorId),
-  findById: vi.fn(async (id: string, auth: { subject: string }, permission: ProjectPermission) => {
-    if (id !== projectId || auth.subject === 'outsider') throw new NotFoundException();
-    if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException();
+  ensureLocalAdmin: vi.fn(), findUserId: vi.fn(async () => actorId),
+  findById: vi.fn(async (id: string, auth: ProjectAuthContext, permission: ProjectPermission) => {
+    if (id !== projectId || (auth.mode === 'oidc' && auth.subject === 'outsider')) throw new NotFoundException();
+    if (auth.mode === 'oidc' && !canAccessProject(auth.subject, permission)) throw new ForbiddenException();
     return { id, template: 'vue-web' };
   }),
 };
@@ -67,7 +69,23 @@ beforeEach(() => {
   enqueue.mockResolvedValue(undefined); configured.mockReturnValue(undefined); consume.mockResolvedValue(undefined);
 });
 
+const local = { mode: 'local' } as const;
 describe('build HTTP endpoints', () => {
+  it('本机管理员触发、读取日志并取消构建，沿用相应限流和审计', async () => {
+    const service = app.get(BuildsService);
+    await service.trigger(projectId, 'snapshot', local);
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ triggeredBy: LOCAL_ADMIN_ID }), true);
+    expect(enqueue).toHaveBeenCalledWith(buildId);
+    expect(consume).toHaveBeenCalledWith('build-trigger', 'local', LOCAL_ADMIN_ID);
+    expect(await service.logs(projectId, buildId, 1, 10, local)).toHaveLength(1);
+    await service.cancel(projectId, buildId, local);
+    expect(update).toHaveBeenCalledWith(buildId, 'queued', 'canceled', {}, LOCAL_ADMIN_ID);
+    expect(consume).toHaveBeenCalledWith('build-cancel', 'local', LOCAL_ADMIN_ID);
+    expect(projects.findUserId).not.toHaveBeenCalled();
+    consume.mockRejectedValueOnce(new HttpException('quota', 429));
+    await expect(service.trigger(projectId, 'again', local)).rejects.toMatchObject({ status: 429 });
+    expect(create).toHaveBeenCalledOnce();
+  });
   it('exposes stored diagnosis to project readers and returns null for legacy builds', async () => {
     const diagnosis = { category: 'compile_error' as const, matchedLogSeqs: [2], excerpt: ['error TS2322: invalid type'] };
     get.mockResolvedValueOnce({ ...initial, status: 'failed', diagnosis });
@@ -158,11 +176,6 @@ describe('build HTTP endpoints', () => {
     consume.mockRejectedValueOnce(new HttpException('quota', 429));
     expect((await request(`/${buildId}/cancel`, 'owner', 'POST')).status).toBe(429);
     expect(update).not.toHaveBeenCalled();
-  });
-  it('local mode cannot mutate builds', async () => {
-    const service = app.get(BuildsService);
-    await expect(service.trigger(projectId, 'snapshot', { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(service.cancel(projectId, buildId, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
 

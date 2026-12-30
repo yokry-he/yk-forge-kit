@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
 import {
-  BadRequestException, ConflictException, ForbiddenException, HttpException, HttpStatus, Inject, Injectable,
+  BadRequestException, ConflictException, HttpException, HttpStatus, Inject, Injectable,
   NotFoundException, ServiceUnavailableException,
 } from '@nestjs/common';
 import {
@@ -16,12 +16,13 @@ import {
 } from '@forgekit/db';
 import {
   CloudAuthError, CloudNetworkError, CloudNotFoundError, CloudProviderError, CloudProviderRegistry,
-  CloudRateLimitError, CloudUnsupportedError,
+  CloudRateLimitError, CloudUnsupportedError, type CloudErrorDetail,
 } from '@forgekit/cloud-providers';
 import { DatabaseService } from './database.service';
 import { ProjectsService } from './projects.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
 import { serializeTarget } from './deploys.service';
+import { authorizeDeployment } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 
 @Injectable()
@@ -37,12 +38,8 @@ export class CloudService {
   private get deploys() { return new DeployRepository(this.database.db); }
 
   private async authorize(projectId: string, auth: ProjectAuthContext, write: boolean) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('云主机管理需要已验证的 OIDC 项目成员身份。');
-    await this.projects.findById(projectId, auth, write ? 'deploy:manage' : 'deploy:read');
-    const actor = await this.projects.findUserId(auth);
-    if (!actor) throw new ForbiddenException('项目成员身份不存在。');
-    if (write) await this.limiter.consume('cloud-write', auth.issuer, auth.subject);
-    return actor;
+    return authorizeDeployment(this.projects, this.limiter, projectId, auth, write ? 'deploy:manage' : 'deploy:read',
+      write ? 'cloud-write' : undefined);
   }
 
   private encryptionKey() {
@@ -231,13 +228,50 @@ export class CloudService {
   }
 }
 
+// 云厂商的认证错误不能变成控制台登录失效（401）。只透传适配器已脱敏的四个字段。
+function providerException({ reason, provider, action, providerCode }: CloudErrorDetail) {
+  const [name, control] = {
+    'jdcloud-lavm': ['京东云', 'IAM'],
+    'tencent-lighthouse': ['腾讯云', 'CAM'],
+    'aliyun-swas': ['阿里云', 'RAM'],
+  }[provider];
+  const response = (statusCode: number, message: string) => new HttpException({
+    statusCode, message, cloudError: { reason, provider, action, providerCode },
+  }, statusCode);
+  const operation = `${name} ${action}`;
+  switch (reason) {
+    case 'missing_permission':
+      return response(403, `${name}拒绝了操作 ${action}，当前密钥缺少该权限。请在${name}访问控制（${control}）中为调用身份授予包含 ${action} 的策略后重试。`);
+    case 'invalid_credentials':
+      return response(400, `${operation} 未能验证凭据。请核对密钥 ID、所属账号和令牌，重新添加并校验。`);
+    case 'signature_mismatch':
+      return response(400, `${operation} 的请求签名不匹配。请确认密钥 ID 和密钥成对且无多余空格，重新添加并校验。`);
+    case 'clock_skew':
+      return response(400, `${operation} 的请求时间偏差过大或已过期。请同步运行 API 的主机时钟后重试。`);
+    case 'key_expired_or_disabled':
+      return response(400, `${operation} 使用的密钥或令牌已过期或被停用。请更换有效凭据后重新校验。`);
+    case 'rate_limited':
+      return response(429, `${operation} 请求过于频繁。请降低请求频率，稍后重试。`);
+    case 'region_or_service_not_enabled':
+      return response(400, `${operation} 在所选地域不可用。请核对实例地域，并确认该账号已开通对应服务。`);
+    case 'not_found':
+      return response(404, `${operation} 找不到云资源。请核对账号和地域，刷新实例列表后重试。`);
+    case 'network_unavailable':
+      return response(503, `${operation} 连接失败。请检查 API 主机的网络、DNS 和出站访问后重试。`);
+    case 'provider_error':
+      if (providerCode === 'FirewallRuleLimitExceed') return response(409, `${operation} 的防火墙规则数已达上限。请检查现有规则和配额后重试。`);
+      return response(502, `${operation} 返回异常。请稍后重试，若持续失败请联系云厂商并提供错误码 ${providerCode}。`);
+  }
+}
+
 function cloudHttpError(error: unknown) {
-  if (error instanceof CloudAuthError) return new BadRequestException('云平台凭据无效或无权限，请重新添加并校验。');
+  if (error instanceof CloudProviderError && error.detail) return providerException(error.detail);
+  if (error instanceof CloudAuthError) return new BadRequestException('云平台认证失败，请核对账号与密钥配置。');
   if (error instanceof CloudNotFoundError) return new NotFoundException('云资源不存在或已被删除。');
   if (error instanceof CloudRateLimitError) return new HttpException('云平台请求频率受限，请稍后重试。', HttpStatus.TOO_MANY_REQUESTS);
   if (error instanceof CloudNetworkError) return new ServiceUnavailableException('无法连接云平台，请检查网络后重试。');
   if (error instanceof CloudUnsupportedError) return new BadRequestException(error.message);
   if (error instanceof DeployConflictError) return new ConflictException('部署目标创建冲突，请重试。');
-  if (error instanceof CloudProviderError) return new ServiceUnavailableException(error.message);
+  if (error instanceof CloudProviderError) return new ServiceUnavailableException('云平台响应异常，请稍后重试。');
   return error;
 }

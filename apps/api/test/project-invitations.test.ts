@@ -15,6 +15,7 @@ describe('secure invitation boundaries', () => {
   });
   it('cannot issue or redeem invitations without authenticated OIDC identity', async () => {
     const service = new ProjectInvitationsService({} as never, {} as never, {} as never);
+    await expect(service.list('demo', { mode: 'local' })).rejects.toMatchObject({ status: 403 });
     await expect(service.create('demo', 'viewer', { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.redeem('a'.repeat(43), { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     await expect(service.revoke('demo', 'any-id', { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);

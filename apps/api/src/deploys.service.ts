@@ -1,6 +1,6 @@
 import { isAbsolute } from 'node:path';
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { analyzeDirectory } from '@forgekit/stack-detect';
 import { checkedPath } from '@forgekit/artifact-store';
 import { getProjectTemplate } from '@forgekit/project-core';
@@ -13,6 +13,7 @@ import { DatabaseService } from './database.service';
 import { ProjectsService } from './projects.service';
 import { DeployQueueService } from './deploy-queue.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
+import { authorizeDeployment } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 
 @Injectable()
@@ -23,12 +24,8 @@ export class DeploysService {
     @Inject(InvitationRateLimiter) private readonly limiter: InvitationRateLimiter) {}
   private get repository() { return new DeployRepository(this.database.db); }
   private async authorize(projectId: string, auth: ProjectAuthContext, permission: 'deploy:read' | 'deploy:run' | 'deploy:manage', poll = false) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('部署需要已验证的 OIDC 项目成员身份。');
-    await this.projects.findById(projectId, auth, permission);
-    const actor = await this.projects.findUserId(auth);
-    if (!actor) throw new ForbiddenException('项目成员身份不存在。');
-    if (permission !== 'deploy:read') await this.limiter.consume(poll ? 'runtime-poll' : 'deploy-write', auth.issuer, auth.subject);
-    return actor;
+    return authorizeDeployment(this.projects, this.limiter, projectId, auth, permission,
+      permission === 'deploy:read' ? undefined : poll ? 'runtime-poll' : 'deploy-write');
   }
   private encryptionKey() {
     try { return deployEncryptionKey(process.env.FORGEKIT_DEPLOY_ENCRYPTION_KEY); }

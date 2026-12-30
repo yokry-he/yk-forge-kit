@@ -29,7 +29,24 @@ interface CloudProviderAdapter {
 ```
 
 - `CloudInstance` / `CloudFirewallRule` / `EnsureFirewallPort*` 均为规范化的中立形状，由适配器负责把厂商原始字段映射过来（如 LAVM 的 `innerIpAddress -> privateIp`、`ruleProtocol -> protocol`、`port "80/80" -> portRange`）。
-- 错误统一为带 `code` 的类型化错误：`auth_failed`、`not_found`、`rate_limited`、`network_unavailable`、`unsupported`，映射到对应 HTTP 状态（400/404/429/503/400）。其余厂商错误使用 `provider_error`（503）。错误消息**绝不包含密钥明文**。
+- 适配器保留原有错误类和 `code`，通过 `detail` 区分凭据、授权、地域等具体原因。API 对已分类的错误返回 `cloudError`，含 `reason`、`provider`、`action` 和经过过滤的 `providerCode`。缺少安全的操作名时使用实际调用的 API 动作。不转发厂商原始消息、请求签名、密钥或认证头。
+
+## 云账号校验和操作失败
+
+校验账号时也会请求实例列表。例如，京东云返回 `missing_permission` 且操作为 `lavm:describeInstances` 时，请在 IAM 中为调用身份授予包含该操作的最小权限策略，再重试。腾讯云和阿里云的实例查询操作分别是 `lighthouse:DescribeInstances` 和 `swas:ListInstances`。防火墙写入需要单独授权。项目角色和[本地管理员](./multistack-deploy.md#本机单管理员模式)权限均不能替代云厂商授权。
+
+| `cloudError.reason` | 排查方法 |
+| --- | --- |
+| `invalid_credentials` | 核对凭据 ID 和令牌是否有效 |
+| `signature_mismatch` | 检查密钥与 ID 是否配对 |
+| `key_expired_or_disabled` | 检查密钥状态和有效期，必要时换用有效密钥 |
+| `clock_skew` | 同步 API 所在主机时钟后重试 |
+| `missing_permission` | 按提示的操作名核对京东云 IAM、腾讯云 CAM 或阿里云 RAM 策略 |
+| `region_or_service_not_enabled` | 检查所选地域和服务开通状态 |
+| `not_found` | 刷新当前地域的清单，确认资源仍存在 |
+| `rate_limited` | 降低请求频率，稍后重试 |
+| `network_unavailable` | 检查 API 主机到厂商接入点的网络 |
+| `provider_error` | 按厂商错误码检查配额及服务状态 |
 
 ## JD Cloud LAVM 适配器
 

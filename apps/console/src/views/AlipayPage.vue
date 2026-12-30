@@ -18,7 +18,7 @@ import { ProjectApiError } from '../api/projects';
 import AlipayLogViewer from '../components/alipay/AlipayLogViewer.vue';
 const route = useRoute(), router = useRouter();
 const slug = computed(() => String(route.params.slug ?? ''));
-const { project, accessVerified, loading, error: accessError, canRun } = useBuildProjectAccess(slug);
+const { project, accessVerified, loading, error: accessError, canRun } = useBuildProjectAccess(slug, 'mobile-publish');
 const config = ref<AlipayConfig | null>(null), builds = ref<Build[]>([]), jobs = ref<AlipayJob[]>([]);
 const form = reactive({ appId: '', privateKey: '', toolId: '' });
 const input = reactive({ buildId: '', action: 'upload_preview', target: 'dev', version: '1.0.0', description: '' });

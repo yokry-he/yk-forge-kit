@@ -3,6 +3,7 @@ import { Inject, ConflictException, ForbiddenException, GoneException, Injectabl
 import { and, desc, eq } from 'drizzle-orm';
 import { projectInvitationAudit, projectInvitations, projectMemberships, projects } from '@forgekit/db';
 import { DatabaseService } from './database.service';
+import { requireOidc } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 import { ProjectsService } from './projects.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
@@ -16,7 +17,7 @@ export class ProjectInvitationsService {
     @Inject(InvitationRateLimiter) private readonly limiter: InvitationRateLimiter) {}
 
   async create(slug: string, role: 'editor' | 'viewer', auth: ProjectAuthContext) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('项目邀请需要 OIDC 登录。');
+    requireOidc(auth, 'invite');
     const project = await this.projects.findBySlug(slug, auth, 'member:manage');
     const actorId = await this.projects.findUserId(auth);
     if (!actorId) throw new ForbiddenException('当前用户身份未关联。');
@@ -38,7 +39,7 @@ export class ProjectInvitationsService {
   }
 
   async list(slug: string, auth: ProjectAuthContext) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('请先使用 OIDC 登录。');
+    requireOidc(auth, 'listInvitations');
     const project = await this.projects.findBySlug(slug, auth, 'member:manage');
     return this.database.db.select({
       id: projectInvitations.id, role: projectInvitations.role,
@@ -49,7 +50,7 @@ export class ProjectInvitationsService {
   }
 
   async revoke(slug: string, invitationId: string, auth: ProjectAuthContext) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('撤销邀请需要 OIDC 登录。');
+    requireOidc(auth, 'revokeInvitation');
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(invitationId)) {
       throw new NotFoundException('邀请码不存在。');
     }
@@ -75,7 +76,7 @@ export class ProjectInvitationsService {
   }
 
   async redeem(code: string, auth: ProjectAuthContext) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('只有已登录用户才能兑换邀请。');
+    requireOidc(auth, 'redeemInvitation');
     const hash = tokenDigest(code);
     const db = this.database.db;
     // Reject invalid/expired codes before provisioning a user identity.
@@ -111,7 +112,7 @@ export class ProjectInvitationsService {
 
   /** Called before validation so malformed redemption bodies also consume quota. */
   async limitRedemption(auth: ProjectAuthContext): Promise<void> {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('只有已登录用户才能兑换邀请。');
+    requireOidc(auth, 'redeemInvitation');
     await this.limiter.consume('redeem', auth.issuer, auth.subject);
   }
 }

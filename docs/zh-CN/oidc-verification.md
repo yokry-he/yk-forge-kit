@@ -39,7 +39,7 @@ OIDC_JWKS_URL=https://idp.example.com/realms/forgekit/protocol/openid-connect/ce
 
 `AUTH_MODE` 支持：
 
-- `local`：仅允许非生产环境，且 API 监听 `127.0.0.1`、`::1` 或 `localhost`。项目 API 保持现有本机开发行为；`GET /api/v1/auth/whoami` 返回 503，不生成假用户。
+- `local`：仅允许非生产环境，且 API 监听 `127.0.0.1`、`::1` 或 `localhost`。构建和部署使用[本地管理员](./multistack-deploy.md#本机单管理员模式)作为操作人，不创建 OIDC 身份。`GET /api/v1/auth/whoami` 返回 503。
 - `oidc`：必须设置 `OIDC_ISSUER`、`OIDC_API_AUDIENCE` 和 `OIDC_JWKS_URL`。`GET /api/v1/auth/whoami` 从 `Authorization: Bearer <token>` 中验证签名和声明，返回 `(issuer, subject)`，非法令牌返回 401。
 
 生产模式要求 `oidc` 配置，否则启动失败。项目 API 在 OIDC 模式下要求通过令牌认证，未认证请求返回 401；访问具体项目时按数据库成员角色授权，非成员不能访问，也不能通过错误响应获取项目存在性。

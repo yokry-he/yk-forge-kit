@@ -1,10 +1,11 @@
-import { ConflictException, ForbiddenException, HttpException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, HttpException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { RuntimeLogSessionSchema, RuntimeLogEventSchema, RUNTIME_LOG_LIMITS, type RuntimeLogInput } from '@forgekit/contracts';
 import { RuntimeLogRepository, RuntimeLogLimitError, DeployConflictError, DeployNotFoundError, deployEncryptionKey, type RuntimeLogRow } from '@forgekit/db';
 import { DatabaseService } from './database.service';
 import { ProjectsService } from './projects.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
 import { RuntimeLogQueueService } from './runtime-log-queue.service';
+import { authorizeDeployment } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 @Injectable()
 export class RuntimeLogsService {
@@ -14,12 +15,8 @@ export class RuntimeLogsService {
     @Inject(RuntimeLogQueueService) private readonly queue: RuntimeLogQueueService) {}
   private get repository() { return new RuntimeLogRepository(this.database.db); }
   private async authorize(projectId: string, auth: ProjectAuthContext, rate?: 'runtime-start' | 'runtime-poll') {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('运行日志需要已验证的 OIDC 项目成员身份。');
-    await this.projects.findById(projectId, auth, 'deploy:read');
-    const actor = await this.projects.findUserId(auth);
-    if (!actor) throw new ForbiddenException('项目成员身份不存在。');
-    if (rate) await this.limiter.consume(rate, auth.issuer, auth.subject);
-    return actor;
+    return authorizeDeployment(this.projects, this.limiter, projectId, auth, 'deploy:read',
+      rate);
   }
   async create(projectId: string, input: RuntimeLogInput, auth: ProjectAuthContext) {
     const actor = await this.authorize(projectId, auth, 'runtime-start');

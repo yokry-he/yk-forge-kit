@@ -1,6 +1,6 @@
 # 环境变量与秘密值（B14）
 
-项目详情 →「环境变量」可以按 preview、production 或自定义环境管理配置。仅已登录的 OIDC 项目成员可访问；owner/editor 可添加、替换、删除，viewer 可看普通值和秘密名称。环境列表中的默认名称在首次写入或创建相关任务时落库，复用现有 `environments`。
+项目详情 →「环境变量」可以按 preview、production 或自定义环境管理配置。[本地管理员](./multistack-deploy.md#本机单管理员模式)和 OIDC 项目 owner/editor 可添加、替换、删除，viewer 可看普通值和秘密名称。环境列表中的默认名称在首次写入或创建相关任务时落库，复用现有 `environments`。
 
 ## 添加和替换
 

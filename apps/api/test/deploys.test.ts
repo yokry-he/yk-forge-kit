@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { LOCAL_ADMIN_ID } from '../src/project-authorization';
+import type { ProjectAuthContext } from '../src/project-auth-context';
 import { mkdtemp, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -37,10 +39,10 @@ const preflight = vi.fn(), enqueue = vi.fn(), requireConfigured = vi.fn(), consu
 @Module({ controllers: [DeploysController], providers: [DeploysService, ProjectApiGuard,
   { provide: DatabaseService, useValue: { db: {} } },
   { provide: ProjectsService, useValue: {
-    findUserId: async () => actorId,
-    findById: async (id: string, auth: { subject: string }, permission: ProjectPermission) => {
-      if (id !== projectId || auth.subject === 'outsider') throw new NotFoundException();
-      if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
+    ensureLocalAdmin: vi.fn(), findUserId: async () => actorId,
+    findById: async (id: string, auth: ProjectAuthContext, permission: ProjectPermission) => {
+      if (id !== projectId || (auth.mode === 'oidc' && auth.subject === 'outsider')) throw new NotFoundException();
+      if (auth.mode === 'oidc' && !canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
     },
   } }, { provide: DeployQueueService, useValue: { enqueue, requireConfigured, preflight, planSetup, takePlan, enqueueSetup } },
   { provide: InvitationRateLimiter, useValue: { consume } },
@@ -64,14 +66,32 @@ beforeEach(() => {
   remove.mockResolvedValue(undefined); create.mockResolvedValue(job); get.mockResolvedValue(job); transition.mockResolvedValue(undefined);
   enqueue.mockResolvedValue(undefined); requireConfigured.mockReturnValue(undefined);
 });
+const local = { mode: 'local' } as const;
 describe('B12 authorized deploy APIs', () => {
-  it('authenticates, denies viewer mutations and local identities, and hides outsiders', async () => {
+  it('本机管理员管理目标、预检、发布和回滚，保留任务归属', async () => {
+    const service = app.get(DeploysService);
+    await service.listTargets(projectId, local);
+    await service.saveTarget(projectId, undefined, { ...input, privateKey }, local);
+    expect(save.mock.calls[0]?.[2]).toBe(LOCAL_ADMIN_ID);
+    auditPreflight.mockResolvedValueOnce(undefined);
+    await service.preflight(projectId, targetId, local);
+    expect(auditPreflight).toHaveBeenCalledWith(projectId, targetId, LOCAL_ADMIN_ID);
+    await service.trigger(projectId, buildId, targetId, local);
+    await service.rollback(projectId, job.id, local);
+    expect(create).toHaveBeenCalledWith({ projectId, buildId, deployTargetId: targetId, actor: LOCAL_ADMIN_ID, rollbackOf: undefined });
+    expect(create).toHaveBeenCalledWith({ projectId, buildId, deployTargetId: targetId, actor: LOCAL_ADMIN_ID, rollbackOf: job.id });
+    expect(enqueue).toHaveBeenCalledTimes(2);
+    await service.removeTarget(projectId, targetId, local);
+    expect(remove).toHaveBeenCalledWith(projectId, targetId, LOCAL_ADMIN_ID);
+    expect(consume).toHaveBeenCalledTimes(5);
+    expect(consume).toHaveBeenCalledWith('deploy-write', 'local', LOCAL_ADMIN_ID);
+  });
+  it('authenticates, denies viewer mutations, and hides outsiders', async () => {
     for (const [path, method, body] of [['/deploy-targets', 'POST', { ...input, privateKey }], ['/deployments', 'POST', { buildId, deployTargetId: targetId }], [`/deployments/${job.id}/rollback`, 'POST', undefined]] as const) {
       expect((await request(path, method, body, null)).status).toBe(401);
       expect((await request(path, method, body, 'viewer')).status).toBe(403);
       expect((await request(path, method, body, 'outsider')).status).toBe(404);
     }
-    await expect(app.get(DeploysService).listTargets(projectId, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     expect(save).not.toHaveBeenCalled(); expect(enqueue).not.toHaveBeenCalled();
   });
   it('encrypts private keys with per-target AAD and never serializes keys or blobs', async () => {
@@ -197,6 +217,19 @@ describe('V1-3 技术栈与环境准备', () => {
   const lookup = vi.spyOn(HostSetupRepository.prototype, 'get').mockResolvedValue(row);
   const failed = vi.spyOn(HostSetupRepository.prototype, 'transition').mockResolvedValue(undefined);
   const list = vi.spyOn(HostSetupLogRepository.prototype, 'listSince');
+  it('本机准备计划、执行和任务日志仍绑定主体和轮询配额', async () => {
+    const service = app.get(DeploysService);
+    planSetup.mockResolvedValueOnce({ planToken, distro: 'debian' });
+    takePlan.mockResolvedValueOnce(planHash);
+    list.mockResolvedValueOnce([]);
+    await service.planSetup(projectId, targetId, 'aliyun', local);
+    expect(auditPlan).toHaveBeenCalledWith(projectId, targetId, LOCAL_ADMIN_ID, 'host_setup_planned');
+    await service.setup(projectId, targetId, { mirror: 'aliyun', confirmed: true, planToken }, local);
+    expect(takePlan).toHaveBeenCalledWith(expect.objectContaining({ targetId }), LOCAL_ADMIN_ID, planToken);
+    expect(start).toHaveBeenCalledWith(projectId, targetId, LOCAL_ADMIN_ID, now);
+    await service.setupLogs(projectId, row.id, 0, 10, local);
+    expect(consume).toHaveBeenCalledWith('runtime-poll', 'local', LOCAL_ADMIN_ID);
+  });
   it('仅限管理成员，拒绝额外路径、镜像地址、未确认命令和无效游标', async () => {
     for (const [url, data] of [['/deployments/analyze', { buildId }], [path + '/apply-recommendation', { buildId }],
       [setup + '/plan', {}], [setup, confirm], [status, undefined], [status + '/logs', undefined]] as const) {
@@ -236,6 +269,9 @@ describe('V1-3 技术栈与环境准备', () => {
       expect(apply).toHaveBeenCalledWith(target, actorId, 'container', expect.objectContaining({ containerPort: 8080 }));
       expect(save).not.toHaveBeenCalled();
       expect(await applied.text()).not.toContain('encrypted-secret');
+      await app.get(DeploysService).applyRecommendation(projectId, targetId, buildId, local);
+      expect(audit).toHaveBeenCalledWith(projectId, buildId, LOCAL_ADMIN_ID);
+      expect(apply).toHaveBeenCalledWith(target, LOCAL_ADMIN_ID, 'container', expect.any(Object));
     } finally { await Promise.all([dir, source].map(d => rm(d, { recursive: true, force: true }))); }
   });
   it('计划只读，凭证绑定操作者与目标版本，执行入队失败时归位', async () => {

@@ -4,11 +4,13 @@ import type {
   EnsureFirewallPortsResponse,
 } from '@forgekit/contracts';
 import { signAliyunV3 } from './aliyun-signer.js';
-import { collectPages, invalidResponse, object, PAGE_SIZE, postJson, rows, safeCode, size, str, timestamp, type JsonObject } from './cloud-http.js';
-import { CloudAuthError, CloudNotFoundError, CloudProviderError, CloudRateLimitError, CloudUnsupportedError } from './errors.js';
+import { cloudFailure } from './cloud-error-classify.js';
+import { collectPages, invalidResponse, object, PAGE_SIZE, requestJson, rows, size, str, timestamp, type JsonObject } from './cloud-http.js';
+import { CloudProviderError, CloudUnsupportedError } from './errors.js';
 import { DEFAULT_SOURCE, DuplicateFirewallRule, ensurePorts, protocols } from './firewall.js';
 import type { CloudProviderAdapter, CloudProviderOptions } from './types.js';
 
+const PROVIDER = 'aliyun-swas';
 const REGIONS = [
   { id: 'cn-hangzhou', name: '华东1（杭州）' },
   { id: 'cn-shanghai', name: '华东2（上海）' },
@@ -26,25 +28,9 @@ const REGIONS = [
   { id: 'eu-central-1', name: '德国（法兰克福）' },
 ];
 
-function httpError(status: number, code: string, credentials: CloudCredentialValues = {}): CloudProviderError {
-  if (code === 'RegionIdNotMatchHost' || code.startsWith('InvalidRegion')) {
-    return new CloudProviderError('provider_error', '阿里云地域无效或与接入地址不匹配。');
-  }
-  if (status === 401 || /^(InvalidAccessKeyId|Forbidden|InvalidSecurityToken)/.test(code)
-    || ['SignatureDoesNotMatch', 'IncompleteSignature', 'NoPermission'].includes(code)) {
-    return new CloudAuthError('阿里云凭据无效或无权限。');
-  }
-  if (status === 429 || code.startsWith('Throttling')) return new CloudRateLimitError();
-  if (status === 404 || code === 'InvalidInstanceId.NotFound') return new CloudNotFoundError();
-  if (status >= 500) return new CloudProviderError('provider_error', '阿里云平台暂时不可用，请稍后重试。');
-  if (code === 'FirewallRuleAlreadyExist') return new DuplicateFirewallRule();
-  if (code === 'FirewallRuleLimitExceed') return new CloudProviderError('provider_error', '该实例的防火墙规则数量已达上限。');
-  return new CloudProviderError('provider_error', `阿里云返回错误（${safeCode(code, status, credentials)}）。`);
-}
-
 export class AliyunSwasAdapter implements CloudProviderAdapter {
   readonly metadata: CloudProviderMetadata = {
-    id: 'aliyun-swas',
+    id: PROVIDER,
     name: '阿里云轻量应用服务器',
     description: '发现并导入阿里云 SWAS 实例，查看防火墙并向所有 IPv4 地址放行端口。',
     supportsInstanceDiscovery: true,
@@ -60,18 +46,20 @@ export class AliyunSwasAdapter implements CloudProviderAdapter {
 
   private async request(credentials: CloudCredentialValues, region: string, action: string, params: Record<string, string>) {
     const { accessKeyId, accessKeySecret } = credentials;
-    if (!accessKeyId || !accessKeySecret) throw new CloudAuthError('缺少阿里云 AccessKey ID / AccessKey Secret。');
+    const context = { provider: PROVIDER, credentials, action } as const;
+    if (!accessKeyId || !accessKeySecret) throw cloudFailure(context, null, 'MissingCredentials');
     // 地域直接参与域名拼接，适配器独立使用时也必须限制在目录内。
-    if (!REGIONS.some(item => item.id === region)) throw httpError(400, 'InvalidRegionId');
+    if (!REGIONS.some(item => item.id === region)) throw cloudFailure(context, null, 'InvalidRegionId');
     const host = `swas.${region}.aliyuncs.com`;
     const signed = signAliyunV3({ accessKeyId, accessKeySecret }, {
       host, action, version: '2020-06-01', date: this.options.now?.() ?? new Date(),
       nonce: this.options.nonce?.() ?? randomUUID(), query: { RegionId: region, ...params },
     });
-    const { ok, status, json } = await postJson(this.options, `https://${host}/?${signed.query}`,
-      { ...signed.headers, authorization: signed.authorization });
-    if (!ok || json?.Code) throw httpError(status, str(json?.Code) ?? '', credentials);
-    if (!json) throw invalidResponse();
+    const { ok, status, json } = await requestJson(context, this.options, `https://${host}/?${signed.query}`,
+      { method: 'POST', headers: { ...signed.headers, authorization: signed.authorization } });
+    if (action === 'CreateFirewallRule' && (ok || status === 400 || status === 409)
+      && json?.Code === 'FirewallRuleAlreadyExist') throw new DuplicateFirewallRule();
+    if (!ok || !json || json.Code) throw cloudFailure(context, status, json?.Code, json?.Message);
     return json;
   }
 
@@ -86,11 +74,12 @@ export class AliyunSwasAdapter implements CloudProviderAdapter {
   }
 
   async getInstanceDetail(credentials: CloudCredentialValues, region: string, instanceId: string): Promise<CloudInstance> {
-    const data = await this.request(credentials, region, 'ListInstances', {
+    const action = 'ListInstances';
+    const data = await this.request(credentials, region, action, {
       PageNumber: '1', PageSize: '1', InstanceIds: JSON.stringify([instanceId]),
     });
     const instance = rows(data, 'Instances').find(item => item.InstanceId === instanceId);
-    if (!instance) throw new CloudNotFoundError();
+    if (!instance) throw cloudFailure({ provider: PROVIDER, credentials, action }, null, 'ResourceNotFound');
     return mapInstance(instance, region);
   }
 

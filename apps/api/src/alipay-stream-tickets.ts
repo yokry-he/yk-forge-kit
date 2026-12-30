@@ -1,7 +1,8 @@
 import { createHash, randomBytes } from 'node:crypto';
-import { ForbiddenException, Injectable, ServiceUnavailableException, UnauthorizedException, type OnModuleDestroy } from '@nestjs/common';
+import { Injectable, ServiceUnavailableException, UnauthorizedException, type OnModuleDestroy } from '@nestjs/common';
 import { Redis } from 'ioredis';
 import { resolveBuildRedisConfig } from './build-queue.service';
+import { requireOidc } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 
 export interface AlipayStreamIdentity {
@@ -28,7 +29,7 @@ export class AlipayStreamTickets implements OnModuleDestroy {
     return `alipay-stream-ticket:${createHash('sha256').update(ticket).digest('hex')}`;
   }
   async issue(projectId: string, jobId: string, auth: ProjectAuthContext) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('本机模式不能签发日志票据。');
+    requireOidc(auth, 'streamTicket');
     const ticket = randomBytes(32).toString('base64url');
     const expires = Date.now() + 60_000;
     try {

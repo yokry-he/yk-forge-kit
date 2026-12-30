@@ -6,7 +6,7 @@
 
 项目详情的“查看构建”进入 `/projects/:slug/builds`，构建号进入 `/projects/:slug/builds/:buildId`。页面先按 slug 解析项目，再用 UUID 调用构建 API。列表每页 50 条，以最后的构建号加载历史，分页失败保留现有结果；可见时每 5 秒更新已显示的活跃构建，不为列表启动日志流。
 
-owner/editor 可触发与取消，viewer 只读；权限未核实、核实中或核实失败均禁用写操作。进入、focus、重新可见及可见状态每分钟复核权限；服务端始终再次授权。local 仅限非生产回环监听，页面显示“本机模式仅支持查看构建”，不能触发/取消/签发票据。
+OIDC 模式下，owner/editor 可触发与取消，viewer 只读。权限未核实、核实中或核实失败均禁用写操作。进入、focus、重新可见及可见状态每分钟复核权限；服务端始终再次授权。[本机单管理员模式](./multistack-deploy.md#本机单管理员模式)允许触发和取消构建，直接连接日志流，不签发票据。
 
 当前 Docker Runner 只支持与项目模板匹配的 `template:vue-web`、`template:vue-admin`、`template:nuxt-site`。输入来源键后明确提交；不自动重试触发，避免重复构建。模板来源渲染当前项目配置，尚无 Git checkout、上传快照或不可变源码归档。再次构建会预填当前引用，但创建新的构建记录。成功且有可读制品的构建可在预览面板创建、查看和撤销链接；Owner/Editor 可管理，Viewer 可查看元数据，完整 URL 只在创建后展示一次。配置与安全边界见 [B11 静态预览](./preview-links.md)。
 
@@ -19,7 +19,7 @@ owner/editor 可触发与取消，viewer 只读；权限未核实、核实中或
 所有路径前缀 `/api/v1`；项目和构建 ID 是 UUID。
 
 1. `POST /projects/:projectId/builds/:buildId/log-stream-ticket`：OIDC Bearer 鉴权，检查 build:read 与归属，201 返回 `{ticket, expiresAt}`，`Cache-Control: no-store`。票据为 32 随机字节的 43 字符无填充 base64url，有效 60 秒且只能原子消费一次。Redis 仅保存摘要键和绑定身份，不保存 access token。
-2. `GET /projects/:projectId/builds/:buildId/logs/stream?ticket=...&after=0`：使用同源原生 EventSource，无需 withCredentials。local 可省略 ticket。握手再次授权，连接期间最多间隔 15 秒复核；票据期限也是流期限，到期发送 `stream-error(ticket_expired)` 并关闭，客户端重新获取票据。
+2. `GET /projects/:projectId/builds/:buildId/logs/stream?ticket=...&after=0`：使用同源原生 EventSource，无需 withCredentials。local 可省略 ticket。握手再次授权，连接期间最多间隔 15 秒复核；连接最长 60 秒，到期发送 `stream-error(ticket_expired)` 并关闭。OIDC 客户端重连前需重新获取票据。
 3. `after` 是 `0..4294967295` 十进制整数，缺省 0。若有 Last-Event-ID 则优先使用该头，非法返回 400。只发送大于游标的块，严格升序，只有 log 帧有 `id: seq`。
 
 示例帧（JSON 字符串中的换行保持转义）：

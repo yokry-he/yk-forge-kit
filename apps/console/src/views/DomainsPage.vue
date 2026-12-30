@@ -78,13 +78,15 @@ onBeforeUnmount(() => { disposed = true; ++generation; clearTimeout(timer); clea
 </script>
 <template>
   <main class="content domains-page">
-    <RouterLink class="inline-link" :to="{ name: 'project-deployments', params: { slug } }">← 返回 SSH 部署</RouterLink>
-    <h1>自定义域名与 HTTPS</h1>
-    <RouterLink class="inline-link" :to="{ name: 'project-runtime-logs', params: { slug } }">查看运行日志 →</RouterLink>
-    <p v-if="loading" role="status">正在加载项目权限…</p>
-    <ElAlert v-if="accessError || error" :title="accessError || error" type="error" :closable="false" role="alert" />
+    <header class="panel">
+      <RouterLink class="inline-link" :to="{ name: 'project-deployments', params: { slug } }">← 返回 SSH 部署</RouterLink>
+      <h1>自定义域名与 HTTPS</h1>
+      <RouterLink class="inline-link" :to="{ name: 'project-runtime-logs', params: { slug } }">查看运行日志 →</RouterLink>
+      <p v-if="loading" role="status">正在加载项目权限…</p>
+      <ElAlert v-if="accessError || error" :title="accessError || error" type="error" :closable="false" role="alert" />
+    </header>
     <template v-if="project && accessVerified">
-      <section class="summary" aria-label="域名管理">
+      <section class="panel" aria-label="域名管理">
         <ElButton :disabled="busy" @click="refresh">刷新</ElButton>
         <p>先通过 SSH 发布站点。将域名的所有 A/AAAA 指向目标主机，再添加下方 TXT 所有权记录，最后验证并启用 HTTPS。</p>
         <p>Caddy 自动续期；平台每天检查一次，也可手动刷新。检查失败后保留历史证书，HTTPS 可用性未确认；曾取得证书且仍保留声明的绑定会继续每日检查。请留意检查时间及错误。</p>
@@ -119,14 +121,14 @@ onBeforeUnmount(() => { disposed = true; ++generation; clearTimeout(timer); clea
           </div>
         </article>
       </section>
-      <section class="summary" aria-label="域名操作历史">
+      <section class="panel" aria-label="域名操作历史">
         <h2>操作历史</h2><p v-if="!operations.length">暂无操作记录。</p>
         <article v-for="op in operations" :key="op.id" class="operation-row">
           <RouterLink class="inline-link" :to="{ name: 'project-domains', params: { slug, operationId: op.id } }">{{ domainActionText[op.action] }} · {{ domains.find(row => row.id === op.domainId)?.hostname || op.domainId }}</RouterLink>
           <p>{{ domainOperationStatusText[op.status] }} · {{ time(op.createdAt) }} · {{ op.errorCode }}</p>
         </article>
       </section>
-      <section v-if="selected" class="summary" aria-label="域名操作详情">
+      <section v-if="selected" class="panel" aria-label="域名操作详情">
         <h2>{{ domainActionText[selected.action] }} · {{ domainOperationStatusText[selected.status] }}</h2><p>{{ selected.id }}</p>
         <DomainLogViewer :key="`${project.id}:${selected.id}`" :project-id="project.id" :operation-id="selected.id" @status="status" @end="refresh"
           @unauthorized="failure(new ProjectApiError('登录已失效。', 401))" @forbidden="failure(new ProjectApiError('项目访问权限已撤销。', 403))" />
@@ -136,7 +138,7 @@ onBeforeUnmount(() => { disposed = true; ++generation; clearTimeout(timer); clea
 </template>
 <style scoped>
 .domains-page { --el-color-primary: var(--brand); --el-bg-color: var(--panel); --el-fill-color-blank: var(--panel); --el-text-color-primary: var(--text); --el-text-color-regular: var(--text); --el-border-color: var(--line); }
-.summary { margin-block: 1.5rem; padding: 24px; background: var(--panel); }
+.domains-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); overflow-wrap: anywhere; }
 .domain-row, .operation-row { border-top: 1px solid var(--line, #3f3f46); padding: 1rem 0; overflow-wrap: anywhere; }
 .el-form { max-width: 720px; margin-block: 1.5rem; }
 .actions { display: flex; flex-wrap: wrap; gap: .75rem; margin-top: 1rem; }

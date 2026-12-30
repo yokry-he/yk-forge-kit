@@ -1,3 +1,4 @@
+import { resolveStreamIdentity } from './project-authorization';
 import type { IncomingMessage, ServerResponse } from 'node:http';
 import { BadRequestException, Controller, Get, Header, Inject, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { BuildIdSchema } from '@forgekit/contracts';
@@ -41,8 +42,8 @@ export class BuildStreamsController {
     if (req.originalUrl) req.originalUrl = redact(req.originalUrl);
     const projectId = parseBuildInput(BuildIdSchema, id), buildId = parseBuildInput(BuildIdSchema, bid);
     const cursor = streamCursor(req.headers['last-event-id'], query.after);
-    const identity = this.mode === 'local' ? { projectId, buildId, auth: { mode: 'local' as const }, expires: Date.now() + 60_000 }
-      : await this.tickets.take(ticket, projectId, buildId);
+    const identity = await resolveStreamIdentity(this.mode, { projectId, buildId },
+      () => this.tickets.take(ticket, projectId, buildId));
     await this.streams.open(identity, cursor, response);
   }
 }

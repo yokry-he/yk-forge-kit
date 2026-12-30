@@ -10,7 +10,7 @@
 - **Worker 必须以非 root 用户运行**，容器使用该用户的 UID/GID；不要用 `sudo pnpm dev`。Docker daemon 访问权限等同宿主高权限，仅授予可信开发用户，不向构建容器挂载 socket。使用本机 daemon，确保 bind mount 与 Worker 看到相同的绝对路径。
 - Node.js 22 或更高版本、Corepack，使用仓库声明的 pnpm 版本，见 [本地开发](./getting-started.md)。镜像也需包含 Node 22、Corepack、sh 和 GNU timeout，默认使用 `node:22`。
 - 可用的 MySQL 8.0（已完成当前仓库迁移）和 Redis 7；连接配置见 [MySQL 指南](./mysql-docker.md) 与 [构建队列](./worker-build-queue.md)。迁移需按 MySQL 指南先确认目标库和授权，不使用生产库或生产凭证。
-- 控制台和 API 均已配置 OIDC，并使用项目 Owner/Editor 登录；可按 [本机 Keycloak 联调](./keycloak-development.md) 配置身份服务与 `apps/console/.env.local`。默认 `local` 模式只支持查看构建，不能触发构建或管理预览链接。
+- [本机单管理员模式](./multistack-deploy.md#本机单管理员模式)可直接触发和取消构建、管理静态预览链接。使用 OIDC 时，按[本机 Keycloak 联调](./keycloak-development.md)配置控制台与 API，并以项目 Owner/Editor 登录。
 
 以将要运行 Worker 的用户检查 Docker 并预拉镜像：
 
@@ -44,7 +44,7 @@ cp .env.docker-preview.example apps/api/.env
 chmod 600 apps/api/.env
 ```
 
-已有 `apps/api/.env` 时手动合并所需配置，保留已验证的数据库与 OIDC 设置，不要覆盖现有文件。示例中的数据库用户名、密码、库名均为 `replace_me`，必须自行填写；Redis 端口也需与本机服务一致。示例使用上述本机 Keycloak 配置，控制台需按联调指南另行配置，并通过 `http://127.0.0.1:5173` 打开。
+已有 `apps/api/.env` 时手动合并所需配置，不要覆盖现有文件。示例中的数据库用户名、密码、库名均为 `replace_me`，必须自行填写，Redis 端口也需与本机服务一致。示例默认使用 Keycloak。若选择本机单管理员模式，在 `apps/api/.env` 中改为 `AUTH_MODE=local` 并保留 `API_HOST=127.0.0.1`，在 `apps/console/.env.local` 中设置 `VITE_AUTH_MODE=local`，无需启动 Keycloak。
 
 本地推荐值如下：
 
@@ -68,7 +68,7 @@ FORGEKIT_PREVIEW_PORT=3002
 
 ## 启动服务
 
-在仓库根目录、以非 root Worker 用户运行；数据库、Redis、OIDC 应已就绪：
+确认数据库和 Redis 已就绪。使用 OIDC 时还需启动身份服务。在仓库根目录以非 root Worker 用户运行以下命令。
 
 ```bash
 corepack enable
@@ -114,7 +114,7 @@ getent ahostsv4 probe.preview.localhost
 
 ## 从控制台构建并打开预览
 
-1. 打开 `http://127.0.0.1:5173`，通过 OIDC 登录；创建一个 Vue Web 项目，或选择自己具有 Owner/Editor 权限的 `vue-web` 项目。
+1. 打开 `http://127.0.0.1:5173`，使用本地管理员或 OIDC 项目 Owner/Editor 创建或选择一个 `vue-web` 项目。
 2. 在项目详情进入“查看构建”，填写来源键 `sourceRef=template:vue-web`，点击“触发构建”。引用必须与项目模板一致，例如 `vue-admin` 使用 `template:vue-admin`，`nuxt-site` 使用 `template:nuxt-site`。这里重建当前项目配置对应的模板，不读取用户本地源码，不接受 Git 地址或任意宿主路径。
 3. 打开构建详情，等待 Docker 安装、静态构建完成，状态为 `succeeded` 且存在制品。**Noop 构建即使成功也没有制品，不能创建预览链接**；需切换 Docker runner 后重新触发。
 4. 在“预览链接”卡片选择有效期，点击“创建链接”。完整 URL 仅展示一次，点击“复制链接”；若使用 hosts 方案，此时为本次凭证 host 添加解析记录。

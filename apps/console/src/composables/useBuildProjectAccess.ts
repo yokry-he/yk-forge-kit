@@ -4,8 +4,9 @@ import type { ProjectMembersResponse, ProjectRecord } from '@forgekit/contracts'
 import { listProjectMembers } from '../api/project-members';
 import { getProject, ProjectApiError } from '../api/projects';
 import { authSession, clearSession, oidcEnabled } from '../auth/session';
+import { useI18n } from '../i18n/useI18n';
 
-export function useBuildProjectAccess(slug: Readonly<Ref<string>>): {
+export function useBuildProjectAccess(slug: Readonly<Ref<string>>, scope: 'build' | 'mobile-publish' = 'build'): {
   project: Ref<ProjectRecord | null>;
   members: Ref<ProjectMembersResponse | null>;
   loading: Ref<boolean>;
@@ -21,6 +22,7 @@ export function useBuildProjectAccess(slug: Readonly<Ref<string>>): {
   const error = ref('');
   const accessVerified = ref(false);
 
+  const { t } = useI18n();
   const router = useRouter();
   const route = useRoute();
 
@@ -49,7 +51,8 @@ export function useBuildProjectAccess(slug: Readonly<Ref<string>>): {
 
     loading.value = true;
     error.value = '';
-    accessVerified.value = false;
+    // 本机没有成员角色变更。后台复核同一项目时保留正在填写的部署表单和日志连接。
+    if (oidcEnabled || !project.value) accessVerified.value = false;
     members.value = null;
 
     try {
@@ -58,8 +61,8 @@ export function useBuildProjectAccess(slug: Readonly<Ref<string>>): {
       project.value = nextProject;
 
       if (!oidcEnabled) {
-        members.value = null;
-        accessVerified.value = true;
+        accessVerified.value = scope === 'build';
+        if (!accessVerified.value) error.value = t('builds.mobileOidcRequired');
         return;
       }
 
@@ -142,16 +145,10 @@ export function useBuildProjectAccess(slug: Readonly<Ref<string>>): {
     }
   }, { flush: 'sync' });
 
-  const canRun = computed<boolean>(() => {
-    if (!oidcEnabled || !accessVerified.value) return false;
+  const canRun = computed(() => {
+    if (!accessVerified.value) return false;
     const role = members.value?.currentRole;
-    return role === 'owner' || role === 'editor';
-  });
-
-  const canCancel = computed<boolean>(() => {
-    if (!oidcEnabled || !accessVerified.value) return false;
-    const role = members.value?.currentRole;
-    return role === 'owner' || role === 'editor';
+    return !oidcEnabled || role === 'owner' || role === 'editor';
   });
 
   return {
@@ -161,7 +158,7 @@ export function useBuildProjectAccess(slug: Readonly<Ref<string>>): {
     error,
     accessVerified,
     canRun,
-    canCancel,
+    canCancel: canRun,
     refresh,
   };
 }

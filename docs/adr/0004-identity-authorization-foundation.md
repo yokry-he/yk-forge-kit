@@ -38,3 +38,9 @@ YKForgeKit 将支持多用户、项目协作、CLI 执行器及云端发布。�
 - [OWASP Authorization Cheat Sheet](https://cheatsheetseries.owasp.org/cheatsheets/Authorization_Cheat_Sheet.html)
 - [NestJS Authorization](https://docs.nestjs.com/security/authorization)
 - [Drizzle MySQL Indexes & Constraints](https://orm.drizzle.team/docs/mysql/indexes-constraints)
+
+## 补充决策 · 非生产回环环境的本机操作身份
+
+本机模式没有 OIDC 成员。构建、SSH 目标和预览链接需要可被外键引用的操作人，发布审计和限流也需要跨请求稳定的身份。由 API 的 `project-authorization.ts` 统一解析操作主体。只在需要主体时幂等创建固定的本地管理员，不授予成员角色，不建立外部身份，保留旧项目的显式认领流程。沿用现有表和主键，历史审计不回填。具体能力、保留 UUID 与升级回退见[本机单管理员模式](../zh-CN/multistack-deploy.md#本机单管理员模式)。
+
+本机访问仍以受信任的单人环境为前提，保持生产禁用和回环绑定。构建、部署、域名和运行日志在该模式下按 ADR-0010 的本机流程连接，仍检查项目归属、会话归属和连接配额。OIDC 模式沿用项目角色、身份限流和一次性票据。个人 AI 配置与分类、成员角色修改、项目邀请、小程序上传及 Android 打包继续要求 OIDC。切换模式时同步更新控制台与 API。

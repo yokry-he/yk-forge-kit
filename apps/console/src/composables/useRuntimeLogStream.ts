@@ -2,6 +2,7 @@ import { ref, watch, onScopeDispose, type Ref } from 'vue';
 import { BuildLogChunkSchema, RuntimeStreamStatusSchema, RuntimeStreamEndSchema, BuildStreamErrorSchema,
   type RuntimeLogSession, type BuildLogChunk, type RuntimeStreamEnd } from '@forgekit/contracts';
 import { listRuntimeLogs, createRuntimeStreamTicket, runtimeLogStreamUrl, cancelRuntimeSession } from '../api/runtime-logs';
+import { oidcEnabled } from '../auth/session';
 import { ProjectApiError } from '../api/projects';
 import { createBuildLogTextSanitizer } from '../utils/build-log-text';
 
@@ -81,7 +82,7 @@ export function useRuntimeLogStream(projectId: Readonly<Ref<string>>, sessionId:
     invalidate(); const gen = generation;
     state.value = 'connecting'; error.value = ''; accessError.value = null; end.value = null;
     try {
-      const ticket = (await createRuntimeStreamTicket(projectId.value, sessionId.value)).ticket;
+      const ticket = oidcEnabled ? (await createRuntimeStreamTicket(projectId.value, sessionId.value)).ticket : undefined;
       if (gen !== generation) return;
       const es = new EventSource(runtimeLogStreamUrl(projectId.value, sessionId.value, { after: lastSeq.value, ...(ticket ? { ticket } : {}) }));
       source = es;

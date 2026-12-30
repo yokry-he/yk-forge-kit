@@ -16,6 +16,7 @@ import {
   createCloudAccount, ensureCloudFirewall, importCloudTarget, listCloudAccounts, listCloudFirewall, listCloudInstances,
   listCloudProviders, removeCloudAccount, validateCloudAccount,
 } from '../../api/cloud';
+import { accessControls, type CloudError } from '../../api/cloud-error';
 import { ProjectApiError } from '../../api/projects';
 import { showToast } from '../../toast/toast';
 import { useI18n } from '../../i18n/useI18n';
@@ -37,8 +38,8 @@ const instanceState = ref<'idle' | 'loading' | 'loaded'>('idle');
 const loadingFirewall = ref(false);
 const firewall = ref<CloudFirewallRule[]>([]);
 const busy = ref(false);
-const error = ref('');
-const accountError = ref('');
+const error = ref<string | CloudError>('');
+const accountError = ref<string | CloudError>('');
 const accountForm = reactive<CloudAccountCreate>({ provider: '', name: '', credentials: {}, defaultRegion: '' });
 const importVisible = ref(false);
 const importing = ref<CloudInstance | null>(null);
@@ -74,7 +75,21 @@ function statusLabel(status: string) {
   return label === key ? t('cloud.state.unknown') : label;
 }
 
+function alertText(value: string | CloudError) {
+  if (typeof value === 'string') return value;
+  const reason = value.reason === 'provider_error' && value.providerCode === 'FirewallRuleLimitExceed'
+    ? 'firewallLimit' : value.reason;
+  return t('cloud.failure.' + reason, {
+    provider: t('cloud.provider.' + value.provider), action: value.action, control: accessControls[value.provider],
+  });
+}
+
 function failure(reason: unknown, destination = error): void {
+  // 厂商的 IAM 拒绝和资源不存在不代表项目访问失效，保留表单及操作上下文。
+  if (reason instanceof ProjectApiError && reason.cloudError) {
+    destination.value = reason.cloudError;
+    return;
+  }
   destination.value = reason instanceof ProjectApiError ? reason.message : t('cloud.error');
   if (reason instanceof ProjectApiError && reason.status === 401) emit('unauthorized');
   if (reason instanceof ProjectApiError && [403, 404].includes(reason.status)) emit('forbidden');
@@ -104,6 +119,7 @@ function selectAccount(id: string): void {
 }
 
 function resetInstances() {
+  error.value = '';
   scrolled.value = false;
   instanceState.value = 'idle';
   instances.value = [];
@@ -172,6 +188,7 @@ async function loadInstances(): Promise<void> {
 
 function openImport(instance: CloudInstance): void {
   if (!props.canManage) return;
+  error.value = '';
   importing.value = instance;
   Object.assign(importForm, { name: instance.name || instance.instanceId, host: instance.publicIp ?? '', port: 22, username: 'deploy', hostKey: '', basePath: '/srv/forgekit', retention: 5, privateKey: '' });
   importVisible.value = true;
@@ -243,7 +260,7 @@ onBeforeUnmount(() => { ++generation; });
   <section class="panel cloud-panel" :aria-label="t('cloud.section')">
     <h2>{{ t('cloud.section') }}</h2>
     <p>{{ t('cloud.intro') }}</p>
-    <div v-if="error" role="alert" class="deploy-error">{{ error }}</div>
+    <div v-if="error && !importVisible" role="alert" class="deploy-error">{{ alertText(error) }}</div>
     <p v-if="catalogState === 'loading'" role="status">{{ t('cloud.loadingCatalog') }}</p>
     <ElButton v-if="catalogState === 'error'" @click="refresh">{{ t('projects.retry') }}</ElButton>
 
@@ -299,7 +316,7 @@ onBeforeUnmount(() => { ++generation; });
             <ElOption v-for="r in formProvider.regions" :key="r.id" :label="`${r.id} · ${r.name}`" :value="r.id" />
           </ElSelect>
         </label>
-        <div v-if="accountError" role="alert" class="deploy-error">{{ accountError }}</div>
+        <div v-if="accountError" role="alert" class="deploy-error">{{ alertText(accountError) }}</div>
         <div class="deploy-toolbar">
           <ElButton class="deploy-button" type="primary" native-type="submit" :loading="busy">{{ t('cloud.saveAccount') }}</ElButton>
           <ElButton class="deploy-button" :disabled="busy" @click="chooseProvider('')">{{ t('cloud.cancel') }}</ElButton>
@@ -391,6 +408,7 @@ onBeforeUnmount(() => { ++generation; });
       <label>{{ t('cloud.basePath') }}<ElInput v-model="importForm.basePath" :aria-label="t('cloud.basePath')" :disabled="busy" /></label>
       <label>{{ t('cloud.retention') }}<ElInputNumber v-model="importForm.retention" :aria-label="t('cloud.retention')" :min="1" :max="50" :disabled="busy" /></label>
       <label>{{ t('cloud.privateKey') }}<ElInput v-model="importForm.privateKey" :aria-label="t('deploy.key')" type="textarea" :rows="4" autocomplete="off" :disabled="busy" /></label>
+      <div v-if="error" role="alert" class="deploy-error">{{ alertText(error) }}</div>
       <template #footer>
         <ElButton :disabled="busy" @click="importVisible = false">{{ t('cloud.cancel') }}</ElButton>
         <ElButton type="primary" :loading="busy" @click="submitImport">{{ t('cloud.importConfirm') }}</ElButton>

@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { LOCAL_ADMIN_ID } from '../src/project-authorization';
+import type { ProjectAuthContext } from '../src/project-auth-context';
 import { randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, HttpException, Module, NotFoundException, UnauthorizedException, type INestApplication } from '@nestjs/common';
@@ -26,10 +28,10 @@ const get = vi.spyOn(BuildRepository.prototype, 'get'), create = vi.spyOn(Previe
 const list = vi.spyOn(PreviewLinkRepository.prototype, 'listActive'), revoke = vi.spyOn(PreviewLinkRepository.prototype, 'revoke');
 const consume = vi.fn(), requireIndex = vi.fn(); const baseUrl = new URL('http://preview.localhost:3002');
 const projects = {
-  findUserId: vi.fn(async () => actorId),
-  findById: vi.fn(async (id: string, auth: { subject: string }, permission: ProjectPermission) => {
-    if (id !== projectId || auth.subject === 'outsider') throw new NotFoundException();
-    if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException();
+  ensureLocalAdmin: vi.fn(), findUserId: vi.fn(async () => actorId),
+  findById: vi.fn(async (id: string, auth: ProjectAuthContext, permission: ProjectPermission) => {
+    if (id !== projectId || (auth.mode === 'oidc' && auth.subject === 'outsider')) throw new NotFoundException();
+    if (auth.mode === 'oidc' && !canAccessProject(auth.subject, permission)) throw new ForbiddenException();
     return { id, template: 'vue-web' };
   }),
 };
@@ -59,7 +61,21 @@ beforeEach(() => {
   vi.clearAllMocks(); get.mockResolvedValue({ ...initial }); create.mockResolvedValue({ ...row }); list.mockResolvedValue([{ ...row }]);
   revoke.mockResolvedValue(true); consume.mockResolvedValue(undefined); requireIndex.mockResolvedValue(undefined);
 });
+const local = { mode: 'local' } as const;
 describe('B11 preview link HTTP API', () => {
+  it('本机管理员可创建、查看和撤销预览，仍禁止源码快照', async () => {
+    const service = app.get(PreviewLinksService);
+    await service.create(projectId, buildId, {}, local);
+    const audit = { projectId, actorUserId: LOCAL_ADMIN_ID };
+    expect(create).toHaveBeenCalledWith(expect.objectContaining({ createdBy: LOCAL_ADMIN_ID }), audit);
+    expect(await service.list(projectId, buildId, local)).toHaveLength(1);
+    await service.revoke(projectId, buildId, linkId, local);
+    expect(revoke).toHaveBeenCalledWith(buildId, linkId, audit);
+    expect(consume).toHaveBeenCalledWith('preview-create', 'local', LOCAL_ADMIN_ID);
+    expect(consume).toHaveBeenCalledWith('preview-revoke', 'local', LOCAL_ADMIN_ID);
+    get.mockResolvedValueOnce({ ...initial, sourceRef: 'deploy:source:' + randomUUID() });
+    await expect(service.create(projectId, buildId, {}, local)).rejects.toMatchObject({ status: 409 });
+  });
   it('requires authentication on all routes', async () => {
     for (const [method, suffix] of [['GET', ''], ['POST', ''], ['DELETE', `/${linkId}`]]) expect((await request(null, method, undefined, suffix)).status).toBe(401);
   });
@@ -112,12 +128,6 @@ describe('B11 preview link HTTP API', () => {
     revoke.mockResolvedValueOnce(false); expect((await request('editor', 'DELETE', undefined, `/${linkId}`)).status).toBe(204);
     consume.mockRejectedValueOnce(new HttpException('quota', 429));
     expect((await request('owner', 'POST', {})).status).toBe(429); expect(create).not.toHaveBeenCalled();
-  });
-  it('blocks local identities on reads and writes', async () => {
-    const service = app.get(PreviewLinksService);
-    await expect(service.create(projectId, buildId, {}, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(service.list(projectId, buildId, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
-    await expect(service.revoke(projectId, buildId, linkId, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
   });
 });
 

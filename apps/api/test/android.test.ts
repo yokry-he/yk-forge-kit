@@ -72,6 +72,11 @@ beforeEach(() => {
   logList.mockResolvedValue([]); high.mockResolvedValue(0); consume.mockResolvedValue(undefined); enqueue.mockResolvedValue(undefined);
 });
 describe('B18 Android APIs', () => {
+  it('本机模式禁止读取配置及发起任务', async () => {
+    const service = app.get(AndroidService);
+    await expect(service.config(pid, { mode: 'local' })).rejects.toMatchObject({ status: 403 });
+    await expect(service.trigger(pid, input, { mode: 'local' })).rejects.toMatchObject({ status: 403 });
+  });
   it('encrypts signing as a whole; reads and audit-facing metadata never include ciphertext or signing fields', async () => {
     save.mockImplementationOnce(async (projectId, metadata, encrypted) => {
       expect(metadata).toEqual(settings); expect(encrypted).not.toContain(signing.storePassword);

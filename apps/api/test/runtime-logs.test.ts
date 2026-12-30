@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { LOCAL_ADMIN_ID } from '../src/project-authorization';
+import type { ProjectAuthContext } from '../src/project-auth-context';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, HttpException, Module, NotFoundException, UnauthorizedException, type INestApplication } from '@nestjs/common';
@@ -24,10 +26,10 @@ const enqueue = vi.fn(), requireConfigured = vi.fn(), consume = vi.fn();
 @Module({ controllers: [RuntimeLogsController], providers: [RuntimeLogsService, ProjectApiGuard,
   { provide: DatabaseService, useValue: { db: {} } },
   { provide: ProjectsService, useValue: {
-    findUserId: async () => actor,
-    findById: async (pid: string, auth: { subject: string }, permission: ProjectPermission) => {
-      if (pid !== projectId || auth.subject === 'outsider') throw new NotFoundException();
-      if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id: pid };
+    ensureLocalAdmin: vi.fn(), findUserId: async () => actor,
+    findById: async (pid: string, auth: ProjectAuthContext, permission: ProjectPermission) => {
+      if (pid !== projectId || (auth.mode === 'oidc' && auth.subject === 'outsider')) throw new NotFoundException();
+      if (auth.mode === 'oidc' && !canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id: pid };
     },
   } }, { provide: RuntimeLogQueueService, useValue: { enqueue, requireConfigured } },
   { provide: InvitationRateLimiter, useValue: { consume } },
@@ -50,7 +52,21 @@ beforeEach(() => {
   vi.clearAllMocks(); create.mockResolvedValue(row); get.mockResolvedValue(row); finish.mockResolvedValue(undefined); list.mockResolvedValue([]);
   enqueue.mockResolvedValue(undefined); consume.mockResolvedValue(undefined);
 });
+const local = { mode: 'local' } as const;
 describe('B15 default-deny runtime log APIs', () => {
+  it('本机管理员可查看自己的容器日志，不能读取其他身份的会话', async () => {
+    const service = app.get(RuntimeLogsService);
+    const container = RuntimeLogInputSchema.parse({ source: 'container', deployTargetId: id, lines: 25 });
+    const session = { ...row, actorUserId: LOCAL_ADMIN_ID, domainId: null, input: container };
+    create.mockResolvedValueOnce(session);
+    await service.create(projectId, container, local);
+    expect(create).toHaveBeenCalledWith(projectId, LOCAL_ADMIN_ID, container);
+    expect(consume).toHaveBeenCalledWith('runtime-start', 'local', LOCAL_ADMIN_ID);
+    await expect(service.get(projectId, id, local)).rejects.toMatchObject({ status: 404 });
+    get.mockResolvedValueOnce(session);
+    expect(await service.logs(projectId, id, 0, 10, local)).toEqual([]);
+    expect(consume).toHaveBeenCalledWith('runtime-poll', 'local', LOCAL_ADMIN_ID);
+  });
   it('通过现有只读会话查看容器日志，禁止指定容器名或其他版本', async () => {
     const body = { source: 'container', deployTargetId: id, lines: 25 };
     for (const extra of [{ domainId: id }, { releaseId: id }, { name: 'db' }, { command: 'docker ps' }]) {
@@ -67,10 +83,9 @@ describe('B15 default-deny runtime log APIs', () => {
     create.mockRejectedValueOnce(new DeployConflictError());
     expect((await request('', 'POST', body)).status).toBe(409);
   });
-  it('allows viewer/editor/owner reads and session starts; denies unknown, local, anonymous and outsiders', async () => {
+  it('allows viewer/editor/owner reads and session starts; denies unknown, anonymous and outsiders', async () => {
     for (const role of ['owner', 'editor', 'viewer']) expect((await request('', 'POST', input, role)).status).toBe(201);
     for (const [role, status] of [[null, 401], ['outsider', 404], ['unknown', 403]] as const) expect((await request('', 'POST', input, role)).status).toBe(status);
-    await expect(app.get(RuntimeLogsService).create(projectId, input, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     get.mockResolvedValueOnce({ ...row, projectId: randomUUID() }); expect((await request('/' + id)).status).toBe(404);
     get.mockResolvedValueOnce({ ...row, actorUserId: randomUUID() }); expect((await request('/' + id)).status).toBe(404);
   });

@@ -1,5 +1,7 @@
+import { resolveStreamIdentity } from './project-authorization';
+import { resolveAuthConfig } from './auth.config';
 import type { IncomingMessage, ServerResponse } from 'node:http';
-import { BadRequestException, Controller, Get, Header, Inject, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
+import { Controller, Get, Header, Inject, Param, Post, Query, Req, Res, UseGuards } from '@nestjs/common';
 import { BuildIdSchema } from '@forgekit/contracts';
 import { parseBuildInput } from './builds.controller';
 import { DomainsService } from './domains.service';
@@ -11,6 +13,7 @@ import { requireProjectAuth, type ProjectAuthRequest } from './project-auth-cont
 import { streamCursor } from './build-streams.controller';
 @Controller('api/v1/projects/:id/domain-operations/:operationId')
 export class DomainStreamsController {
+  private readonly mode = resolveAuthConfig(process.env).mode;
   constructor(@Inject(DomainsService) private readonly domains: DomainsService,
     @Inject(DomainStreamTickets) private readonly tickets: DomainStreamTickets,
     @Inject(DomainStreamsService) private readonly streams: DomainStreamsService) {}
@@ -35,7 +38,8 @@ export class DomainStreamsController {
     if (req.originalUrl) req.originalUrl = redact(req.originalUrl);
     const projectId = parseBuildInput(BuildIdSchema, id), operationId = parseBuildInput(BuildIdSchema, bid);
     const cursor = streamCursor(req.headers['last-event-id'], query.after);
-    const identity = await this.tickets.take(ticket, projectId, operationId);
+    const identity = await resolveStreamIdentity(this.mode, { projectId, operationId },
+      () => this.tickets.take(ticket, projectId, operationId));
     await this.streams.open(identity, cursor, response);
   }
 }

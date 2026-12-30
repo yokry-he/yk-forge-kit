@@ -4,7 +4,7 @@ import { RouterLink, useRoute, useRouter } from 'vue-router';
 import type { Build } from '@forgekit/contracts';
 import { listBuilds, getBuild } from '../api/builds';
 import { ProjectApiError } from '../api/projects';
-import { clearSession, oidcEnabled } from '../auth/session';
+import { clearSession } from '../auth/session';
 import { useBuildProjectAccess } from '../composables/useBuildProjectAccess';
 import BuildStatusBadge from '../components/builds/BuildStatusBadge.vue';
 import BuildTriggerForm from '../components/builds/BuildTriggerForm.vue';
@@ -294,34 +294,28 @@ onUnmounted(() => {
 
     <div v-if="readDenied" class="state-card" role="alert">{{ readDenied }} <button type="button" class="subtle-button" @click="refreshAll">重试</button></div>
     <template v-if="project && !accessError && !readDenied">
-      <div class="intro">
-        <p class="eyebrow">项目</p>
-        <h1>{{ project.name }}</h1>
-        <p>构建记录</p>
-        <RouterLink
-          :to="{ name: 'project-detail', params: { slug: project.slug } }"
-          class="primary-link"
-        >
-          返回项目
-        </RouterLink>
-      </div>
-
-      <section class="section-toolbar">
-        <button type="button" class="subtle-button" @click="refreshAll">刷新</button>
+      <section class="panel">
+        <div class="intro build-panel-header">
+          <h1>{{ project.name }}</h1>
+          <RouterLink :to="{ name: 'project-detail', params: { slug: project.slug } }" class="primary-link">
+            返回项目
+          </RouterLink>
+        </div>
+        <BuildTriggerForm
+          :project-id="project.id"
+          :can-run="canRun"
+          @created="onBuildCreated"
+          @unauthorized="handleUnauthorized"
+          @forbidden="refreshAccess"
+        />
       </section>
 
-      <p v-if="!oidcEnabled" role="status">本机模式仅支持查看构建</p>
-      <BuildTriggerForm
-        :project-id="project.id"
-        :can-run="canRun"
-        @created="onBuildCreated"
-        @unauthorized="handleUnauthorized"
-        @forbidden="refreshAccess"
-      />
-
-      <section>
-        <h2>构建记录</h2>
-        <SlidingTabs v-model="statusFilter" :tabs="statusTabs" label="构建状态筛选" />
+      <section class="panel">
+        <div class="build-panel-header">
+          <h2 id="build-history-title">构建记录</h2>
+          <button type="button" class="subtle-button" @click="refreshAll">刷新</button>
+        </div>
+        <SlidingTabs class="build-status-tabs" v-model="statusFilter" :tabs="statusTabs" label="构建状态筛选" />
 
         <p v-if="loadingBuilds" class="state-card" role="status">正在加载构建记录...</p>
 
@@ -330,7 +324,7 @@ onUnmounted(() => {
           <button type="button" class="subtle-button" @click="loadFirstPage">重试</button>
         </div>
 
-        <template v-else>
+        <div v-else class="build-table-scroll" tabindex="0" role="region" aria-labelledby="build-history-title">
           <table class="build-table">
             <thead>
               <tr>
@@ -385,8 +379,14 @@ onUnmounted(() => {
           >
             {{ loadingMore ? '加载中...' : '加载更多' }}
           </button>
-        </template>
+        </div>
       </section>
     </template>
   </div>
 </template>
+
+<style scoped>
+.build-list-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); overflow-wrap: anywhere; }
+.build-table-scroll, .build-status-tabs { max-width: 100%; overflow-x: auto; }
+.build-table { min-width: 32rem; }
+</style>

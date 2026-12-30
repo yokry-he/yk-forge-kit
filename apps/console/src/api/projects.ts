@@ -1,9 +1,10 @@
 import type { BeginnerPlatform, ProjectRecord } from '@forgekit/contracts';
 import type { ProjectOptions } from '@forgekit/project-core';
+import { parseCloudError, type CloudError } from './cloud-error';
 import { getAccessToken } from '../auth/session';
 
 export class ProjectApiError extends Error {
-  constructor(message: string, readonly status: number) {
+  constructor(message: string, readonly status: number, readonly cloudError?: CloudError) {
     super(message);
     this.name = 'ProjectApiError';
   }
@@ -25,7 +26,8 @@ export async function apiRequest<T>(path: string, init?: RequestInit, timeoutMs 
     const body: unknown = await response.json().catch(() => null);
     const message = body && typeof body === 'object' && 'message' in body && typeof body.message === 'string'
       ? body.message : `请求失败（HTTP ${response.status}）。`;
-    throw new ProjectApiError(response.status === 401 ? '需要登录或当前会话已失效，请重新登录。' : message, response.status);
+    const cloudError = body && typeof body === 'object' && 'cloudError' in body ? parseCloudError(body.cloudError) : undefined;
+    throw new ProjectApiError(response.status === 401 ? '需要登录或当前会话已失效，请重新登录。' : message, response.status, cloudError);
   }
   // No Content / Reset Content responses have no JSON body (including DELETE).
   if (response.status === 204 || response.status === 205) return (options.emptyAsNull ? null : undefined) as T;
