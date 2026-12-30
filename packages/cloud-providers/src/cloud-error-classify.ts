@@ -68,11 +68,12 @@ function classify(code: string, message: string, status: number | null): Reason 
   if (/(access\s*key|密钥|token).{0,24}(disabled|expired|inactive|禁用|过期|停用)/i.test(message)) {
     return 'key_expired_or_disabled';
   }
-  if (/signature.{0,48}(not\s*match|mismatch|invalid|fail|incorrect)|invalid\s*signature/i.test(message)
+  if (/signature.{0,48}(not\s*match|mismatch|invalid|fail|incorrect)|invalid\s*signature|sign\s*result\s*is\s*not\s*same/i.test(message)
     || /签名.{0,8}(不匹配|错误|无效|失败|不一致|不正确)/.test(message)) {
     return 'signature_mismatch';
   }
-  if (/invalid\s*access\s*key|(access\s*key|密钥).{0,24}(not\s*(found|exist)|invalid|无效|不存在)/i.test(message)) {
+  // 京东云对不存在的 AccessKey 返回 403 "secret key is null"。
+  if (/invalid\s*access\s*key|(access\s*key|secret\s*key|密钥).{0,24}(not\s*(found|exist)|invalid|无效|不存在)|secret\s*key\s*is\s*(null|empty)/i.test(message)) {
     return 'invalid_credentials';
   }
   if (/throttl|too many requests|rate limit|限流|请求过于频繁/i.test(message)) return 'rate_limited';

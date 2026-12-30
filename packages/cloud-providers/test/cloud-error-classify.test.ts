@@ -158,3 +158,19 @@ it.each([0, 4070])('操作名不能泄露带分隔符或跨越截断位置的密
   await expect(new JdcloudLavmAdapter({ fetch }).validateCredentials({ accessKeyId: account, secretAccessKey }))
     .rejects.toMatchObject({ detail: { action: 'lavm:describeInstances' } });
 });
+
+describe('京东云真实网关文案', () => {
+  const credentials = { accessKeyId: account, secretAccessKey: secret };
+  const cases = [
+    [403, { error: { code: 403, status: 'HTTP_FORBIDDEN', message: 'You are not authorized to perform (lavm:describeInstances) on resource (*) [IAM] [gw]' } }, 'missing_permission'],
+    [401, { error: { code: 401, status: 'ACCESS_ERROR', message: 'sign result is not same [gw]' } }, 'signature_mismatch'],
+    [403, { error: { code: 403, status: 'HTTP_FORBIDDEN', message: 'secret key is null [gw]' } }, 'invalid_credentials'],
+  ] as const;
+  it.each(cases)('HTTP %s %# -> %s', async (status, body, reason) => {
+    const fetch: CloudFetch = async () => response(status, body);
+    const adapter = new JdcloudLavmAdapter({ fetch });
+    const error = await adapter.listInstances(credentials, 'cn-north-1').catch((e: unknown) => e) as { detail?: CloudErrorDetail };
+    expect(error.detail?.reason).toBe(reason);
+    expect(error.detail?.action).toBe('lavm:describeInstances');
+  });
+});
