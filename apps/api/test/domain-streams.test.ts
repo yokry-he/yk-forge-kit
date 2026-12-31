@@ -108,8 +108,22 @@ describe('SSE HTTP endpoint', () => {
     await expect(controller.stream(projectId, operationId, { ticket: 'private' }, req as Parameters<DomainStreamsController['stream']>[3], new Response().node)).rejects.toMatchObject({ status: 401 });
     expect(req.url).toBe('/logs/stream'); expect(req.originalUrl).not.toContain('private');
   });
-  it('local mode rejects streams without operation tickets', async () => {
+  it('OIDC 不接受免票请求，本机免票连接仍按游标回放并校验资源', async () => {
     expect((await fetch(`${base}/logs/stream?after=2`)).status).toBe(401);
+    vi.stubEnv('AUTH_MODE', 'local');
+    const local = await NestFactory.create(TestApp, { logger: false });
+    try {
+      await local.listen(0, '127.0.0.1');
+      const url = `${await local.getUrl()}/api/v1/projects/${projectId}/domain-operations/${operationId}`;
+      const response = await fetch(`${url}/logs/stream?after=2`);
+      expect(response.status).toBe(200);
+      const body = await response.text();
+      expect(body).toContain('行3');
+      expect(body).not.toContain('行2');
+      expect(get).toHaveBeenCalledWith(projectId, operationId, { mode: 'local' });
+      expect((await fetch(`${url}/log-stream-ticket`, { method: 'POST' })).status).toBe(403);
+      expect(redis.data.size).toBe(0);
+    } finally { await local.close(); vi.stubEnv('AUTH_MODE', 'oidc'); }
   });
   it('validates decimal uint32 cursors before streaming, including header precedence', async () => {
     for (const input of ['-1', '1.1', '1e2', '4294967296', '', '1&after=2']) {

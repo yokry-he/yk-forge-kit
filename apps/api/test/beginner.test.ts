@@ -61,6 +61,7 @@ describe('B21 HTTP and optional AI', () => {
     for (const [path, method, body] of [['/classify', 'POST', { description: 'web' }], ['/ai-config', 'GET', undefined], ['/ai-config', 'PUT', { apiKey: secret }], ['/ai-config', 'DELETE', undefined]] as const) {
       expect((await request(path, method, body, null)).status).toBe(401);
     }
+    await expect(app.get(BeginnerService).config({ mode: 'local' })).rejects.toMatchObject({ status: 403 });
     await expect(app.get(BeginnerService).classify('web', { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     expect(config).not.toHaveBeenCalled(); expect(consume).not.toHaveBeenCalled();
   });

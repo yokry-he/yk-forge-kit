@@ -1,9 +1,10 @@
-import { BadRequestException, ForbiddenException, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, Logger, ServiceUnavailableException } from '@nestjs/common';
 import { BeginnerSuggestionSchema, type BeginnerConfigInput, type BeginnerConfigMetadata, type BeginnerResult } from '@forgekit/contracts';
 import { BeginnerKeyRequiredError, BeginnerRepository, deployEncryptionKey, encryptBeginnerKey, decryptBeginnerKey, type BeginnerConfigRow } from '@forgekit/db';
 import { DatabaseService } from './database.service';
 import { IdentityAccountsService } from './identity-accounts.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
+import { requireOidc } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 import { classifyKeywords, compatibleSuggestion } from './beginner-classifier';
 import { BeginnerAiClient, BEGINNER_AI_TIMEOUT_MS } from './beginner-ai';
@@ -18,7 +19,7 @@ export class BeginnerService {
     @Inject(BeginnerAiClient) private readonly ai: BeginnerAiClient) {}
   private get repository() { return new BeginnerRepository(this.database.db); }
   private async actor(auth: ProjectAuthContext, quota?: 'beginner-classify' | 'beginner-config-write') {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('新手模式需要已验证的 OIDC 身份。');
+    requireOidc(auth, 'beginner');
     if (quota) await this.limiter.consume(quota, auth.issuer, auth.subject);
     try { return await this.identities.ensureUser(auth); }
     catch { throw new ServiceUnavailableException('新手模式账户暂不可用。'); }

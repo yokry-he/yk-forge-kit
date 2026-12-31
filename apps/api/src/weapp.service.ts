@@ -8,6 +8,7 @@ import { DatabaseService } from './database.service';
 import { ProjectsService } from './projects.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
 import { WeappQueueService } from './weapp-queue.service';
+import { requireOidc } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 @Injectable()
 export class WeappService {
@@ -17,7 +18,7 @@ export class WeappService {
     @Inject(InvitationRateLimiter) private readonly limiter: InvitationRateLimiter) {}
   private get repository() { return new WeappRepository(this.database.db); }
   private async authorize(projectId: string, auth: ProjectAuthContext, permission: 'deploy:read' | 'deploy:manage' | 'deploy:run' = 'deploy:read') {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('小程序上传需要已验证的项目成员身份。');
+    requireOidc(auth, 'miniProgramUpload');
     const project = await this.projects.findById(projectId, auth, permission);
     if (project.template !== 'uniapp') throw new BadRequestException('仅 uniapp 项目支持微信上传。');
     const actor = await this.projects.findUserId(auth);

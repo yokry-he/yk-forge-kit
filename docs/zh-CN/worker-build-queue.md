@@ -56,11 +56,11 @@ worker 输出 JSON `worker_ready`、`worker_heartbeat`（ok/unavailable）、`jo
 
 ## API
 
-统一前缀 `/api/v1`，项目参数为 UUID（现有项目详情仍按 slug）。读操作沿用 ProjectApiGuard 和成员校验；owner/editor 可触发/取消，viewer 可读，非成员 404，角色不足 403，无令牌 401。local 模式保留现有本地只读能力，但触发/取消要求 OIDC 成员，不伪造触发者。
+统一前缀 `/api/v1`，项目参数为 UUID（现有项目详情仍按 slug）。OIDC 模式沿用 ProjectApiGuard 和成员校验。owner/editor 可触发/取消，viewer 可读，非成员 404，角色不足 403，无令牌 401。[本地管理员](./multistack-deploy.md#本机单管理员模式)可触发、取消和查看构建，审计记录保留其固定 UUID。
 
 | 方法与路径（相对 /api/v1） | 参数与结果 |
 | --- | --- |
-| POST /projects/:id/builds | 严格 JSON `{ "sourceRef": "template:vue-web" }`；1–1024 字符；template 取项目记录，触发者取认证身份；201 返回 Build；Docker 仅支持对应模板引用 |
+| POST /projects/:id/builds | 严格 JSON `{ "sourceRef": "template:vue-web" }`；1–1024 字符；template 取项目记录，触发者由 API 根据认证模式确定；201 返回 Build；Docker 仅支持对应模板引用 |
 | GET /projects/:id/builds | `beforeNumber` 排他游标，`limit` 默认 50、1–1000；构建号倒序数组 |
 | GET /projects/:id/builds/:buildId | 完整 Build，时间为 ISO UTC |
 | POST /projects/:id/builds/:buildId/cancel | 空请求或 `{}`；201 返回取消后的 Build |
@@ -68,7 +68,7 @@ worker 输出 JSON `worker_ready`、`worker_heartbeat`（ok/unavailable）、`jo
 
 列表下一页传最后一条 number；日志下一页传最后一条 seq，空数组表示暂时没有新日志。跨项目 buildId 一律 404。API 持久化 sourceRef 而不抓取源码；B09 Docker 模式只接受与项目模板一致的 `template:<模板ID>`（例如 `template:vue-web`），使用当前模板重建，不是不可变快照。快照/Git 引用尚未实现，在 Docker 模式会失败；不能把它直接当本地路径或 shell 命令。
 
-触发、取消分别按 OIDC 身份限流 30 次/小时、60 次/小时，跨 API 实例共享已有原子计数表的独立配额，超额 429。迁移 0009 的 build_audit 保存 triggered/canceled、项目、构建和操作者 ID，与创建/取消同事务；无变化取消不重复记录。保留期/清理策略同已有审计计数表，尚未提供自动清理任务。
+触发、取消分别按操作人限流 30 次/小时、60 次/小时，跨 API 实例共享已有原子计数表的独立配额，超额 429。迁移 0009 的 build_audit 保存 triggered/canceled、项目、构建和操作者 ID，与创建/取消同事务；无变化取消不重复记录。保留期/清理策略同已有审计计数表，尚未提供自动清理任务。
 
 ## 本地运行与验证
 

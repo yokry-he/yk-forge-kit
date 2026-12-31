@@ -1,9 +1,10 @@
-import { ForbiddenException, Inject, Injectable, NotFoundException, ConflictException, ServiceUnavailableException } from '@nestjs/common';
+import { Inject, Injectable, NotFoundException, ConflictException, ServiceUnavailableException } from '@nestjs/common';
 import { EnvironmentVariableSchema, type VariableInput } from '@forgekit/contracts';
 import { EnvironmentVariableRepository, VariableNotFoundError, VariableLimitError, deployEncryptionKey, encryptVariable, type VariableRow } from '@forgekit/db';
 import { DatabaseService } from './database.service';
 import { ProjectsService } from './projects.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
+import { authorizeDeployment } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 
 @Injectable()
@@ -13,12 +14,8 @@ export class EnvironmentVariablesService {
     @Inject(InvitationRateLimiter) private readonly limiter: InvitationRateLimiter) {}
   private get repository() { return new EnvironmentVariableRepository(this.database.db); }
   private async authorize(projectId: string, auth: ProjectAuthContext, write = false) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('环境变量需要已验证的 OIDC 项目成员身份。');
-    await this.projects.findById(projectId, auth, write ? 'variable:manage' : 'variable:read');
-    const actor = await this.projects.findUserId(auth);
-    if (!actor) throw new ForbiddenException('项目成员身份不存在。');
-    if (write) await this.limiter.consume('variable-write', auth.issuer, auth.subject);
-    return actor;
+    return authorizeDeployment(this.projects, this.limiter, projectId, auth, write ? 'variable:manage' : 'variable:read',
+      write ? 'variable-write' : undefined);
   }
   async environments(projectId: string, auth: ProjectAuthContext) {
     await this.authorize(projectId, auth);

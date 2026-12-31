@@ -1,10 +1,11 @@
-import { BadRequestException, ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { BuildLogRepository, BuildRepository, BuildTransitionError } from '@forgekit/db';
 import { BuildSchema, BuildLogEventSchema, classifyBuildFailure } from '@forgekit/contracts';
 import { DatabaseService } from './database.service';
 import { ProjectsService } from './projects.service';
 import { BuildQueueService } from './build-queue.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
+import { resolveProjectPrincipal } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 
 @Injectable()
@@ -14,20 +15,14 @@ export class BuildsService {
     @Inject(BuildQueueService) private readonly queue: BuildQueueService,
     @Inject(InvitationRateLimiter) private readonly limiter: InvitationRateLimiter) {}
   private get repository() { return new BuildRepository(this.database.db); }
-  private async actor(auth: ProjectAuthContext): Promise<string> {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('构建操作需要已验证的 OIDC 项目成员身份。');
-    const id = await this.projects.findUserId(auth);
-    if (!id) throw new ForbiddenException('项目成员身份不存在。');
-    return id;
-  }
   async trigger(projectId: string, sourceRef: string, auth: ProjectAuthContext, environmentName?: string, target?: 'h5' | 'mp-weixin' | 'mp-alipay') {
-    const actorId = await this.actor(auth);
+    const actor = await resolveProjectPrincipal(this.projects, auth, 'build:run');
     const project = await this.projects.findById(projectId, auth, 'build:run');
     if ((target === 'mp-weixin' || target === 'mp-alipay') && project.template !== 'uniapp') throw new BadRequestException('仅 uniapp 项目支持小程序构建。');
     this.queue.requireConfigured();
-    if (auth.mode === 'oidc') await this.limiter.consume('build-trigger', auth.issuer, auth.subject);
+    await this.limiter.consume('build-trigger', actor.issuer, actor.subject);
     const repository = this.repository;
-    const row = await repository.create({ projectId, template: project.template, sourceRef, triggeredBy: actorId, ...(target ? { target } : {}) }, true, ...(environmentName === undefined ? [] : [environmentName]));
+    const row = await repository.create({ projectId, template: project.template, sourceRef, triggeredBy: actor.id, ...(target ? { target } : {}) }, true, ...(environmentName === undefined ? [] : [environmentName]));
     try { await this.queue.enqueue(row.id); }
     catch (error) {
       // An ambiguous enqueue may already have reached Redis. The CAS guard preserves a worker's result.
@@ -52,19 +47,19 @@ export class BuildsService {
     return serializeBuild(await this.authorizedBuild(projectId, buildId, auth, 'build:read'));
   }
   async cancel(projectId: string, buildId: string, auth: ProjectAuthContext) {
-    const actorId = await this.actor(auth);
+    const actor = await resolveProjectPrincipal(this.projects, auth, 'build:cancel');
     const row = await this.authorizedBuild(projectId, buildId, auth, 'build:cancel');
-    if (auth.mode === 'oidc') await this.limiter.consume('build-cancel', auth.issuer, auth.subject);
+    await this.limiter.consume('build-cancel', actor.issuer, actor.subject);
     if (row.status === 'canceled') return serializeBuild(row);
     if (row.status !== 'queued' && row.status !== 'running') throw new ConflictException('已结束的构建不能取消。');
-    try { return serializeBuild(await this.repository.updateStatus(buildId, row.status, 'canceled', {}, actorId)); }
+    try { return serializeBuild(await this.repository.updateStatus(buildId, row.status, 'canceled', {}, actor.id)); }
     catch (error) {
       if (!(error instanceof BuildTransitionError)) throw error;
       // A dequeue may race queued cancellation. Retry once against the current guarded state.
       const current = await this.repository.get(buildId);
       if (current?.status === 'canceled') return serializeBuild(current);
       if (current?.status === 'running' && row.status === 'queued') {
-        try { return serializeBuild(await this.repository.updateStatus(buildId, 'running', 'canceled', {}, actorId)); }
+        try { return serializeBuild(await this.repository.updateStatus(buildId, 'running', 'canceled', {}, actor.id)); }
         catch (retryError) { if (!(retryError instanceof BuildTransitionError)) throw retryError; }
       }
       throw new ConflictException('构建状态已变化，请刷新后重试。');

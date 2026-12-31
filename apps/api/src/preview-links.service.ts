@@ -1,5 +1,5 @@
 import { DEPLOY_SOURCE_PREFIX } from '@forgekit/contracts';
-import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { BuildRepository, BuildTransitionError, PreviewLinkRepository } from '@forgekit/db';
 import { PreviewLinkCreateRequestSchema, PreviewLinkCreateResponseSchema, PreviewLinkSchema } from '@forgekit/contracts';
 import { DatabaseService } from './database.service';
@@ -8,6 +8,7 @@ import { InvitationRateLimiter } from './invitation-rate-limiter';
 import { PreviewArtifactsService } from './preview-artifacts.service';
 import { generatePreviewToken } from './preview-tokens';
 import { previewUrl } from './preview-config';
+import { resolveProjectPrincipal } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 
 @Injectable()
@@ -18,7 +19,6 @@ export class PreviewLinksService {
     @Inject(PreviewArtifactsService) private readonly artifacts: PreviewArtifactsService) {}
   private get repository() { return new PreviewLinkRepository(this.database.db); }
   private async build(projectId: string, buildId: string, auth: ProjectAuthContext, manage = false) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('预览链接需要已验证的 OIDC 项目成员身份。');
     await this.projects.findById(projectId, auth, manage ? 'preview:manage' : 'preview:read');
     const build = await new BuildRepository(this.database.db).get(buildId);
     if (!build || build.projectId !== projectId) throw new NotFoundException('构建不存在。');
@@ -28,10 +28,8 @@ export class PreviewLinksService {
     const { ttlSeconds } = PreviewLinkCreateRequestSchema.parse(input);
     const build = await this.build(projectId, buildId, auth, true);
     if (build.sourceRef?.startsWith(DEPLOY_SOURCE_PREFIX) || build.status !== 'succeeded' || !build.artifactKey) throw new ConflictException('仅成功且具有制品的构建可创建预览。');
-    if (auth.mode !== 'oidc') throw new ForbiddenException();
-    const actorUserId = await this.projects.findUserId(auth);
-    if (!actorUserId) throw new ForbiddenException();
-    await this.limiter.consume('preview-create', auth.issuer, auth.subject);
+    const { id: actorUserId, issuer, subject } = await resolveProjectPrincipal(this.projects, auth, 'preview:manage');
+    await this.limiter.consume('preview-create', issuer, subject);
     const base = this.artifacts.base;
     await this.artifacts.requireIndex(build.artifactKey);
     const { token, tokenHash } = generatePreviewToken();
@@ -49,10 +47,8 @@ export class PreviewLinksService {
   }
   async revoke(projectId: string, buildId: string, linkId: string, auth: ProjectAuthContext): Promise<void> {
     await this.build(projectId, buildId, auth, true);
-    if (auth.mode !== 'oidc') throw new ForbiddenException();
-    const actorUserId = await this.projects.findUserId(auth);
-    if (!actorUserId) throw new ForbiddenException();
-    await this.limiter.consume('preview-revoke', auth.issuer, auth.subject);
+    const { id: actorUserId, issuer, subject } = await resolveProjectPrincipal(this.projects, auth, 'preview:manage');
+    await this.limiter.consume('preview-revoke', issuer, subject);
     await this.repository.revoke(buildId, linkId, { projectId, actorUserId });
   }
 }

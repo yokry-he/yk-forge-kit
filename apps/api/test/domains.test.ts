@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { LOCAL_ADMIN_ID } from '../src/project-authorization';
+import type { ProjectAuthContext } from '../src/project-auth-context';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, Module, NotFoundException, UnauthorizedException, type INestApplication } from '@nestjs/common';
@@ -24,10 +26,10 @@ const enqueue = vi.fn(), requireConfigured = vi.fn(), consume = vi.fn();
 @Module({ controllers: [DomainsController], providers: [DomainsService, ProjectApiGuard,
   { provide: DatabaseService, useValue: { db: {} } },
   { provide: ProjectsService, useValue: {
-    findUserId: async () => actorId,
-    findById: async (id: string, auth: { subject: string }, permission: ProjectPermission) => {
-      if (id !== projectId || auth.subject === 'outsider') throw new NotFoundException();
-      if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
+    ensureLocalAdmin: vi.fn(), findUserId: async () => actorId,
+    findById: async (id: string, auth: ProjectAuthContext, permission: ProjectPermission) => {
+      if (id !== projectId || (auth.mode === 'oidc' && auth.subject === 'outsider')) throw new NotFoundException();
+      if (auth.mode === 'oidc' && !canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
     },
   } }, { provide: DomainQueueService, useValue: { enqueue, requireConfigured } },
   { provide: InvitationRateLimiter, useValue: { consume } },
@@ -50,8 +52,21 @@ beforeEach(() => {
   vi.clearAllMocks(); create.mockResolvedValue(domain); requestOp.mockResolvedValue(op); list.mockResolvedValue([domain]); operation.mockResolvedValue(op);
   enqueue.mockResolvedValue(undefined);
 });
+const local = { mode: 'local' } as const;
 describe('B13 project-authorized APIs', () => {
-  it('denies anonymous/local identities, viewer writes, and cross-project access', async () => {
+  it('本机域名创建与验证保留操作身份和配额', async () => {
+    const service = app.get(DomainsService);
+    await service.list(projectId, local);
+    await service.create(projectId, { hostname: domain.hostname, deployTargetId: targetId }, local);
+    await service.request(projectId, domain.id, 'verify', local);
+    await service.get(projectId, op.id, local);
+    expect(create).toHaveBeenCalledWith(projectId, targetId, domain.hostname, LOCAL_ADMIN_ID, 'internal');
+    expect(requestOp).toHaveBeenCalledWith(projectId, domain.id, 'verify', LOCAL_ADMIN_ID);
+    expect(enqueue).toHaveBeenCalledWith(op.id);
+    expect(consume).toHaveBeenCalledTimes(2);
+    expect(consume).toHaveBeenCalledWith('deploy-write', 'local', LOCAL_ADMIN_ID);
+  });
+  it('denies anonymous identities, viewer writes, and cross-project access', async () => {
     const input = { hostname: domain.hostname, deployTargetId: targetId };
     for (const [path, method, body] of [['/domains', 'POST', input], [`/domains/${domain.id}/verify`, 'POST', undefined],
       [`/domains/${domain.id}/refresh`, 'POST', undefined], [`/domains/${domain.id}`, 'DELETE', undefined]] as const) {
@@ -59,7 +74,6 @@ describe('B13 project-authorized APIs', () => {
       expect((await request(path, method, body, 'viewer')).status).toBe(403);
       expect((await request(path, method, body, 'outsider')).status).toBe(404);
     }
-    await expect(app.get(DomainsService).list(projectId, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     expect(create).not.toHaveBeenCalled(); expect(enqueue).not.toHaveBeenCalled();
     operation.mockResolvedValueOnce({ ...op, projectId: randomUUID() });
     expect((await request('/domain-operations/' + op.id)).status).toBe(404);

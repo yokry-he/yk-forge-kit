@@ -3,6 +3,7 @@ import { and, eq } from 'drizzle-orm';
 import { projectMemberAudit, projectMemberships, users } from '@forgekit/db';
 import { canManageMembership, type ProjectRole } from '@forgekit/identity-core';
 import { DatabaseService } from './database.service';
+import { requireOidc } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 import { ProjectsService } from './projects.service';
 
@@ -29,7 +30,7 @@ export class ProjectMembersService {
   }
 
   async updateRole(slug: string, targetUserId: string, role: 'editor' | 'viewer', auth: ProjectAuthContext) {
-    if (auth.mode === 'local') throw new ForbiddenException('成员角色调整需要已验证的 OIDC 身份。');
+    requireOidc(auth, 'memberRole');
     const project = await this.projects.findBySlug(slug, auth, 'member:manage');
     const actorId = await this.currentUserId(auth);
     if (!actorId || actorId === targetUserId) throw new ForbiddenException('不能修改自己的项目角色。');

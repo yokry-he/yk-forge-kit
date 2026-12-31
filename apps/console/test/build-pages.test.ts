@@ -28,7 +28,7 @@ import {
 } from '../src/api/builds';
 import { getProject } from '../src/api/projects';
 import { listProjectMembers } from '../src/api/project-members';
-import { clearSession, oidcEnabled } from '../src/auth/session';
+import { clearSession } from '../src/auth/session';
 
 enableAutoUnmount(afterEach);
 const showDiagnosisLogs = vi.fn();
@@ -68,8 +68,10 @@ vi.mock('../src/api/builds', () => ({
   buildLogStreamUrl: vi.fn(),
 }));
 
+const auth = vi.hoisted(() => ({ oidc: true }));
+afterEach(() => { auth.oidc = true; });
 vi.mock('../src/auth/session', () => ({
-  oidcEnabled: true,
+  get oidcEnabled() { return auth.oidc; },
   authSession: ref(null),
   restoreSession: vi.fn(),
   getAccessToken: vi.fn().mockResolvedValue('test-token'),
@@ -306,6 +308,18 @@ describe('BuildListPage', () => {
     vi.useRealTimers();
   });
 
+  it('本机可从项目卡片触发构建', async () => {
+    auth.oidc = false;
+    setAccessMock({ members: null, canRun: true });
+    vi.mocked(triggerBuild).mockResolvedValueOnce(runningBuild);
+    const wrapper = await mountList(await createTestRouter());
+    expect(wrapper.text()).not.toContain('本机模式仅支持查看构建');
+    await wrapper.get('.panel #build-source-ref').setValue('template:vue-web');
+    await wrapper.get('.panel form').trigger('submit');
+    await flushPromises();
+    expect(triggerBuild).toHaveBeenCalledWith(project.id, 'template:vue-web');
+  });
+
   it('加载并显示构建列表', async () => {
     const router = await createTestRouter();
     const wrapper = await mountList(router);
@@ -518,6 +532,21 @@ describe('BuildDetailPage', () => {
 
   afterEach(() => {
     vi.useRealTimers();
+  });
+
+  it('本机可取消运行中构建，成功后可部署与管理预览链接', async () => {
+    auth.oidc = false;
+    setAccessMock({ members: null, canRun: true });
+    const wrapper = await mountDetail(await createTestRouter());
+    expect(wrapper.text()).not.toContain('本机模式仅支持查看构建');
+    await wrapper.get('.build-actions button').trigger('click');
+    await flushPromises();
+    expect(cancelBuild).toHaveBeenCalledWith(project.id, runningBuild.id);
+    vi.mocked(getBuild).mockResolvedValue(succeededBuild);
+    await wrapper.findAll('button').find(button => button.text() === '刷新构建')!.trigger('click');
+    await flushPromises();
+    expect(wrapper.getComponent(PreviewLinkPanel).props('canManage')).toBe(true);
+    expect(wrapper.find('[data-testid="deploy-panel"]').exists()).toBe(true);
   });
 
   it('源码构建只提供部署入口，不挂载静态预览', async () => {

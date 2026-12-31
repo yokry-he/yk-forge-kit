@@ -3,9 +3,11 @@ import type {
   CloudCredentialValues, CloudFirewallRule, CloudInstance, CloudProviderMetadata, EnsureFirewallPort,
   EnsureFirewallPortsResponse,
 } from '@forgekit/contracts';
-import { CloudAuthError, CloudNetworkError, CloudNotFoundError, CloudProviderError, CloudRateLimitError } from './errors.js';
+import { cloudFailure } from './cloud-error-classify.js';
+import { object, requestJson, type JsonObject } from './cloud-http.js';
+import { CloudProviderError } from './errors.js';
 import { buildCanonicalQueryString, signJdcloudV2 } from './jdcloud-signer.js';
-import type { CloudFetch, CloudProviderAdapter, CloudProviderOptions, FetchResponse } from './types.js';
+import type { CloudProviderAdapter, CloudProviderOptions } from './types.js';
 import { ensurePorts } from './firewall.js';
 
 const SERVICE = 'lavm';
@@ -14,6 +16,7 @@ const ENDPOINT = `https://${HOST}`;
 const ACCESS_KEY_FIELD = 'accessKeyId';
 const SECRET_KEY_FIELD = 'secretAccessKey';
 
+const PROVIDER = 'jdcloud-lavm';
 const REGIONS = [
   { id: 'cn-north-1', name: '华北-北京' },
   { id: 'cn-east-1', name: '华东-宿迁' },
@@ -24,13 +27,10 @@ const REGIONS = [
 
 export type { CloudFetch } from './types.js';
 export type JdcloudLavmOptions = CloudProviderOptions;
-const defaultFetch: CloudFetch = (url, init) => fetch(url, init);
-
-type JsonObject = Record<string, unknown>;
 
 export class JdcloudLavmAdapter implements CloudProviderAdapter {
   readonly metadata: CloudProviderMetadata = {
-    id: 'jdcloud-lavm',
+    id: PROVIDER,
     name: '京东云轻量云主机',
     description: '发现并导入京东云轻量云主机（LAVM）实例，读取并放行防火墙端口。',
     supportsInstanceDiscovery: true,
@@ -42,57 +42,32 @@ export class JdcloudLavmAdapter implements CloudProviderAdapter {
     ],
   };
 
-  private readonly fetchFn: CloudFetch;
-  private readonly nowFn: () => Date;
-  private readonly nonceFn: () => string;
-  private readonly timeoutMs: number;
+  constructor(private readonly options: JdcloudLavmOptions = {}) {}
 
-  constructor(options: JdcloudLavmOptions = {}) {
-    this.fetchFn = options.fetch ?? defaultFetch;
-    this.nowFn = options.now ?? (() => new Date());
-    this.nonceFn = options.nonce ?? (() => randomUUID());
-    this.timeoutMs = options.timeoutMs ?? 10_000;
-  }
-
-  private credentials(credentials: CloudCredentialValues): { accessKeyId: string; secretAccessKey: string } {
-    const accessKeyId = credentials[ACCESS_KEY_FIELD];
-    const secretAccessKey = credentials[SECRET_KEY_FIELD];
-    if (!accessKeyId || !secretAccessKey) throw new CloudAuthError('缺少京东云 Access Key / Secret Key。');
-    return { accessKeyId, secretAccessKey };
-  }
-
-  private async request(method: 'GET' | 'POST', region: string, path: string,
-    query: Record<string, string | undefined>, credentials: CloudCredentialValues, body?: unknown): Promise<unknown> {
+  private async request(action: string, method: 'GET' | 'POST', region: string, path: string,
+    query: Record<string, string | undefined>, credentials: CloudCredentialValues, body?: unknown) {
+    const context = { provider: PROVIDER, credentials, action } as const;
+    const accessKeyId = credentials[ACCESS_KEY_FIELD], secretAccessKey = credentials[SECRET_KEY_FIELD];
+    if (!accessKeyId || !secretAccessKey) throw cloudFailure(context, null, 'MissingCredentials');
     const payload = body === undefined ? '' : JSON.stringify(body);
-    const signed = signJdcloudV2(this.credentials(credentials), {
+    const signed = signJdcloudV2({ accessKeyId, secretAccessKey }, {
       method, path, query, body: payload, regionId: region, serviceName: SERVICE, host: HOST,
-      date: this.nowFn(), nonce: this.nonceFn(),
+      date: this.options.now?.() ?? new Date(), nonce: this.options.nonce?.() ?? randomUUID(),
     });
     const queryString = buildCanonicalQueryString(query);
     const url = `${ENDPOINT}${path}${queryString ? `?${queryString}` : ''}`;
-    let response: FetchResponse;
-    try {
-      response = await this.fetchFn(url, {
-        method, headers: { ...signed.headers, authorization: signed.authorization },
-        body: payload || undefined, signal: AbortSignal.timeout(this.timeoutMs),
-      });
-    } catch {
-      throw new CloudNetworkError();
+    const { ok, status, json } = await requestJson(context, this.options, url, {
+      method, headers: { ...signed.headers, authorization: signed.authorization }, body: payload || undefined,
+    });
+    if (!ok || json?.error != null) {
+      // 京东云可把数字错误状态放在 code 或 status，另一字段保留厂商错误码。
+      const error = object(json?.error);
+      const fields = [error?.status, error?.code];
+      const nestedStatus = fields.find(value => (typeof value === 'number' || typeof value === 'string') && /^[45]\d\d$/.test(String(value)));
+      const code = [error?.code, error?.status].find(value => typeof value === 'string' && !/^\d+$/.test(value));
+      throw cloudFailure(context, status, code, error?.message, nestedStatus ? Number(nestedStatus) : status);
     }
-    const text = await response.text().catch(() => '');
-    let json: unknown = null;
-    if (text) { try { json = JSON.parse(text) as unknown; } catch { /* keep null */ } }
-    if (!response.ok || hasError(json)) throw this.httpError(response.status, json);
-    return json;
-  }
-
-  private httpError(status: number, body: unknown): CloudProviderError {
-    const code = errorStatus(body, status);
-    if (code === 401 || code === 403) return new CloudAuthError();
-    if (code === 404) return new CloudNotFoundError();
-    if (code === 429) return new CloudRateLimitError();
-    if (status >= 500) return new CloudProviderError('provider_error', '京东云平台暂时不可用，请稍后重试。');
-    return new CloudProviderError('provider_error', `京东云返回错误（HTTP ${status}）。`);
+    return object(json?.result) ?? {};
   }
 
   async validateCredentials(credentials: CloudCredentialValues, region?: string): Promise<void> {
@@ -100,24 +75,25 @@ export class JdcloudLavmAdapter implements CloudProviderAdapter {
   }
 
   async listInstances(credentials: CloudCredentialValues, region: string, pageSize = 100): Promise<CloudInstance[]> {
-    const body = await this.request('GET', region, `/v1/regions/${region}/instances`,
+    const body = await this.request('describeInstances', 'GET', region, `/v1/regions/${region}/instances`,
       { pageNumber: '1', pageSize: String(pageSize) }, credentials);
-    const instances = resultOf(body).instances;
+    const instances = body.instances;
     if (!Array.isArray(instances)) return [];
     return instances.map((raw) => mapInstance(raw)).filter((instance): instance is CloudInstance => invariant(instance.instanceId));
   }
 
   async getInstanceDetail(credentials: CloudCredentialValues, region: string, instanceId: string): Promise<CloudInstance> {
-    const body = await this.request('GET', region, `/v1/regions/${region}/instances/${encodeURIComponent(instanceId)}`, {}, credentials);
-    const raw = resultOf(body).instance;
-    if (!raw || typeof raw !== 'object') throw new CloudNotFoundError();
-    return mapInstance(raw as JsonObject);
+    const action = 'describeInstance';
+    const body = await this.request(action, 'GET', region, `/v1/regions/${region}/instances/${encodeURIComponent(instanceId)}`, {}, credentials);
+    const raw = object(body.instance);
+    if (!raw) throw cloudFailure({ provider: PROVIDER, credentials, action }, null, 'ResourceNotFound');
+    return mapInstance(raw);
   }
 
   async listFirewallRules(credentials: CloudCredentialValues, region: string, instanceId: string): Promise<CloudFirewallRule[]> {
-    const body = await this.request('GET', region, `/v1/regions/${region}/firewallRule`,
+    const body = await this.request('describeFirewallRules', 'GET', region, `/v1/regions/${region}/firewallRule`,
       { instanceId, pageNumber: '1', pageSize: '100' }, credentials);
-    const rules = resultOf(body).firewallRules;
+    const rules = body.firewallRules;
     if (!Array.isArray(rules)) return [];
     return rules.map((raw) => mapRule(raw)).filter((rule): rule is CloudFirewallRule => invariant(rule.ruleId) && rule.protocol !== null);
   }
@@ -132,33 +108,13 @@ export class JdcloudLavmAdapter implements CloudProviderAdapter {
 
   private async createFirewallRule(credentials: CloudCredentialValues, region: string, instanceId: string,
     protocol: 'TCP' | 'UDP', port: string, sourceAddress: string, remark?: string): Promise<CloudFirewallRule> {
-    const body = await this.request('POST', region, `/v1/regions/${region}/firewallRule`, {}, credentials, {
+    const body = await this.request('createFirewallRule', 'POST', region, `/v1/regions/${region}/firewallRule`, {}, credentials, {
       instanceId, sourceAddress, ruleProtocol: protocol, port, ...(remark ? { remark } : {}),
     });
-    const ruleId = resultOf(body).firewallId;
+    const ruleId = body.firewallId;
     if (typeof ruleId !== 'string' || !ruleId) throw new CloudProviderError('provider_error', '京东云未能返回新建防火墙规则 ID。');
     return { ruleId, protocol, portRange: port, sourceAddress, remark: remark ?? null };
   }
-}
-
-function resultOf(body: unknown): JsonObject {
-  if (body && typeof body === 'object' && typeof (body as JsonObject).result === 'object' &&
-    (body as JsonObject).result !== null) return (body as JsonObject).result as JsonObject;
-  return {};
-}
-
-function hasError(body: unknown): boolean {
-  return !!body && typeof body === 'object' && (body as JsonObject).error !== undefined && (body as JsonObject).error !== null;
-}
-
-function errorStatus(body: unknown, fallback: number): number {
-  const error = body && typeof body === 'object' ? (body as JsonObject).error : undefined;
-  if (error && typeof error === 'object') {
-    const candidate = (error as JsonObject).status ?? (error as JsonObject).code;
-    if (typeof candidate === 'number') return candidate;
-    if (typeof candidate === 'string') { const parsed = Number(candidate); if (Number.isFinite(parsed)) return parsed; }
-  }
-  return fallback;
 }
 
 function mapInstance(raw: unknown): CloudInstance {

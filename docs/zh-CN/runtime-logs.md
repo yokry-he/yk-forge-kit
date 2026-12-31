@@ -2,7 +2,7 @@
 
 本页说明域名与 Caddy 日志。单容器及 Compose 通过相同的会话接口获取[当前版本日志快照](./multistack-deploy.md#项目-api)，使用 deployTargetId，无需绑定域名。
 
-已通过 SSH 部署并验证域名的静态站点，可以在控制台“域名与 HTTPS → 查看运行日志”选择“主机 / 站点”和来源，在线查看最近日志并实时跟随。owner、editor、viewer 均可查看；需要 OIDC 登录及本项目成员权限，本机匿名模式不可用。
+已通过 SSH 部署并验证域名的静态站点，可以在控制台“域名与 HTTPS → 查看运行日志”选择“主机 / 站点”和来源，在线查看最近日志并实时跟随。[本地管理员](./multistack-deploy.md#本机单管理员模式)和 OIDC 项目的 owner、editor、viewer 均可查看。
 
 ## 先启用主机日志
 
@@ -41,9 +41,9 @@ Worker 复用 [B14 脱敏](./environment-variables.md)，使用本项目所有�
 - 会话最多 60 秒（含排队）；到期后缓冲保留 10 分钟，Worker 每秒清理。Worker 离线时物理清理延迟，API 仍拒绝过期数据。
 - 同用户最多 2、项目最多 4、相同 SSH host+port 最多 4、全局最多 100 个活跃会话。DNS 别名不合并计算；Worker 还有独立执行并发限制，繁忙时排队也消耗会话时间。
 - 每身份每分钟最多新建 12 次会话、120 次取票/REST读取/取消；429 表示达到频率或并发限制。
-- SSE 使用与构建/部署日志相同的 log/status/end/stream-error 协议、短期一次性票据及有序回放；取票、兑换、持续连接均复查权限。凭证不进入持久浏览器状态。反向代理须关闭 SSE 缓冲/缓存，并在访问日志中移除查询参数。
+- SSE 使用与构建和部署日志相同的 log/status/end/stream-error 协议及有序回放。OIDC 需要短期一次性票据，本机模式直接连接。两种模式在连接期间均复查权限。凭证不进入持久浏览器状态。反向代理须关闭 SSE 缓冲/缓存，并在访问日志中移除查询参数。
 
-每个会话只允许其发起成员读取。断连会取消会话；API 失联后活跃租约约 5 秒到期，Worker 约 500ms 检查。SSH 远端另有 65 秒 timeout + 2 秒强制终止宽限。本地进程强杀、网络分区或主机故障时无法保证即时回收远端进程；不会宣称完全没有孤儿进程。高吞吐、轮换/截断及重连可能丢行，不保证完整日志交付。
+每个会话仅允许发起该会话的身份读取。断连会取消会话；API 失联后活跃租约约 5 秒到期，Worker 约 500ms 检查。SSH 远端另有 65 秒 timeout + 2 秒强制终止宽限。本地进程强杀、网络分区或主机故障时无法保证即时回收远端进程；不会宣称完全没有孤儿进程。高吞吐、轮换/截断及重连可能丢行，不保证完整日志交付。
 
 ## API 与排障
 
@@ -51,10 +51,10 @@ Worker 复用 [B14 脱敏](./environment-variables.md)，使用本项目所有�
 
 - `POST`：JSON `{ "domainId": "绑定 UUID", "source": "caddy-access", "lines": 200, "level": "all", "windowMinutes": 0, "keyword": "" }` 创建会话。
 - `GET /:sessionId`、`GET /:sessionId/logs?seq=0&limit=500`：状态及已脱敏缓冲，limit 最大 1000。
-- `POST /:sessionId/log-stream-ticket`：带 Bearer 换取一次性票据。
-- `GET /:sessionId/logs/stream?ticket=...&after=0`：SSE，Last-Event-ID 优先于 after；票据最长 60 秒、仅一次使用。
-- `DELETE /:sessionId`：结束本人成员会话。
+- `POST /:sessionId/log-stream-ticket`：仅 OIDC 模式下带 Bearer 换取一次性票据。
+- `GET /:sessionId/logs/stream?ticket=...&after=0`：SSE，Last-Event-ID 优先于 after；OIDC 票据最长 60 秒、仅一次使用。本机模式省略 `ticket`。
+- `DELETE /:sessionId`：结束自己的会话。
 
 404 也可能是跨项目/其他成员会话，或缓冲已过期。409 表示尚无可用部署或域名验证。503 通常表示 Redis/Worker/主密钥配置未就绪。`ssh_host_key_mismatch` 须通过可信渠道重新核对公钥，不能关闭 pin；`ssh_auth_failed` 须检查专用用户与密钥。`runtime_read_failed` 时检查日志配置已升级、文件存在且部署用户可读、Python3/timeout 可用；没有日志不会回退读取主机共享日志。`runtime_session_expired` / `runtime_session_closed` 表示会话或租约结束，可创建新会话。
 
-本次不提供 journald、docker logs、Node 动态服务日志、第三方日志平台、全文搜索集群、告警或未脱敏原始日志下载。设计详见 [ADR-0014](../adr/0014-online-runtime-logs.md)。英文指南尚未翻译，公开发布前须补齐。
+本页的站点日志不提供 journald、Node 动态服务日志、第三方日志平台、全文搜索集群、告警或未脱敏原始日志下载。设计详见 [ADR-0014](../adr/0014-online-runtime-logs.md)。英文指南尚未翻译，公开发布前须补齐。

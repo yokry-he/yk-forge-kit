@@ -62,12 +62,14 @@ watch([() => project.value?.id, accessVerified], async ([pid, verified], previou
 onBeforeUnmount(() => { ++generation; });
 </script>
 <template>
-  <main class="content">
-    <RouterLink class="inline-link" :to="{ name: 'project-domains', params: { slug } }">← 返回域名与 HTTPS</RouterLink>
-    <h1>运行日志</h1>
-    <p v-if="loading" role="status">正在加载项目权限…</p>
-    <ElAlert v-if="accessError || error" :title="accessError || error" type="error" :closable="false" role="alert" />
-    <template v-if="project && accessVerified">
+  <main class="content runtime-page">
+    <header class="panel">
+      <RouterLink class="inline-link" :to="{ name: 'project-domains', params: { slug } }">← 返回域名与 HTTPS</RouterLink>
+      <h1>运行日志</h1>
+      <p v-if="loading" role="status">正在加载项目权限…</p>
+      <ElAlert v-if="accessError || error" :title="accessError || error" type="error" :closable="false" role="alert" />
+    </header>
+    <section v-if="project && accessVerified" class="panel">
       <p>查看已部署站点的最近日志并实时跟随。每次最多 60 秒、1 MiB；日志按当前项目秘密值脱敏，短期缓冲保留至会话到期后 10 分钟。</p>
       <ElForm label-position="top" @submit.prevent="start">
         <ElFormItem label="主机 / 站点"><ElSelect v-model="form.domainId" aria-label="主机与站点">
@@ -89,6 +91,10 @@ onBeforeUnmount(() => { ++generation; });
       <p v-if="!domains.length">暂无可查看的站点，请先完成 SSH 部署和域名验证。</p>
       <p>筛选在最近行数之后应用，不扫描历史文件。空日志或缺少文件时，请先按文档重新验证域名或刷新证书状态以启用日志配置。</p>
       <RuntimeLogViewer v-if="selected" :key="selected.id" :project-id="project.id" :session-id="selected.id" @denied="denied" />
-    </template>
+    </section>
   </main>
 </template>
+
+<style scoped>
+.runtime-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); overflow-wrap: anywhere; }
+</style>

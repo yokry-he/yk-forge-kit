@@ -29,7 +29,7 @@ caddy run --config /srv/forgekit/.forgekit-caddy/caddy.json
 
 ## 绑定与验证
 
-1. 用 OIDC 项目 owner/editor 身份登录，选择已有成功发布的 SSH 目标，输入域名，例如 `www.example.com`。不含协议、端口、路径或通配符；国际域名请使用 IDNA A-label。viewer 可读记录和日志，本机匿名模式不能管理。
+1. 以[本地管理员](./multistack-deploy.md#本机单管理员模式)或 OIDC 项目 owner/editor 身份选择已有成功发布的 SSH 目标，输入域名，例如 `www.example.com`。不含协议、端口、路径或通配符；国际域名请使用 IDNA A-label。viewer 可读记录和日志。
 2. 将域名所有 A/AAAA 记录指向 SSH 主机的地址集合。目标填写主机名时使用其解析后的 IP；仅 IPv4 目标不能同时配置不匹配的 AAAA。
 3. 在 DNS 服务商添加页面给出的 TXT：名称 `_forgekit-challenge.<域名>`，值 `forgekit-domain=<随机值>`。部分服务商只需输入区内相对名称，避免重复后缀。保留记录以便重验。
 4. 点击「验证并启用 HTTPS」。DNS 未就绪时显示等待 DNS；校验通过后获取唯一声明，Caddy 签发并检查证书，证书就绪后才启用静态路由，最后检查 HTTPS index.html。查看操作日志定位固定错误码。成功后可打开站点。

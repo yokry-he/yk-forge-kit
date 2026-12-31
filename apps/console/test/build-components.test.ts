@@ -1,4 +1,5 @@
 // @vitest-environment jsdom
+import { ElSelect } from 'element-plus';
 import { describe, it, expect, vi, beforeEach, afterEach } from 'vitest';
 import { mount, flushPromises, enableAutoUnmount } from '@vue/test-utils';
 import { nextTick, ref } from 'vue';
@@ -152,7 +153,8 @@ describe('BuildTriggerForm', () => {
   it.each(['mp-weixin', 'mp-alipay'] as const)('preserves the %s target on rebuild', async target => {
     mockTriggerBuild.mockResolvedValue(makeBuild({ target: target }));
     const wrapper = mount(BuildTriggerForm, { props: { projectId: 'project-1', canRun: true, initialSourceRef: 'template:uniapp', initialTarget: target } });
-    expect((wrapper.get('#build-target').element as HTMLSelectElement).value).toBe(target);
+    expect(wrapper.find('select').exists()).toBe(false);
+    expect(wrapper.getComponent(ElSelect).props('modelValue')).toBe(target);
     await wrapper.get('form').trigger('submit'); await flushPromises();
     expect(mockTriggerBuild).toHaveBeenCalledWith('project-1', 'template:uniapp', undefined, target);
   });

@@ -1,10 +1,11 @@
-import { ConflictException, ForbiddenException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
+import { ConflictException, Inject, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { DomainSchema, DomainOperationSchema, DomainLogEventSchema, DomainTlsModeSchema, type DomainOperation } from '@forgekit/contracts';
 import { DomainRepository, DomainLogRepository, DeployConflictError, DeployNotFoundError, deployEncryptionKey, type DomainRow, type DomainOperationRow } from '@forgekit/db';
 import { DatabaseService } from './database.service';
 import { ProjectsService } from './projects.service';
 import { InvitationRateLimiter } from './invitation-rate-limiter';
 import { DomainQueueService } from './domain-queue.service';
+import { authorizeDeployment } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 @Injectable()
 export class DomainsService {
@@ -14,12 +15,8 @@ export class DomainsService {
     @Inject(DomainQueueService) private readonly queue: DomainQueueService) {}
   private get repository() { return new DomainRepository(this.database.db); }
   private async authorize(projectId: string, auth: ProjectAuthContext, write = false) {
-    if (auth.mode !== 'oidc') throw new ForbiddenException('域名管理需要已验证的 OIDC 项目成员身份。');
-    await this.projects.findById(projectId, auth, write ? 'deploy:manage' : 'deploy:read');
-    const actor = await this.projects.findUserId(auth);
-    if (!actor) throw new ForbiddenException('项目成员身份不存在。');
-    if (write) await this.limiter.consume('deploy-write', auth.issuer, auth.subject);
-    return actor;
+    return authorizeDeployment(this.projects, this.limiter, projectId, auth, write ? 'deploy:manage' : 'deploy:read',
+      write ? 'deploy-write' : undefined);
   }
   async list(projectId: string, auth: ProjectAuthContext) {
     await this.authorize(projectId, auth); return (await this.repository.list(projectId)).map(serializeDomain);

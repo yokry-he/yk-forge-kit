@@ -71,6 +71,11 @@ beforeEach(() => {
   logList.mockResolvedValue([]); high.mockResolvedValue(0); consume.mockResolvedValue(undefined); enqueue.mockResolvedValue(undefined);
 });
 describe('B20 Alipay API', () => {
+  it('本机模式禁止读取配置及发起任务', async () => {
+    const service = app.get(AlipayService);
+    await expect(service.config(pid, { mode: 'local' })).rejects.toMatchObject({ status: 403 });
+    await expect(service.trigger(pid, input, { mode: 'local' })).rejects.toMatchObject({ status: 403 });
+  });
   it('encrypts submitted private key and exposes only write-only metadata', async () => {
     save.mockImplementationOnce(async (projectId, metadata, encrypted) => {
       expect(metadata).not.toHaveProperty('privateKey'); expect(encrypted).not.toContain(privateKey);
@@ -112,7 +117,6 @@ describe('B20 Alipay API', () => {
     }
     for (const path of ['/config', '/jobs', `/jobs/${jid}`, `/jobs/${jid}/logs`, `/jobs/${jid}/qr`]) expect((await request(path, 'GET', undefined, 'outsider')).status).toBe(404);
     expect((await request(`/jobs/${jid}/log-stream-ticket`, 'POST', undefined, 'outsider')).status).toBe(404);
-    await expect(app.get(AlipayService).config(pid, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     expect(enqueue).not.toHaveBeenCalled(); expect(save).not.toHaveBeenCalled();
   });
   it('returns clear 4xx on missing build/config, rejects invalid targets, and enqueues only validated jobs', async () => {

@@ -1,9 +1,10 @@
 import { randomUUID } from 'node:crypto';
-import { BadRequestException, Inject, ConflictException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, ConflictException, ForbiddenException, Injectable, NotFoundException, ServiceUnavailableException } from '@nestjs/common';
 import { and, desc, eq, inArray } from 'drizzle-orm';
-import { externalIdentities, projectMemberships, projects, templateConfigurationAudit, TemplateConfigurationRepository, TemplateConfigurationConflict } from '@forgekit/db';
+import { externalIdentities, projectMemberships, projects, users, templateConfigurationAudit, TemplateConfigurationRepository, TemplateConfigurationConflict } from '@forgekit/db';
 import { canAccessProject, type ProjectPermission } from '@forgekit/identity-core';
 import { DatabaseService } from './database.service';
+import { LOCAL_ADMIN_ID, resolveProjectPrincipal } from './project-authorization';
 import type { ProjectAuthContext } from './project-auth-context';
 import { IdentityAccountsService, identityMatches } from './identity-accounts.service';
 
@@ -18,6 +19,21 @@ export class ProjectsService {
   constructor(@Inject(DatabaseService) private readonly database: DatabaseService,
     @Inject(IdentityAccountsService) private readonly identities: IdentityAccountsService = new IdentityAccountsService(database)) {}
 
+  private localAdminReady?: Promise<void>;
+
+  // 每个数据库连接池首次使用时写入一次，避免 SSE 每次轮询都写库。多进程依赖主键去重。
+  // 不创建外部身份或成员关系，保留本机项目后续通过 CLI 认领的语义。
+  ensureLocalAdmin(): Promise<void> {
+    return this.localAdminReady ??= this.database.db.insert(users)
+      .values({ id: LOCAL_ADMIN_ID, displayName: '本地管理员' })
+      .onDuplicateKeyUpdate({ set: { id: LOCAL_ADMIN_ID } })
+      .then(() => undefined)
+      .catch(() => {
+        this.localAdminReady = undefined;
+        throw new ServiceUnavailableException('本地管理员账户初始化失败，请检查数据库后重试。');
+      });
+  }
+
   async create(input: CreateProjectInput, auth: ProjectAuthContext) {
     let configuration: TemplateConfiguration;
     try {
@@ -26,7 +42,8 @@ export class ProjectsService {
       configuration = await resolveTemplateConfiguration(input);
     } catch (error) { templateVariablesError(error); }
     const db = this.database.db;
-    const ownerId = auth.mode === 'oidc' ? await this.ensureUser(auth) : null;
+    const actorUserId = auth.mode === 'oidc' ? await this.ensureUser(auth)
+      : (await resolveProjectPrincipal(this, auth, 'project:update')).id;
     try {
       await db.transaction(async (tx) => {
         const projectId = randomUUID();
@@ -34,8 +51,8 @@ export class ProjectsService {
           id: projectId, slug: input.name, name: input.name,
           template: input.template, features: input.features, platforms: input.platforms, templateConfiguration: configuration,
         });
-        if (ownerId) await tx.insert(projectMemberships).values({ projectId, userId: ownerId, role: 'owner' });
-        await tx.insert(templateConfigurationAudit).values({ projectId, actorUserId: ownerId ?? 'local', revision: 1, changedKeys: Object.keys(configuration.templateVariables).sort() });
+        if (auth.mode === 'oidc') await tx.insert(projectMemberships).values({ projectId, userId: actorUserId, role: 'owner' });
+        await tx.insert(templateConfigurationAudit).values({ projectId, actorUserId, revision: 1, changedKeys: Object.keys(configuration.templateVariables).sort() });
       });
     } catch (error) {
       // mysql2 errors may be wrapped by Drizzle. Only translate the known unique constraint error.
@@ -61,8 +78,7 @@ export class ProjectsService {
     const parsed = TemplateConfigurationUpdateSchema.safeParse(input);
     if (!parsed.success) throw new BadRequestException('模板配置或修订号格式无效。');
     if (!project.templateConfiguration || project.templateConfiguration.revision !== parsed.data.revision) throw new ConflictException('模板配置已变化，请刷新后重试。');
-    const actor = auth.mode === 'oidc' ? await this.findUserId(auth) : 'local';
-    if (!actor) throw new ForbiddenException('项目成员身份不存在。');
+    const { id: actor } = await resolveProjectPrincipal(this, auth, 'project:update');
     try {
       const configuration = await resolveTemplateConfiguration({ name: project.slug, template: project.template as ProjectOptions['template'], features: project.features,
         ...project.templateConfiguration, templateVariables: parsed.data.templateVariables }, parsed.data.revision + 1);

@@ -15,12 +15,12 @@ vi.mock('../src/auth/session', () => ({ get oidcEnabled() { return config.oidc; 
 const project: ProjectRecord = { id: '11111111-1111-4111-8111-111111111111', slug: 'demo', name: '项目', template: 'vue-web', features: [], createdAt: '2026-11-19T00:00:00.000Z' };
 const members = (role: ProjectMembersResponse['currentRole']): ProjectMembersResponse => ({ members: [], currentUserId: 'user', currentRole: role });
 const wrappers: VueWrapper[] = [];
-async function setup() {
+async function setup(scope?: Parameters<typeof useBuildProjectAccess>[1]) {
   const router = createRouter({ history: createMemoryHistory(), routes: [{ path: '/projects/:slug/builds', component: { template: '<div />' } }, { path: '/auth/login', component: { template: '<div />' } }] });
   await router.push('/projects/demo/builds');
   const slug = ref('demo');
   let access!: ReturnType<typeof useBuildProjectAccess>;
-  wrappers.push(mount(defineComponent({ setup() { access = useBuildProjectAccess(slug); return () => null; } }), { global: { plugins: [router] } }));
+  wrappers.push(mount(defineComponent({ setup() { access = useBuildProjectAccess(slug, scope); return () => null; } }), { global: { plugins: [router] } }));
   await flushPromises();
   return { access, slug, router };
 }
@@ -39,10 +39,29 @@ describe('build project access', () => {
     expect(access.canCancel.value).toBe(access.canRun.value);
     expect(access.accessVerified.value).toBe(role !== null);
   });
-  it('local is readable and cannot mutate or fetch members', async () => {
-    config.oidc = false; const { access } = await setup();
-    expect(access.project.value).toEqual(project); expect(access.canRun.value).toBe(false);
+  it('本机管理员可构建、取消和管理部署，不伪造成员角色', async () => {
+    config.oidc = false;
+    const { access } = await setup();
+    expect(access.project.value).toEqual(project);
+    expect(access.canRun.value).toBe(true);
+    expect(access.canCancel.value).toBe(true);
+    expect(access.members.value).toBeNull();
     expect(listProjectMembers).not.toHaveBeenCalled();
+
+    vi.mocked(getProject).mockRejectedValueOnce(new ProjectApiError('项目已删除', 404));
+    const pending = access.refresh();
+    expect(access.accessVerified.value).toBe(true);
+    await pending;
+    expect(access.canRun.value).toBe(false);
+    expect(access.canCancel.value).toBe(false);
+  });
+  it.each([false, true])('小程序上传与 Android 打包仍要求 OIDC，oidc=%s', async oidc => {
+    config.oidc = oidc;
+    const { access } = await setup('mobile-publish');
+    expect(access.accessVerified.value).toBe(oidc);
+    expect(access.canRun.value).toBe(oidc);
+    expect(access.canCancel.value).toBe(oidc);
+    if (!oidc) expect(access.error.value).toContain('OIDC');
   });
   it('disables writes during verification and on member network failure', async () => {
     const { access } = await setup();

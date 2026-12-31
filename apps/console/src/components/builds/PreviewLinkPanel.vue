@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, ref, watch } from 'vue';
+import { ElOption, ElSelect } from 'element-plus';
+import 'element-plus/theme-chalk/el-select.css';
+import 'element-plus/theme-chalk/el-option.css';
 import type { PreviewLink } from '@forgekit/contracts';
 import { createPreviewLink, listPreviewLinks, revokePreviewLink } from '../../api/preview-links';
 import { ProjectApiError } from '../../api/projects';
@@ -95,10 +98,13 @@ onBeforeUnmount(() => { ++generation; clearInterval(timer); dismissCreatedUrl();
     <div v-if="canManage" class="create-preview-link build-panel-controls">
       <div class="build-panel-field">
         <label for="ttl-select">有效期</label>
-        <select id="ttl-select" v-model.number="selectedTtlSeconds" class="build-panel-input">
-          <option :value="300">5 分钟</option><option :value="3600">1 小时</option>
-          <option :value="21600">6 小时</option><option :value="86400">24 小时（默认）</option><option :value="604800">7 天</option>
-        </select>
+        <ElSelect id="ttl-select" v-model="selectedTtlSeconds" size="large">
+          <ElOption :value="300" label="5 分钟" />
+          <ElOption :value="3600" label="1 小时" />
+          <ElOption :value="21600" label="6 小时" />
+          <ElOption :value="86400" label="24 小时（默认）" />
+          <ElOption :value="604800" label="7 天" />
+        </ElSelect>
       </div>
       <button data-testid="create-preview" class="subtle-button" type="button" :disabled="isCreating || isLoading || !!revokingId" @click="handleCreate">{{ isCreating ? '创建中…' : '创建链接' }}</button>
     </div>

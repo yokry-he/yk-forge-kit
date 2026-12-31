@@ -247,15 +247,18 @@ describe('阿里云 SWAS', () => {
 describe('厂商错误转换与凭据保护', () => {
   const tcRegion = '腾讯云地域无效或该地域未开通轻量应用服务器。';
   const aliRegion = '阿里云地域无效或与接入地址不匹配。';
-  const tcAuth = '腾讯云凭据无效或无权限。';
-  const aliAuth = '阿里云凭据无效或无权限。';
+  const tcAuth = '腾讯云凭据无效。';
+  const aliAuth = '阿里云凭据无效。';
+
+  const tcDenied = '腾讯云拒绝了操作 lighthouse:DescribeInstances，当前凭据缺少该权限。';
+  const aliDenied = '阿里云拒绝了操作 swas:ListInstances，当前凭据缺少该权限。';
 
   it.each([
     [200, 'AuthFailure.SecretIdNotFound', CloudAuthError, tcAuth],
-    [200, 'AuthFailure.SignatureFailure', CloudAuthError, tcAuth],
-    [200, 'UnauthorizedOperation', CloudAuthError, tcAuth],
+    [200, 'AuthFailure.SignatureFailure', CloudAuthError, '腾讯云请求签名不匹配。'],
+    [200, 'UnauthorizedOperation', CloudAuthError, tcDenied],
     [401, 'Other', CloudAuthError, tcAuth],
-    [403, 'Other', CloudAuthError, tcAuth],
+    [403, 'Other', CloudAuthError, tcDenied],
     [200, 'RequestLimitExceeded.Action', CloudRateLimitError],
     [429, 'Other', CloudRateLimitError],
     [200, 'ResourceNotFound.InstanceId', CloudNotFoundError],
@@ -277,11 +280,11 @@ describe('厂商错误转换与凭据保护', () => {
   it.each([
     [401, 'Other', CloudAuthError, aliAuth],
     [400, 'InvalidAccessKeyId.NotFound', CloudAuthError, aliAuth],
-    [400, 'SignatureDoesNotMatch', CloudAuthError, aliAuth],
-    [400, 'IncompleteSignature', CloudAuthError, aliAuth],
-    [403, 'Forbidden.RAM', CloudAuthError, aliAuth],
-    [400, 'NoPermission', CloudAuthError, aliAuth],
-    [400, 'InvalidSecurityToken.Expired', CloudAuthError, aliAuth],
+    [400, 'SignatureDoesNotMatch', CloudAuthError, '阿里云请求签名不匹配。'],
+    [400, 'IncompleteSignature', CloudAuthError, '阿里云请求签名不匹配。'],
+    [403, 'Forbidden.RAM', CloudAuthError, aliDenied],
+    [400, 'NoPermission', CloudAuthError, aliDenied],
+    [400, 'InvalidSecurityToken.Expired', CloudAuthError, '阿里云密钥已过期或被停用。'],
     [429, 'Other', CloudRateLimitError],
     [400, 'Throttling.User', CloudRateLimitError],
     [404, 'Other', CloudNotFoundError],
@@ -290,6 +293,7 @@ describe('厂商错误转换与凭据保护', () => {
     [400, 'InvalidRegion.Unsupported', CloudProviderError, aliRegion],
     [400, 'InvalidRegionId.NotFound', CloudProviderError, aliRegion],
     [400, 'FirewallRuleLimitExceed', CloudProviderError, '该实例的防火墙规则数量已达上限。'],
+    [403, 'FirewallRuleLimitExceed', CloudProviderError, '该实例的防火墙规则数量已达上限。'],
     [503, 'Other', CloudProviderError, '阿里云平台暂时不可用，请稍后重试。'],
     [400, 'UnknownCode', CloudProviderError, '阿里云返回错误（UnknownCode）。'],
     [400, ali.accessKeySecret, CloudProviderError, undefined],

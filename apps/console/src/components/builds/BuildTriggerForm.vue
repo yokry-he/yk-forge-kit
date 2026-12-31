@@ -1,5 +1,8 @@
 <script setup lang="ts">
 import { ref, onBeforeUnmount, watch } from 'vue';
+import { ElOption, ElSelect } from 'element-plus';
+import 'element-plus/theme-chalk/el-select.css';
+import 'element-plus/theme-chalk/el-option.css';
 import { EnvironmentNameSchema, type Build } from '@forgekit/contracts';
 import { useI18n } from '../../i18n/useI18n';
 import { triggerBuild } from '../../api/builds';
@@ -92,7 +95,11 @@ async function submitBuild(): Promise<void> {
     </div>
     <div v-if="sourceRef === 'template:uniapp'" class="build-trigger-form__field">
       <label for="build-target">构建目标</label>
-      <select id="build-target" v-model="target" :disabled="!canRun || submitting"><option value="h5">H5</option><option value="mp-weixin">微信小程序</option><option value="mp-alipay">支付宝小程序</option></select>
+      <ElSelect id="build-target" v-model="target" :disabled="!canRun || submitting">
+        <ElOption value="h5" label="H5" />
+        <ElOption value="mp-weixin" label="微信小程序" />
+        <ElOption value="mp-alipay" label="支付宝小程序" />
+      </ElSelect>
     </div>
     <div v-if="error" class="build-trigger-form__error" role="alert">
       {{ error }}

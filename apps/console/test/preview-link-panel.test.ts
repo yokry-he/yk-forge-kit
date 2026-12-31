@@ -1,6 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
+import { ElSelect } from 'element-plus';
 import PreviewLinkPanel from '../src/components/builds/PreviewLinkPanel.vue';
 import { createPreviewLink, listPreviewLinks, revokePreviewLink } from '../src/api/preview-links';
 import { ProjectApiError } from '../src/api/projects';
@@ -22,8 +23,9 @@ describe('PreviewLinkPanel', () => {
     expect(wrapper.get('header h2').text()).toBe('预览链接');
     expect(wrapper.get('header button').text()).toBe('刷新链接');
     const controls = wrapper.get('.build-panel-controls');
-    expect(controls.get('label').attributes('for')).toBe(controls.get('select').attributes('id'));
-    expect((controls.get('select').element as HTMLSelectElement).value).toBe('86400');
+    expect(controls.get('label').attributes('for')).toBe(controls.get('[role=combobox]').attributes('id'));
+    expect(controls.find('select').exists()).toBe(false);
+    expect(wrapper.getComponent(ElSelect).props('modelValue')).toBe(86400);
     expect(controls.get('button').text()).toBe('创建链接');
     expect(controls.get('button').classes()).toEqual(wrapper.get('header button').classes());
     await wrapper.get('header button').trigger('click'); await flushPromises();
@@ -33,7 +35,7 @@ describe('PreviewLinkPanel', () => {
     const writeText = vi.fn().mockResolvedValue(undefined); vi.stubGlobal('navigator', { clipboard: { writeText } });
     const storage = vi.spyOn(Storage.prototype, 'setItem');
     const wrapper = mount(PreviewLinkPanel, { props }); await flushPromises();
-    await wrapper.get('select').setValue(3600); await button(wrapper, '创建链接').trigger('click'); await flushPromises();
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 3600); await button(wrapper, '创建链接').trigger('click'); await flushPromises();
     expect(createPreviewLink).toHaveBeenCalledWith(id, id, 3600);
     expect((wrapper.get('#created-url').element as HTMLInputElement).value).toBe(created.url);
     expect(wrapper.text()).toContain('仅显示一次');
@@ -45,7 +47,7 @@ describe('PreviewLinkPanel', () => {
   it('hides mutation controls for viewers and lists metadata without token URLs', async () => {
     vi.mocked(listPreviewLinks).mockResolvedValue([metadata]);
     const wrapper = mount(PreviewLinkPanel, { props: { ...props, canManage: false } }); await flushPromises();
-    expect(wrapper.find('select').exists()).toBe(false); expect(wrapper.text()).not.toContain('撤销');
+    expect(wrapper.findComponent(ElSelect).exists()).toBe(false); expect(wrapper.text()).not.toContain('撤销');
     expect(wrapper.text()).toContain(id); expect(wrapper.find('input').exists()).toBe(false);
   });
   it('revokes the link and clears its once-only URL', async () => {

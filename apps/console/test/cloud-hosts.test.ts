@@ -4,6 +4,7 @@ import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { ElOption, ElSelect } from 'element-plus';
 import { useI18n } from '../src/i18n/useI18n';
 import CloudHostsPanel from '../src/components/cloud/CloudHostsPanel.vue';
+import { ProjectApiError } from '../src/api/projects';
 import { initTheme } from '../src/theme/useTheme';
 import {
   createCloudAccount, listCloudAccounts, listCloudFirewall, listCloudInstances, listCloudProviders, ensureCloudFirewall, validateCloudAccount,
@@ -17,6 +18,7 @@ vi.mock('../src/api/cloud', () => ({
 vi.mock('../src/toast/toast', () => ({ showToast: vi.fn() }));
 
 enableAutoUnmount(afterEach);
+afterEach(() => { vi.unstubAllGlobals(); });
 const id = '11111111-1111-4111-8111-111111111111';
 const providers = [
   { id: 'jdcloud-lavm', name: '京东云轻量云主机', description: '发现并导入 LAVM 实例。', supportsInstanceDiscovery: true, supportsFirewallManagement: true,
@@ -226,4 +228,79 @@ it('本地化实例状态和操作列标题，并为厂商新增状态提供回�
   useI18n().setLocale('en'); await flushPromises();
   expect(labels()).toEqual(['Running', 'Stopped', 'Starting', 'Stopping', 'Rebooting', 'Unknown']);
   expect(wrapper.get('thead .deploy-cell--actions').text()).toBe('Actions');
+});
+
+describe('云主机操作失败', () => {
+  it.each([
+    ['invalid_credentials', '密钥 ID', 'key ID'],
+    ['signature_mismatch', '签名', 'signature'],
+    ['missing_permission', '访问控制（IAM）', 'JD Cloud IAM'],
+    ['clock_skew', '同步', 'Synchronize'],
+    ['key_expired_or_disabled', '已过期或停用', 'expired or is disabled'],
+    ['rate_limited', '请求频率', 'request rate'],
+    ['region_or_service_not_enabled', '开通', 'Enable the service'],
+    ['not_found', '未找到资源', 'find the resource'],
+    ['network_unavailable', '出站网络', 'outbound connectivity'],
+    ['provider_error', '服务状态', 'service status'],
+  ])('校验账号时在原面板展示 %s 的中英文指引，不清空项目', async (reason, zh, en) => {
+    const { validateCloudAccount: validate } = await vi.importActual<typeof import('../src/api/cloud')>('../src/api/cloud');
+    vi.mocked(validateCloudAccount).mockImplementationOnce(validate);
+    const action = 'lavm:describeInstances';
+    const status = reason === 'missing_permission' ? 403 : reason === 'not_found' ? 404 : 400;
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      message: 'API 通用提示', cloudError: { reason, action, provider: 'jdcloud-lavm', providerCode: 'SensitiveCode', message: 'SensitiveMessage' },
+    }, { status })));
+    const wrapper = await render();
+    await wrapper.findAll('button').find(button => button.text() === '校验')!.trigger('click');
+    await flushPromises();
+    const alert = wrapper.get('.cloud-panel [role="alert"]');
+    expect(alert.text()).toContain(zh);
+    expect(alert.text()).toContain(action);
+    expect(wrapper.emitted('forbidden')).toBeUndefined();
+    expect(wrapper.emitted('unauthorized')).toBeUndefined();
+    expect(wrapper.text()).not.toContain('Sensitive');
+    expect(wrapper.text()).not.toContain('API 通用提示');
+    useI18n().setLocale('en');
+    await flushPromises();
+    expect(alert.text()).toContain(en);
+    expect(alert.text()).toContain(action);
+  });
+
+  it.each([
+    ['tencent-lighthouse', 'lighthouse:DescribeInstances', '腾讯云访问控制（CAM）'],
+    ['aliyun-swas', 'swas:ListInstances', '阿里云访问控制（RAM）'],
+  ] as const)('加载实例时给出 %s 对应的访问控制入口', async (provider, action, hint) => {
+    vi.mocked(listCloudInstances).mockRejectedValueOnce(new ProjectApiError('权限不足', 403, {
+      reason: 'missing_permission', provider, action,
+    }));
+    const wrapper = await render();
+    await wrapper.get('.cloud-select').trigger('click');
+    await wrapper.findAll('button').find(button => button.text() === '加载实例')!.trigger('click');
+    await flushPromises();
+    expect(wrapper.get('[role="alert"]').text()).toContain(hint);
+    expect(wrapper.get('[role="alert"]').text()).toContain(action);
+    expect(wrapper.emitted('forbidden')).toBeUndefined();
+  });
+
+  it('保留防火墙配额提示', async () => {
+    vi.mocked(listCloudFirewall).mockRejectedValueOnce(new ProjectApiError('规则已满', 400, {
+      reason: 'provider_error', action: 'swas:ListFirewallRules', provider: 'aliyun-swas', providerCode: 'FirewallRuleLimitExceed',
+    }));
+    const wrapper = await render();
+    await wrapper.get('.cloud-select').trigger('click');
+    for (const label of ['加载实例', '防火墙规则']) {
+      await wrapper.findAll('button').find(button => button.text() === label)!.trigger('click');
+      await flushPromises();
+    }
+    expect(wrapper.get('[role="alert"]').text()).toContain('防火墙规则数量已达上限');
+  });
+
+  it.each([[401, 'unauthorized'], [403, 'forbidden'], [404, 'forbidden']] as const)('仍按原逻辑处理项目访问失败 %s', async (status, event) => {
+    vi.mocked(validateCloudAccount).mockRejectedValueOnce(new ProjectApiError('无法访问项目', status));
+    const wrapper = await render();
+    await wrapper.findAll('button').find(button => button.text() === '校验')!.trigger('click');
+    await flushPromises();
+    expect(wrapper.emitted(event)).toHaveLength(1);
+    expect(wrapper.get('[role="alert"]').text()).toBe('无法访问项目');
+  });
 });

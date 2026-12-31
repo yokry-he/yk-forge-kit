@@ -1,6 +1,6 @@
-import type { CloudCredentialValues } from '@forgekit/contracts';
-import { CloudNetworkError, CloudProviderError } from './errors.js';
-import type { CloudProviderOptions } from './types.js';
+import { cloudFailure, type CloudRequestContext } from './cloud-error-classify.js';
+import { CloudProviderError } from './errors.js';
+import type { CloudFetch, CloudProviderOptions } from './types.js';
 
 export type JsonObject = Record<string, unknown>;
 
@@ -25,26 +25,21 @@ export function invalidResponse(): CloudProviderError {
   return new CloudProviderError('provider_error', '云平台返回的数据格式异常，请稍后重试。');
 }
 
-/** 仅允许错误码进入用户提示。厂商 Message、原始响应和网络异常可能携带请求内容。 */
-export function safeCode(code: unknown, status: number, credentials: CloudCredentialValues): string {
-  return typeof code === 'string' && /^[A-Za-z][A-Za-z0-9._-]{0,127}$/.test(code)
-    && !Object.values(credentials).some(value => value && code.includes(value)) ? code : `HTTP ${status}`;
-}
-
-export async function postJson(options: CloudProviderOptions, url: string, headers: Record<string, string>, body?: string) {
+export async function requestJson(context: CloudRequestContext, options: CloudProviderOptions,
+  url: string, init: Parameters<CloudFetch>[1]) {
   let response, text;
   try {
     response = await (options.fetch ?? fetch)(url, {
-      method: 'POST', headers, body, signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
+      ...init, signal: AbortSignal.timeout(options.timeoutMs ?? 10_000),
     });
     text = await response.text();
   } catch {
-    throw new CloudNetworkError();
+    throw cloudFailure(context, null);
   }
   let json: JsonObject | undefined;
   try { json = object(JSON.parse(text)); }
   catch { /* 非 JSON 的网关错误仍按 HTTP 状态分类。 */ }
-  if (response.ok && !json) throw invalidResponse();
+  if (response.ok && !json) throw cloudFailure(context, response.status, 'InvalidResponse');
   return { ok: response.ok, status: response.status, json };
 }
 

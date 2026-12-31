@@ -16,7 +16,7 @@ import { ProjectApiError } from '../api/projects';
 import AndroidLogViewer from '../components/android/AndroidLogViewer.vue';
 const route = useRoute(), router = useRouter();
 const slug = computed(() => String(route.params.slug ?? ''));
-const { project, accessVerified, loading, error: accessError, canRun } = useBuildProjectAccess(slug);
+const { project, accessVerified, loading, error: accessError, canRun } = useBuildProjectAccess(slug, 'mobile-publish');
 const config = ref<AndroidConfig | null>(null), jobs = ref<AndroidJob[]>([]);
 const form = reactive({ packageName: '', appId: '', appKey: '', versionName: '1.0.0', versionCode: '1' });
 const signing = reactive({ keystore: '', alias: '', storePassword: '', keyPassword: '' });

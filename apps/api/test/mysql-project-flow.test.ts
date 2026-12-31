@@ -1,7 +1,8 @@
 import { randomUUID } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { eq } from 'drizzle-orm';
-import { assetInstallations, projectInvitationAudit, projectInvitations, projects as projectTable, users, requireDisposableTestDatabase } from '@forgekit/db';
+import { LOCAL_ADMIN_ID, resolveProjectPrincipal } from '../src/project-authorization';
+import { BuildRepository, buildAudit, projectMemberships, externalIdentities, assetInstallations, projectInvitationAudit, projectInvitations, projects as projectTable, users, requireDisposableTestDatabase } from '@forgekit/db';
 import { DatabaseService } from '../src/database.service';
 import { ProjectsService } from '../src/projects.service';
 import { IdentityAccountsService } from '../src/identity-accounts.service';
@@ -13,6 +14,33 @@ import type { ProjectAuthContext } from '../src/project-auth-context';
 
 // Runs only after the separate MySQL integration job has migrated forgekit_test.
 describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('real MySQL project membership and invitations', () => {
+  it('本机管理员并发初始化后能写入构建外键和审计，项目仍可由 OIDC 认领', async () => {
+    requireDisposableTestDatabase(process.env);
+    const database = new DatabaseService();
+    const local = { mode: 'local' } as const;
+    const projects = new ProjectsService(database);
+    const projectId = randomUUID();
+    try {
+      const [actor, other] = await Promise.all([projects, new ProjectsService(database)].map(service =>
+        resolveProjectPrincipal(service, local, 'build:run')));
+      expect(actor?.id).toBe(LOCAL_ADMIN_ID);
+      expect(other?.id).toBe(LOCAL_ADMIN_ID);
+      await database.db.insert(projectTable).values({ id: projectId, slug: 'local-' + projectId, name: '本机测试', features: [] });
+      const build = await new BuildRepository(database.db).create({
+        projectId, template: 'vue-web', sourceRef: 'template:vue-web', triggeredBy: actor!.id,
+      }, true);
+      expect(build.triggeredBy).toBe(LOCAL_ADMIN_ID);
+      const [audit] = await database.db.select().from(buildAudit).where(eq(buildAudit.buildId, build.id));
+      expect(audit?.actorUserId).toBe(LOCAL_ADMIN_ID);
+      expect(await database.db.select().from(projectMemberships).where(eq(projectMemberships.projectId, projectId))).toEqual([]);
+      expect(await database.db.select().from(externalIdentities).where(eq(externalIdentities.userId, LOCAL_ADMIN_ID))).toEqual([]);
+    } finally {
+      // 共享的保留用户可能被其他并发测试引用，只清理本用例的项目和级联数据。
+      try { await database.db.delete(projectTable).where(eq(projectTable.id, projectId)); }
+      finally { await database.onModuleDestroy(); }
+    }
+  }, 30_000);
+
   it('updates only a known planned version using compare-and-swap without changing install status', async () => {
     requireDisposableTestDatabase(process.env);
     const database = new DatabaseService();

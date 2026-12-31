@@ -4,13 +4,13 @@
 
 ## 链接与权限
 
-控制台成功构建详情页提供预览面板。OIDC 项目 Owner、Editor 可创建和撤销，Viewer 只能查看有效链接元数据。本机模式不提供链接管理。NoopRunner 成功但没有制品的构建不能创建链接。制品的 `index.html` 必须可读；未配置预览服务或存储不可用时创建返回 503。
+控制台成功构建详情页提供预览面板。[本地管理员](./multistack-deploy.md#本机单管理员模式)和 OIDC 项目 Owner、Editor 可创建和撤销链接，Viewer 只能查看有效链接元数据。NoopRunner 成功但没有制品的构建不能创建链接。制品的 `index.html` 必须可读；未配置预览服务或存储不可用时创建返回 503。
 
 - `POST /api/v1/projects/:id/builds/:buildId/preview-links`：JSON `{ "ttlSeconds": 86400 }`；空对象使用默认 24 小时。只接受 300–604800 秒的整数，额外字段返回 400。返回 `{ previewLink, token, url }`，仅该响应交付完整凭证，响应禁止缓存。
 - `GET` 同一路径：返回未撤销且未过期的元数据数组，含 `id`、`buildId`、`createdBy`、`createdAt`、`expiresAt`、`revokedAt`、`lastAccessedAt`。不返回 token、URL 或 SHA-256；B07 没有存储令牌前缀，界面使用链接 ID 区分记录。
 - `DELETE .../preview-links/:linkId`：撤销该构建的链接，幂等返回无响应体的 204。控制台共享客户端直接完成请求，不解析 JSON；面板移除该记录并清除对应的一次性 URL。其他构建的 ID 不影响任何记录。
 
-未认证返回 401；非成员、跨项目构建返回 404；角色权限不足返回 403；构建尚未成功或无制品返回 409。创建每身份每小时 30 次，撤销 60 次，超限返回 429；沿用数据库共享固定时间窗口限流，多 API 实例共用配额。`preview:read` / `preview:manage` 是独立的项目能力权限。
+OIDC 模式下未认证返回 401，非成员返回 404，角色权限不足返回 403。两种模式下跨项目构建返回 404，构建尚未成功、无制品或使用部署源码快照时返回 409。创建每身份每小时 30 次，撤销 60 次，超限返回 429；沿用数据库共享固定时间窗口限流，多 API 实例共用配额。`preview:read` / `preview:manage` 是独立的项目能力权限。
 
 令牌由加密安全随机源生成 32 字节，以无填充 base64url 返回；只持久化 SHA-256。`preview_link_audit` 保存项目、构建、链接 ID、操作者和创建/撤销动作，不含凭证、URL 或摘要。操作与审计在同一事务提交；重复撤销不重复审计。新增迁移 `0010_b11_preview_link_audit.sql`，须先迁移再启用 API。
 

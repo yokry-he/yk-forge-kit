@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { LOCAL_ADMIN_ID } from '../src/project-authorization';
+import type { ProjectAuthContext } from '../src/project-auth-context';
 import { generateKeyPairSync, randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, Module, NotFoundException, UnauthorizedException, type INestApplication } from '@nestjs/common';
@@ -39,6 +41,7 @@ const mockFetch: CloudFetch = async (url) => {
 };
 const ok = (body: unknown) => ({ ok: true, status: 200, text: async () => JSON.stringify(body) });
 
+const fetchProvider = vi.fn(mockFetch);
 const accounts = vi.spyOn(CloudAccountRepository.prototype, 'list');
 const getAccount = vi.spyOn(CloudAccountRepository.prototype, 'get');
 const createAccount = vi.spyOn(CloudAccountRepository.prototype, 'create');
@@ -51,14 +54,14 @@ const consume = vi.fn();
 @Module({ controllers: [CloudController], providers: [CloudService, ProjectApiGuard,
   { provide: DatabaseService, useValue: { db: {} } },
   { provide: ProjectsService, useValue: {
-    findUserId: async () => actorId,
-    findById: async (id: string, auth: { subject: string }, permission: ProjectPermission) => {
-      if (id !== projectId || auth.subject === 'outsider') throw new NotFoundException();
-      if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
+    ensureLocalAdmin: vi.fn(), findUserId: async () => actorId,
+    findById: async (id: string, auth: ProjectAuthContext, permission: ProjectPermission) => {
+      if (id !== projectId || (auth.mode === 'oidc' && auth.subject === 'outsider')) throw new NotFoundException();
+      if (auth.mode === 'oidc' && !canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
     },
   } },
   { provide: InvitationRateLimiter, useValue: { consume } },
-  { provide: CloudProviderRegistry, useValue: createDefaultCloudProviderRegistry({ fetch: mockFetch }) },
+  { provide: CloudProviderRegistry, useValue: createDefaultCloudProviderRegistry({ fetch: fetchProvider }) },
   { provide: AuthService, useValue: { authenticate: async (header?: string) => {
     const subject = header?.replace('Bearer ', ''); if (!subject) throw new UnauthorizedException(); return { issuer: 'https://issuer.example', subject };
   } } },
@@ -82,7 +85,24 @@ beforeEach(() => {
   removeAccount.mockResolvedValue(undefined); saveTarget.mockResolvedValue(undefined); getTarget.mockResolvedValue(target);
 });
 
+const local = { mode: 'local' } as const;
 describe('云主机 API', () => {
+  it('本机云账号、实例导入和防火墙写入使用同一审计身份', async () => {
+    const service = app.get(CloudService);
+    await service.createAccount(projectId, { provider: row.provider, name: row.name, credentials, defaultRegion: row.defaultRegion }, local);
+    expect(createAccount.mock.calls[0]?.[2]).toBe(LOCAL_ADMIN_ID);
+    expect(await service.listAccounts(projectId, local)).toHaveLength(1);
+    await service.validateAccount(projectId, accountId, undefined, local);
+    await service.listInstances(projectId, accountId, undefined, local);
+    await service.importTarget(projectId, accountId, 'i-abc', undefined, { ...confidential, port: 22 }, local);
+    expect(saveTarget.mock.calls[0]?.[2]).toBe(LOCAL_ADMIN_ID);
+    await service.ensureFirewall(projectId, accountId, 'i-abc', undefined, [{ protocol: 'TCP', port: '443' }], local);
+    expect(audit.mock.calls.map(call => call[1])).toEqual([LOCAL_ADMIN_ID, LOCAL_ADMIN_ID, LOCAL_ADMIN_ID]);
+    await service.removeAccount(projectId, accountId, local);
+    expect(removeAccount).toHaveBeenCalledWith(projectId, accountId, LOCAL_ADMIN_ID);
+    expect(consume).toHaveBeenCalledTimes(5);
+    expect(consume).toHaveBeenCalledWith('cloud-write', 'local', LOCAL_ADMIN_ID);
+  });
   it('authenticates, denies viewer/outsider writes and hides the catalog from anonymous users', async () => {
     for (const [path, method, body] of [['/cloud-accounts', 'POST', { provider: 'jdcloud-lavm', name: 'x', defaultRegion: 'cn-north-1', credentials }], [`/cloud-accounts/${accountId}/validate`, 'POST', {}], [`/cloud-accounts/${accountId}/instances/i-abc/import-target`, 'POST', confidential]] as const) {
       expect((await request(path, method, body, null)).status).toBe(401);
@@ -90,7 +110,51 @@ describe('云主机 API', () => {
       expect((await request(path, method, body, 'outsider')).status).toBe(404);
     }
     expect((await request('/cloud-providers', 'GET', undefined, null)).status).toBe(401);
-    await expect(app.get(CloudService).listAccounts(projectId, { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
+  });
+
+  it.each([
+    ['InvalidAccessKeyId', 'invalid_credentials', 400, '密钥 ID'],
+    ['SignatureDoesNotMatch', 'signature_mismatch', 400, '成对'],
+    ['AccessDenied', 'missing_permission', 403, 'IAM'],
+    ['RequestTimeTooSkewed', 'clock_skew', 400, '时钟'],
+    ['AccessKeyDisabled', 'key_expired_or_disabled', 400, '停用'],
+    ['Throttling', 'rate_limited', 429, '降低'],
+    ['InvalidRegion', 'region_or_service_not_enabled', 400, '地域'],
+    ['InstanceNotFound', 'not_found', 404, '刷新'],
+    ['InternalError', 'provider_error', 502, '错误码'],
+    ['FirewallRuleLimitExceed', 'provider_error', 409, '配额'],
+    ['Unavailable', 'network_unavailable', 503, '网络'],
+  ] as const)('在账号校验接口区分 %s 并提供操作建议，不返回上游原文', async (code, reason, status, hint) => {
+    const message = 'User: ' + credentials.accessKeyId + ' Authorization: ' + credentials.secretAccessKey;
+    if (reason === 'network_unavailable') fetchProvider.mockRejectedValueOnce(new Error(message));
+    else fetchProvider.mockResolvedValueOnce({
+      ok: false, status: code === 'AccessDenied' ? 403 : 400,
+      text: async () => JSON.stringify({ error: { code, message } }),
+    });
+    const response = await request(`/cloud-accounts/${accountId}/validate`, 'POST', {}, 'editor');
+    expect(response.status).toBe(status);
+    const body = await response.json();
+    expect(body.cloudError).toEqual({ reason, provider: row.provider, action: 'lavm:describeInstances', providerCode: code });
+    expect(body.message).toContain(hint);
+    expect(body.message).toContain('京东云');
+    expect(body.message).toContain('lavm:describeInstances');
+    expect(JSON.stringify(body)).not.toMatch(/AKIDEXAMPLE|my-secret-key|Authorization|User:/);
+    expect(audit).not.toHaveBeenCalled();
+    expect(consume).toHaveBeenCalledWith('cloud-write', 'https://issuer.example', 'editor');
+  });
+
+  it('403 提取被拒绝的具体 IAM 动作，过滤夹带密钥的厂商错误码', async () => {
+    fetchProvider.mockResolvedValueOnce({ ok: false, status: 403, text: async () => JSON.stringify({
+      error: { code: 'Denied.' + credentials.accessKeyId, status: 403,
+        message: 'User: ' + credentials.secretAccessKey + ' is not authorized to perform: lavm:describeInstance' },
+    }) });
+    const response = await request(`/cloud-accounts/${accountId}/instances`);
+    expect(response.status).toBe(403);
+    const body = await response.json();
+    expect(body.cloudError).toEqual({ reason: 'missing_permission', provider: row.provider,
+      action: 'lavm:describeInstance', providerCode: 'HTTP 403' });
+    expect(body.message).toContain('包含 lavm:describeInstance 的策略');
+    expect(JSON.stringify(body)).not.toMatch(/AKIDEXAMPLE|my-secret-key|无效或无权限/);
   });
 
   it('按注册顺序列出三个轻量云厂商和通用 SSH', async () => {

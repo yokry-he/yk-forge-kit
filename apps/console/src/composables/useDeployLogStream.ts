@@ -2,6 +2,7 @@ import { ref, watch, onScopeDispose, type Ref } from 'vue';
 import { BuildLogChunkSchema, DeployStreamStatusSchema, DeployStreamEndSchema, BuildStreamErrorSchema,
   type Deployment, type BuildLogChunk, type DeployStreamEnd } from '@forgekit/contracts';
 import { listDeployLogs, createDeployStreamTicket, deployLogStreamUrl } from '../api/deploys';
+import { oidcEnabled } from '../auth/session';
 import { ProjectApiError } from '../api/projects';
 import { createBuildLogTextSanitizer } from '../utils/build-log-text';
 
@@ -81,7 +82,7 @@ export function useDeployLogStream(projectId: Readonly<Ref<string>>, deploymentI
     invalidate(); const gen = generation;
     state.value = 'connecting'; error.value = ''; accessError.value = null; end.value = null;
     try {
-      const ticket = (await createDeployStreamTicket(projectId.value, deploymentId.value)).ticket;
+      const ticket = oidcEnabled ? (await createDeployStreamTicket(projectId.value, deploymentId.value)).ticket : undefined;
       if (gen !== generation) return;
       const es = new EventSource(deployLogStreamUrl(projectId.value, deploymentId.value, { after: lastSeq.value, ...(ticket ? { ticket } : {}) }));
       source = es;

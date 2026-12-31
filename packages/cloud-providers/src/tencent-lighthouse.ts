@@ -2,13 +2,14 @@ import type {
   CloudCredentialValues, CloudFirewallRule, CloudInstance, CloudProviderMetadata, EnsureFirewallPort,
   EnsureFirewallPortsResponse,
 } from '@forgekit/contracts';
-import { collectPages, invalidResponse, object, PAGE_SIZE, postJson, rows, safeCode, size, str, timestamp, type JsonObject } from './cloud-http.js';
-import { CloudAuthError, CloudNotFoundError, CloudProviderError, CloudRateLimitError } from './errors.js';
+import { cloudFailure } from './cloud-error-classify.js';
+import { collectPages, invalidResponse, object, PAGE_SIZE, requestJson, rows, size, str, timestamp, type JsonObject } from './cloud-http.js';
 import { DuplicateFirewallRule, ensurePorts, protocols } from './firewall.js';
 import { signTencentV3 } from './tencent-signer.js';
 import type { CloudProviderAdapter, CloudProviderOptions } from './types.js';
 
 const HOST = 'lighthouse.tencentcloudapi.com';
+const PROVIDER = 'tencent-lighthouse';
 const REGIONS = [
   { id: 'ap-guangzhou', name: '华南地区（广州）' },
   { id: 'ap-shanghai', name: '华东地区（上海）' },
@@ -28,24 +29,9 @@ const REGIONS = [
   { id: 'sa-saopaulo', name: '南美地区（圣保罗）' },
 ];
 
-function httpError(status: number, code: string, credentials: CloudCredentialValues = {}): CloudProviderError {
-  // InvalidRegion 在腾讯云也可能带 AuthFailure 前缀，需先于通用鉴权分支识别。
-  if (['UnsupportedRegion', 'AuthFailure.InvalidRegion', 'InvalidParameterValue.Region', 'InvalidParameter.Region'].includes(code)) {
-    return new CloudProviderError('provider_error', '腾讯云地域无效或该地域未开通轻量应用服务器。');
-  }
-  if (status === 401 || status === 403 || /^(AuthFailure|SignatureFailure|UnauthorizedOperation)/.test(code)) {
-    return new CloudAuthError('腾讯云凭据无效或无权限。');
-  }
-  if (status === 429 || code.startsWith('RequestLimitExceeded')) return new CloudRateLimitError();
-  if (status === 404 || code.startsWith('ResourceNotFound')) return new CloudNotFoundError();
-  if (status >= 500) return new CloudProviderError('provider_error', '腾讯云平台暂时不可用，请稍后重试。');
-  if (code === 'InvalidParameter.FirewallRulesDuplicated') return new DuplicateFirewallRule();
-  return new CloudProviderError('provider_error', `腾讯云返回错误（${safeCode(code, status, credentials)}）。`);
-}
-
 export class TencentLighthouseAdapter implements CloudProviderAdapter {
   readonly metadata: CloudProviderMetadata = {
-    id: 'tencent-lighthouse',
+    id: PROVIDER,
     name: '腾讯云轻量应用服务器',
     description: '发现并导入腾讯云 Lighthouse 实例，查看防火墙并按来源放行端口。',
     supportsInstanceDiscovery: true,
@@ -61,20 +47,24 @@ export class TencentLighthouseAdapter implements CloudProviderAdapter {
 
   private async request(credentials: CloudCredentialValues, region: string, action: string, params: JsonObject) {
     const { secretId, secretKey } = credentials;
-    if (!secretId || !secretKey) throw new CloudAuthError('缺少腾讯云 SecretId / SecretKey。');
-    if (!REGIONS.some(item => item.id === region)) throw httpError(400, 'UnsupportedRegion');
+    const context = { provider: PROVIDER, credentials, action } as const;
+    if (!secretId || !secretKey) throw cloudFailure(context, null, 'MissingCredentials');
+    if (!REGIONS.some(item => item.id === region)) throw cloudFailure(context, null, 'UnsupportedRegion');
     const payload = JSON.stringify(params);
     const signed = signTencentV3({ secretId, secretKey }, {
       service: 'lighthouse', host: HOST, action, version: '2020-03-24', region,
       timestamp: Math.floor((this.options.now?.().getTime() ?? Date.now()) / 1000), payload,
     });
-    const { ok, status, json } = await postJson(this.options, `https://${HOST}/`,
-      { ...signed.headers, authorization: signed.authorization }, payload);
+    const { ok, status, json } = await requestJson(context, this.options, `https://${HOST}/`,
+      { method: 'POST', headers: { ...signed.headers, authorization: signed.authorization }, body: payload });
     const response = object(json?.Response);
     if (!ok || response?.Error != null) {
-      throw httpError(status, str(object(response?.Error)?.Code) ?? '', credentials);
+      const error = object(response?.Error);
+      if (action === 'CreateFirewallRules' && (ok || status === 400 || status === 409)
+        && error?.Code === 'InvalidParameter.FirewallRulesDuplicated') throw new DuplicateFirewallRule();
+      throw cloudFailure(context, status, error?.Code, error?.Message);
     }
-    if (!response) throw invalidResponse();
+    if (!response) throw cloudFailure(context, status, 'InvalidResponse');
     return response;
   }
 
@@ -89,9 +79,10 @@ export class TencentLighthouseAdapter implements CloudProviderAdapter {
   }
 
   async getInstanceDetail(credentials: CloudCredentialValues, region: string, instanceId: string): Promise<CloudInstance> {
-    const data = await this.request(credentials, region, 'DescribeInstances', { InstanceIds: [instanceId] });
+    const action = 'DescribeInstances';
+    const data = await this.request(credentials, region, action, { InstanceIds: [instanceId] });
     const instance = rows(data, 'InstanceSet').find(item => item.InstanceId === instanceId);
-    if (!instance) throw new CloudNotFoundError();
+    if (!instance) throw cloudFailure({ provider: PROVIDER, credentials, action }, null, 'ResourceNotFound');
     return mapInstance(instance, region);
   }
 

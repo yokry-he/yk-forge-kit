@@ -1,4 +1,6 @@
 import 'reflect-metadata';
+import { LOCAL_ADMIN_ID } from '../src/project-authorization';
+import type { ProjectAuthContext } from '../src/project-auth-context';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { ForbiddenException, HttpException, Module, NotFoundException, UnauthorizedException, type INestApplication } from '@nestjs/common';
@@ -22,10 +24,10 @@ const environments = vi.spyOn(EnvironmentVariableRepository.prototype, 'environm
 const consume = vi.fn();
 @Module({ controllers: [EnvironmentVariablesController], providers: [EnvironmentVariablesService, ProjectApiGuard,
   { provide: DatabaseService, useValue: { db: {} } },
-  { provide: ProjectsService, useValue: { findUserId: async () => actor,
-    findById: async (id: string, auth: { subject: string }, permission: ProjectPermission) => {
-      if (id !== pid || auth.subject === 'outsider') throw new NotFoundException();
-      if (!canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
+  { provide: ProjectsService, useValue: { ensureLocalAdmin: vi.fn(), findUserId: async () => actor,
+    findById: async (id: string, auth: ProjectAuthContext, permission: ProjectPermission) => {
+      if (id !== pid || (auth.mode === 'oidc' && auth.subject === 'outsider')) throw new NotFoundException();
+      if (auth.mode === 'oidc' && !canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
     } } },
   { provide: InvitationRateLimiter, useValue: { consume } },
   { provide: AuthService, useValue: { authenticate: async (header?: string) => {
@@ -49,8 +51,19 @@ beforeEach(() => {
   vi.clearAllMocks(); save.mockResolvedValue(row); list.mockResolvedValue([row, { ...row, name: 'URL', kind: 'plain', plainValue: 'visible' }]);
   environments.mockResolvedValue([]); remove.mockResolvedValue(undefined); consume.mockResolvedValue(undefined);
 });
+const local = { mode: 'local' } as const;
 describe('B14 API', () => {
-  it('denies anonymous, viewer writes, outsiders, unknown roles and local mode', async () => {
+  it('本机管理员读写环境变量，秘密值仍不可读', async () => {
+    const service = app.get(EnvironmentVariablesService);
+    await service.save(pid, 'preview', 'TOKEN', { kind: 'secret', value: secret }, local);
+    expect(save.mock.calls[0]?.[4]).toBe(LOCAL_ADMIN_ID);
+    expect(await service.get(pid, 'preview', 'TOKEN', local)).not.toHaveProperty('value');
+    await service.remove(pid, 'preview', 'TOKEN', local);
+    expect(remove).toHaveBeenCalledWith(pid, 'preview', 'TOKEN', LOCAL_ADMIN_ID);
+    expect(consume).toHaveBeenCalledTimes(2);
+    expect(consume).toHaveBeenCalledWith('variable-write', 'local', LOCAL_ADMIN_ID);
+  });
+  it('denies anonymous, viewer writes, outsiders, unknown roles', async () => {
     const input = { kind: 'secret', value: secret };
     expect((await request('PUT', input, null)).status).toBe(401);
     for (const method of ['PUT', 'DELETE']) {
@@ -58,7 +71,6 @@ describe('B14 API', () => {
       expect((await request(method, method === 'PUT' ? input : undefined, 'outsider')).status).toBe(404);
       expect((await request(method, method === 'PUT' ? input : undefined, 'unknown')).status).toBe(403);
     }
-    await expect(app.get(EnvironmentVariablesService).list(pid, 'preview', { mode: 'local' })).rejects.toBeInstanceOf(ForbiddenException);
     expect(save).not.toHaveBeenCalled(); expect(remove).not.toHaveBeenCalled();
   });
   it('permits editors and never returns a secret on writes or viewer lists', async () => {

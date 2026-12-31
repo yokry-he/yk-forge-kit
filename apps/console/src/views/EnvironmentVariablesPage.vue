@@ -71,17 +71,19 @@ onBeforeUnmount(() => { ++generation; rows.value = []; reset(); });
 </script>
 <template>
   <main class="content variables-page">
-    <RouterLink :to="`/projects/${slug}`">返回项目</RouterLink>
-    <h1>环境变量与秘密值</h1>
-    <p>构建默认使用 preview，SSH 部署使用其记录的环境。修改对之后启动的任务生效。</p>
-    <ElAlert v-if="accessError || error" :title="accessError || error" type="error" :closable="false" role="alert" />
-    <p v-if="loading" role="status">正在检查项目权限…</p>
-    <template v-if="project && accessVerified">
+    <header class="panel">
+      <RouterLink :to="`/projects/${slug}`">返回项目</RouterLink>
+      <h1>环境变量与秘密值</h1>
+      <p>构建默认使用 preview，SSH 部署使用其记录的环境。修改对之后启动的任务生效。</p>
+      <ElAlert v-if="accessError || error" :title="accessError || error" type="error" :closable="false" role="alert" />
+      <p v-if="loading" role="status">正在检查项目权限…</p>
+    </header>
+    <section v-if="project && accessVerified" class="panel">
       <label for="variable-environment">项目环境</label>
       <ElSelect id="variable-environment" v-model="environment" aria-label="项目环境" filterable allow-create default-first-option :disabled="busy">
         <ElOption v-for="name in environments" :key="name" :label="name" :value="name" />
       </ElSelect>
-      <ElButton :disabled="busy || fetching" @click="refresh">刷新</ElButton>
+      <ElButton class="variable-refresh" :disabled="busy || fetching" @click="refresh">刷新</ElButton>
       <p v-if="fetching" role="status">正在加载环境变量…</p>
       <p v-else-if="!rows.length" role="status">此环境尚未设置变量。</p>
       <ul class="variable-list">
@@ -110,11 +112,13 @@ onBeforeUnmount(() => { ++generation; rows.value = []; reset(); });
         <ElButton :disabled="busy" @click="reset">取消</ElButton>
       </ElForm>
       <p v-else>当前角色仅可查看普通变量和秘密值名称。</p>
-    </template>
+    </section>
   </main>
 </template>
 <style scoped>
 .variables-page { --el-color-primary: var(--brand); --el-bg-color: var(--panel); --el-fill-color-blank: var(--panel); --el-text-color-primary: var(--text); --el-text-color-regular: var(--text); --el-border-color: var(--line); min-width: 0; }
+.variables-page { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--gap); overflow-wrap: anywhere; }
+.variable-refresh { margin-block: 12px; }
 .variable-list { padding: 0; list-style: none; }
 .variable-list li { padding: 1rem 0; border-bottom: 1px solid var(--line, #3f3f46); overflow-wrap: anywhere; }
 pre { white-space: pre-wrap; overflow-wrap: anywhere; }
