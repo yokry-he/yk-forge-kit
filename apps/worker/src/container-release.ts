@@ -1,9 +1,14 @@
-import { BuildIdSchema, DeployConfigSchema, DeployModeSchema, ProxyListenFieldSchema } from '@forgekit/contracts';
+import { remoteTimer } from './remote-timeout';
+import { containerProcess } from './container-process';
+import { buildMirrors, remoteSeconds } from './deploy-execution';
+import { resolveDeployTimeouts, type DeployTimeouts, type DeployMirrors, BuildIdSchema, DeployConfigSchema, DeployModeSchema, ProxyListenFieldSchema } from '@forgekit/contracts';
 import { nginxProxy, type DeployProxy, type ProxySite } from './deploy-proxy';
 import { releaseRoot, shellQuote } from './ssh-release';
 import { SshDeployError } from './ssh-command';
 
-export const containerErrors = ['deploy_build_failed', 'deploy_start_failed', 'deploy_health_failed',
+export const containerErrors = ['deploy_upload_timeout', 'deploy_build_timeout', 'deploy_pull_timeout',
+  'deploy_start_timeout', 'deploy_health_timeout', 'deploy_remote_timeout', 'deploy_settings_invalid', 'deploy_pull_failed',
+  'deploy_build_failed', 'deploy_start_failed', 'deploy_health_failed',
   'deploy_proxy_failed', 'deploy_proxy_restore_failed', 'deploy_cleanup_failed', 'deploy_artifact_invalid',
   'deploy_environment_invalid', 'release_not_retained', 'deploy_execution_failed'];
 
@@ -19,11 +24,15 @@ interface Release extends ProxySite {
   mode: 'container' | 'compose';
   rollback: boolean;
   prune: string[];
+  timeouts?: DeployTimeouts;
+  mirrors?: DeployMirrors | null;
   proxyListen?: string | null;
 }
 export function containerCommand(input: Release, proxy: DeployProxy = nginxProxy) {
   const root = releaseRoot(input.basePath, input.projectId, input.targetId);
+  const timeouts = resolveDeployTimeouts(input.timeouts);
   const payload = {
+    timeouts, mirrors: buildMirrors(input.mirrors),
     mode: DeployModeSchema.exclude(['static']).parse(input.mode), operation: BuildIdSchema.parse(input.operation),
     targetId: input.targetId, root, release: BuildIdSchema.parse(input.releaseId), rollback: input.rollback,
     prune: input.prune.map(id => BuildIdSchema.parse(id)), config: DeployConfigSchema.parse(input.config),
@@ -32,7 +41,7 @@ export function containerCommand(input: Release, proxy: DeployProxy = nginxProxy
   };
   const data = Buffer.from(JSON.stringify(payload)).toString('base64');
   const program = containerProgram + proxy.program + deployMain;
-  return `set -eu; umask 077; export PATH="$PATH:/usr/local/bin:/usr/sbin:/sbin"; mkdir -p -- ${shellQuote(root)}; [ ! -L ${shellQuote(root)} ]; exec timeout --signal=TERM --kill-after=5s 300s flock -w 10 ${shellQuote(root + '/.deploy.lock')} python3 -I -c ${shellQuote(program)} ${shellQuote(data)}`;
+  return `set -eu; umask 077; export PATH="$PATH:/usr/local/bin:/usr/sbin:/sbin"; mkdir -p -- ${shellQuote(root)}; [ ! -L ${shellQuote(root)} ]; ${remoteTimer()}; exec "$@" ${remoteSeconds(timeouts, input.rollback)}s flock -w 10 ${shellQuote(root + '/.deploy.lock')} python3 -I -c ${shellQuote(program)} ${shellQuote(data)}`;
 }
 
 // 与域名发布一致，传输固定程序和受限 JSON。子进程只收 argv，制品和环境经 stdin 传入。
@@ -51,18 +60,22 @@ name = 'fk-' + rid
 image = 'forgekit:' + rid
 os.umask(0o077)
 
-def run(args, read=False, upload=False, required=True):
-    result = subprocess.run(args, stdin=None if upload else subprocess.DEVNULL,
-        stdout=subprocess.PIPE if read else subprocess.DEVNULL, stderr=subprocess.DEVNULL, check=required)
-    return result.stdout.decode().strip() if read else result.returncode
+${containerProcess}
 
 def stack(key, file='.forgekit-compose.json'):
     return ['docker', 'compose', '--env-file', '/dev/null', '-p', 'fk-' + key, '-f', str(releases / key / file)]
 
-def prepare_stack():
+def prepare_stack(prefix):
     data = json.loads(run(stack(rid, cfg['composeFile']) + ['config', '--format', 'json'], True))
     services = data['services']
-    for service in services.values():
+    pulls, builds = [], []
+    for key, service in services.items():
+        # 后续将服务名作为 CLI 操作数，不允许被解释为选项。
+        if key.startswith('-'): raise RuntimeError('deploy_artifact_invalid')
+        if 'build' in service: builds.append(key)
+        elif service.get('image') and service.get('pull_policy') != 'never':
+            service['image'] = mirror_image(service['image'], prefix)
+            pulls.append(key)
         if service.get('ports') or service.get('container_name') or service.get('network_mode') == 'host':
             raise RuntimeError('deploy_artifact_invalid')
     def publish(service, port):
@@ -76,6 +89,7 @@ def prepare_stack():
     app['env_file'] = [{'path': str(env / '.env'), 'format': 'raw'}]
     # 已经解析过的配置再次交给 Compose 时保持字面量。
     (site / '.forgekit-compose.json').write_text(json.dumps(data).replace('$', '$$'))
+    return pulls, builds
 
 def port(service, number):
     args = stack(rid) + ['port', service] if compose else ['docker', 'port', name]
@@ -124,12 +138,15 @@ def deploy():
     if p['rollback'] or old == rid:
         if not (site / '.forgekit-complete').is_file() or not (env / '.env').is_file():
             raise RuntimeError('release_not_retained')
-        if not p['rollback']: shutil.copyfileobj(sys.stdin.buffer, open(os.devnull, 'wb'))
+        if not p['rollback']:
+            phase('upload')
+            shutil.copyfileobj(sys.stdin.buffer, open(os.devnull, 'wb'))
     elif site.exists() or env.exists(): raise RuntimeError('deploy_artifact_invalid')
     step = 'deploy_artifact_invalid'
     created = False
     try:
         if old != rid and not p['rollback']:
+            phase('upload')
             stage.mkdir()
             run(['tar', '-xf', '-', '-C', str(stage), '--no-same-owner', '--no-same-permissions'], upload=True)
             if cfg['staticDir'] and not (stage / cfg['staticDir'] / 'index.html').is_file(): raise RuntimeError(step)
@@ -138,42 +155,72 @@ def deploy():
             os.replace(stage / '.forgekit-env', env / '.env')
             (env / '.env').chmod(0o600)
             os.rename(stage, site)
+            flags, prefix = mirror_settings()
             if compose:
-                prepare_stack()
-                step = 'deploy_build_failed'
-                run(stack(rid) + ['up', '-d', '--build'])
-            else:
-                step = 'deploy_build_failed'
-                if cfg['imageRef']:
-                    run(['docker', 'pull', cfg['imageRef']])
-                    run(['docker', 'tag', cfg['imageRef'], image])
-                else: run(['docker', 'build', '-t', image, str(site)])
+                pulls, builds = prepare_stack(prefix)
+                if pulls:
+                    step = 'deploy_pull_failed'
+                    phase('pull')
+                    run(stack(rid) + ['pull'] + pulls)
+                if builds:
+                    step = 'deploy_build_failed'
+                    phase('build')
+                    run(stack(rid) + ['build'] + flags + builds)
                 step = 'deploy_start_failed'
+                phase('start')
+                run(stack(rid) + ['up', '-d', '--no-build', '--pull', 'never'])
+            else:
+                if cfg['imageRef']:
+                    step = 'deploy_pull_failed'
+                    phase('pull')
+                    ref = mirror_image(cfg['imageRef'], prefix)
+                    run(['docker', 'pull', ref])
+                    run(['docker', 'tag', ref, image])
+                else:
+                    step = 'deploy_build_failed'
+                    phase('build')
+                    run(['docker', 'build'] + flags + ['-t', image, str(site)])
+                step = 'deploy_start_failed'
+                phase('start')
                 run(['docker', 'run', '-d', '--restart', 'unless-stopped', '--name', name,
                      '--env-file', str(env / '.env'), '-p', '127.0.0.1::' + str(cfg['containerPort']), image])
             (site / '.forgekit-complete').touch()
-        elif p['rollback']:
+        else:
             step = 'deploy_start_failed'
-            run(stack(rid) + ['start'] if compose else ['docker', 'start', name])
+            phase('start')
+            if p['rollback']: run(stack(rid) + ['start'] if compose else ['docker', 'start', name])
         step = 'deploy_start_failed'
         backend = port(cfg['service'], cfg['containerPort'])
         frontend = port(cfg['frontendService'], cfg['frontendPort']) if cfg['frontendService'] else ''
         step = 'deploy_health_failed'
+        phase('health')
         for attempt in range(cfg['healthRetries']):
             if probe('127.0.0.1', backend, cfg['healthPath'], cfg['healthTimeout']) and (not frontend or probe('127.0.0.1', frontend, '/', cfg['healthTimeout'])): break
             if attempt + 1 < cfg['healthRetries']: time.sleep(1)
         else: raise RuntimeError(step)
         step = 'deploy_proxy_failed'
+        phase('switch')
         switch(backend, frontend)
     except BaseException as failure:
+        signal.setitimer(signal.ITIMER_REAL, 0)
         if str(failure) == 'deploy_proxy_restore_failed': raise
-        if current() != rid:
-            if created: stop(rid, remove=True, required=False)
-            elif p['rollback']: stop(rid, required=False)
+        # 即使 Docker 无响应，失败清理也不能占用剩余的构建预算或盖过原始超时。
+        try:
+            phase('cleanup')
+            signal.setitimer(signal.ITIMER_REAL, 30)
+            if current() != rid:
+                if created: stop(rid, remove=True, required=False)
+                elif p['rollback']: stop(rid, required=False)
+        except Exception:
+            if isinstance(failure, PhaseTimeout): raise failure
+            raise RuntimeError('deploy_cleanup_failed')
+        finally: signal.setitimer(signal.ITIMER_REAL, 0)
+        if isinstance(failure, PhaseTimeout): raise
         raise RuntimeError(step)
     finally:
         if stage.exists(): shutil.rmtree(stage)
     try:
+        phase('cleanup')
         if old and old != rid: stop(old)
         for key in p['prune']:
             if key != rid: stop(key, remove=True)

@@ -111,3 +111,4 @@ export * from './alipay';
 export * from './beginner';
 
 export * from './template-variables';
+export * from './deploy-execution';

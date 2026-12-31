@@ -1,10 +1,13 @@
 import { DeployAnalysisSchema, DeployAnalyzeRequestSchema, DeployApplyRecommendationSchema, HostSetupExecuteRequestSchema,
   HostSetupPlanRequestSchema, HostSetupPlanResponseSchema, HostSetupJobSchema, HostSetupLogEventSchema, type HostSetupMirror,
-  DeployPreflightSchema, DeployTargetSchema, DeploymentSchema, DeployLogEventSchema, BuildStreamTicketSchema,
+  DeployTimeoutsSchema, DeployPreflightSchema, DeployTargetSchema, DeploymentSchema, DeployLogEventSchema, BuildStreamTicketSchema,
   DeployTargetCreateSchema, DeployTargetUpdateSchema, type DeployTargetCreate, type DeployTargetUpdate } from '@forgekit/contracts';
 import { apiRequest, projectRequest } from './projects';
 const path = (projectId: string) => '/' + encodeURIComponent(projectId);
 const json = (method: string, input: unknown) => ({ method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(input) });
+export function getDeployTimeoutDefaults(projectId: string) {
+  return projectRequest<unknown>(path(projectId) + '/deploy-timeout-defaults').then(value => DeployTimeoutsSchema.parse(value));
+}
 export function listDeployTargets(projectId: string) {
   return projectRequest<unknown>(path(projectId) + '/deploy-targets').then(value => DeployTargetSchema.array().parse(value));
 }

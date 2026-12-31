@@ -1,3 +1,4 @@
+import { remoteTimer } from './remote-timeout';
 import { DeployBasePathSchema, DeployModeSchema, DeployPreflightSchema, type DeployPreflight } from '@forgekit/contracts';
 import { resolveNginxShell } from '@forgekit/stack-detect';
 import { SshDeployError } from './ssh-command';
@@ -10,14 +11,15 @@ export function preflightCommand(path: string, mode: string) {
   return `set -u
 export PATH="$PATH:/usr/local/bin:/usr/sbin:/sbin"
 base=${base}
-for tool in tar flock timeout df awk mv; do
+for tool in tar flock ${selected === 'static' ? 'timeout ' : ''}df awk mv; do
   command -v "$tool" >/dev/null 2>&1 || { echo preflight_tools; break; }
 done
 [ -d "$base" ] && [ -w "$base" ] && [ ! -L "$base" ] || echo preflight_path
 df -Pk "$base" 2>/dev/null | awk 'NR==2 && $4>=${selected === 'static' ? 102400 : 524288} {ok=1} END {exit !ok}' || echo preflight_disk
 ${selected === 'static' ? '' : `python3 -I -c 'import sys; sys.exit(sys.version_info < (3,8))' >/dev/null 2>&1 || echo preflight_tools
-timeout 6s docker info >/dev/null 2>&1 || echo preflight_docker
-${selected === 'compose' ? `timeout 4s docker compose version --short 2>/dev/null | awk -F. '{sub(/^v/,"",$1); if ($1+0>2 || ($1+0==2 && $2+0>=30)) ok=1} END {exit !ok}' || echo preflight_compose` : ''}
+${remoteTimer(true)}
+"$@" 6s docker info >/dev/null 2>&1 || echo preflight_docker
+${selected === 'compose' ? `"$@" 4s docker compose version --short 2>/dev/null | awk -F. '{sub(/^v/,"",$1); if ($1+0>2 || ($1+0==2 && $2+0>=30)) ok=1} END {exit !ok}' || echo preflight_compose` : ''}
 prefix="$base/.forgekit-nginx"
 ${resolveNginxShell}
 nginx_bin=$(resolve_nginx 2>/dev/null || true)
@@ -27,7 +29,7 @@ nginx_test="$nginx_bin"
 if [ -n "$nginx_bin" ] && [ -x "$verify/nginx" ] && cmp -s "$nginx_bin" "$verify/nginx"; then nginx_test="$verify/nginx"; fi
 [ -n "$nginx_bin" ] && [ -w "$prefix" ] && [ -w "$prefix/sites" ] && [ -f "$prefix/nginx.pid" ] && [ ! -L "$prefix/sites" ] && [ ! -L "$prefix" ] &&
   python3 -I -c 'import os,sys; pid=int(open(sys.argv[1]).read()); pid>1 or sys.exit(1); os.kill(pid,0)' "$prefix/nginx.pid" >/dev/null 2>&1 &&
-  timeout 4s "$nginx_test" -p "$prefix/" -c nginx.conf -t >/dev/null 2>&1 || echo preflight_nginx`}
+  "$@" 4s "$nginx_test" -p "$prefix/" -c nginx.conf -t >/dev/null 2>&1 || echo preflight_nginx`}
 echo FK_CHECKED`;
 }
 

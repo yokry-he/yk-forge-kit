@@ -92,7 +92,7 @@ location / {
 
 沿用 [SSH 部署前置配置](ssh-deploy.md)，在 API、Worker 配置相同的主密钥、MySQL 和 Redis。Worker 使用绝对路径 `FORGEKIT_ARTIFACT_DIR`。请隔离构建、控制面和客户主机。只有可信项目成员可以管理动态目标或发布源码。能操作 Docker 守护进程通常意味着能控制该主机，Compose 能指定卷、构建过程及特权选项。使用独立主机或受隔离的专用 daemon，审查制品、镜像来源和依赖，禁止上传凭据、私钥、仓库元数据和不需要的文件。
 
-动态目标使用独立的 Nginx 实例，部署账号须能执行 `docker info`、`nginx`、`python3`、`tar`、`timeout`、`flock`、`df`、`awk` 和 `mv`。不要给 Worker 通用 sudo 或系统 Nginx 的写权限。以部署账号在已授权的基础目录初始化，示例仅用于全新目录。
+动态目标使用独立的 Nginx 实例，部署账号须能执行 `docker info`、`nginx`、`python3`、`tar`、`flock`、`df`、`awk` 和 `mv`。不要给 Worker 通用 sudo 或系统 Nginx 的写权限。以部署账号在已授权的基础目录初始化，示例仅用于全新目录。
 
 ```sh
 base=/srv/forgekit
@@ -126,12 +126,60 @@ nginx -p "$prefix/" -c nginx.conf
 
 - Docker Runner 的模板构建仍然只生成原有平台制品。动态源码使用可选的 `FORGEKIT_DEPLOY_SOURCE_DIR`，由可信 CI 将经过审核的完整目录只读挂载到 Worker 的 `<源码根>/<项目 UUID>/<快照 UUID>/`。每次用新 UUID，写完后原子移入，禁止原地修改、软链接及硬链接。启用 `FORGEKIT_BUILD_RUNNER=docker`，在构建页填 `deploy:source:快照UUID`。Worker 只封存文件，不在本机执行它们。制品上限 100 MiB、10000 个文件，SSH 上传前重算清单摘要。源码构建禁止静态预览和静态部署。此功能不提供 Git 拉取或浏览器源码上传。
 - 单容器可填 `imageRef`，例如 `registry.example.com/team/api:1.4`，生产建议固定 sha256 摘要。主机预先配置只读拉取凭据。仍从成功构建触发以关联项目与审计，可使用已有构建，不要求 Dockerfile。未指定静态目录时只传运行变量，不上传构建文件。Worker 不接受镜像地址里的登录凭据。
-- `containerPort` 默认 3000，服务监听 0.0.0.0。健康检查 GET `healthPath` 默认 /health，2xx 通过。单次超时 `healthTimeout` 默认 3 秒，范围 1–10。最多尝试 `healthRetries` 次，默认 10，范围 1–20，间隔 1 秒。独立前端还会检查 /。远端发布总预算 300 秒，慢构建建议预构建镜像。
+- `containerPort` 默认 3000，服务监听 0.0.0.0。健康检查 GET `healthPath` 默认 /health，2xx 通过。单次超时 `healthTimeout` 默认 3 秒，范围 1–10。最多尝试 `healthRetries` 次，默认 10，范围 1–20，间隔 1 秒。独立前端还会检查 /。整段探活时限见下表。
 - `composeFile` 默认为 compose.yaml，可用制品内相对路径。主服务 `service` 默认 app，可填 `frontendService` 和 `frontendPort`（默认 80）。不要配置 ports、container_name 或 host 网络，程序会为入口服务发布独立回环端口。依赖只能通过 Compose 内部网络或已配置的外部服务访问。
 - 两种动态模式均可用 `staticDir` 指定带 index.html 的静态子目录，例如 dist。它和 frontendService 互斥。分流时 `proxyPrefix` 默认 /api，匹配前缀本身及其子路径，原样保留前缀，其他请求去前端。没有前端时全部转给主服务。只放可公开文件到静态目录。保留路径 `/.__forgekit_release` 用于确认代理切换。
 - 变量沿用[环境变量加密](environment-variables.md)，通过私有归档项 .forgekit-env 传输，宿主保存至 `environments/<版本 UUID>/.env`，目录 0700、文件 0600。Docker 模式按原始 NAME=value 单行处理，拒绝换行和 NUL。Compose 用 raw env_file，只注入主应用，覆盖同名配置，不提供构建参数或 Compose 文件插值。不要把应用密钥传给前端。宿主管理员和 Docker 元数据仍能接触运行变量，删除或轮换平台变量不会修改旧版本。
 - 每个版本使用 `fk-<版本 UUID>` 容器名或 Compose 项目名。单容器镜像标记为 `forgekit:<版本 UUID>`。旧服务在候选探活、Nginx 配置临时文件替换、nginx -t、reload 和实际版本检查成功之后才停止。代理失败会恢复旧文件并重载，恢复失败时保留现场。回滚复用旧容器、配置和变量，不重建。按成功发布顺序保留 `retention` 个版本（1–50，默认 5），回滚不重排。仅清理已知过期版本，不清除持久卷。数据库等有状态依赖应外置并使用向后兼容的迁移，回滚应用不会回滚数据。部署期间新旧应用可能同时访问依赖。
 - 断线、强杀、代理恢复失败或切换后清理失败时，先核对主机 current、Nginx 配置和容器，再重新确认保留版本。删除目标只停用记录并清除平台保存的私钥，不会停止主机服务。主机重启后应检查容器策略和端口，必要时重新回滚到当前保留版本以刷新代理。
+
+## 慢网络下的动态发布
+
+创建或编辑 `container`、`compose` 目标时，可逐项填写整数秒。留空继承 Worker 环境变量，未设置环境变量则用下表默认值。部署参数按目标管理，同一项目可分别设置国内、海外主机。项目的 production 环境变量仅传入应用，不能修改发布时限。静态目标沿用原有逻辑。
+
+| 阶段与字段 | Worker 环境变量 | 默认秒数 | 允许范围 | 超时错误码 |
+| --- | --- | ---: | --- | --- |
+| 上传、解包和准备配置 `upload` | `DEPLOY_UPLOAD_TIMEOUT_SECONDS` | 300 | 10–1800 | `deploy_upload_timeout` |
+| 依赖安装及镜像构建 `build` | `DEPLOY_BUILD_TIMEOUT_SECONDS` | 1800 | 30–7200 | `deploy_build_timeout` |
+| 直接拉取镜像 `pull` | `DEPLOY_PULL_TIMEOUT_SECONDS` | 600 | 10–3600 | `deploy_pull_timeout` |
+| 启动和发现端口 `start` | `DEPLOY_START_TIMEOUT_SECONDS` | 120 | 5–900 | `deploy_start_timeout` |
+| 整段探活 `health` | `DEPLOY_HEALTH_TIMEOUT_SECONDS` | 120 | 5–900 | `deploy_health_timeout` |
+
+首次发布可能同时下载基础镜像、包管理器及项目依赖，构建默认预留 30 分钟。Compose 先拉取没有构建配置且允许拉取的服务镜像，再构建所有含 build 的服务，最后禁止自动拉取和重建并启动。阶段内多个服务共享时限。Dockerfile 的 FROM 下载计入构建。探活仍受单次请求时限和重试次数限制，先耗尽重试会返回 `deploy_health_failed`。超时时检查日志所示阶段和秒数，按需增加该目标时限。下载慢时检查主机网络或启用国内镜像，启动和探活失败则核对应用监听端口及探活路径。
+
+远端总时限为各阶段之和加 180 秒，覆盖锁等待、代理切换和清理。回滚只计启动和探活。Worker 再加 180 秒用于本地准备、连接和终止宽限。默认完整发布的远端上限为 3120 秒，Worker 为 3300 秒。目标锁等待仍为 10 秒，SSH 连接超时 10 秒。远端优先使用 GNU timeout，动态发布在不支持所需选项时改用 Python 3.8+。各阶段由 Python 定时，超时时终止 CLI 及其子进程组，清理候选，旧服务继续承接流量。Docker 守护进程独立管理构建和缓存。如遇断线、外层总超时 `deploy_remote_timeout` 或强杀，尤其在代理切换之后，请先核对主机和实际流量归属。普通连接中断或命令异常仍可返回 `ssh_command_failed`，不据此断定超时。
+
+### 实时日志
+
+部署详情按顺序显示当前阶段、时限和 Docker 构建、拉取、启动的标准输出与错误输出。静默约 20 秒会追加阶段及已用秒数。向上滚动可暂停跟随，滚到底部或勾选自动滚动恢复。复用 `deploy_log_chunks` 和原有 SSE 续传，OIDC 使用一次性票据，本机单管理员免票据。运行中容器的应用日志仍在「版本与日志」单独读取。
+
+Worker 按流拼接完整行，再遮蔽环境秘密、私钥和常见凭据。SSH 诊断、Compose 配置、代理检查和清理命令的原始输出不入库。每行上限 8 KiB，超长行整行替换为提示，避免在秘密中间截断。相邻短行合并为至多 16 KiB 的块。远端输出达到 1 MiB 或 4096 块时提示截断并继续排空，失败时额外保留截断部分末尾至多 20 行。系统步骤和心跳另有 192 KiB 预算。原始程序输出可能含敏感信息，禁止主动打印凭据，脱敏无法防止任意编码或变形泄露。
+
+### 仅本次构建、拉取使用镜像
+
+默认为关闭（`disabled`）。选择国内镜像（`china`）使用下表预设。自定义（`custom`）至少填写一种地址，留空沿用原源。请核验第三方镜像的可信度、连通性与内容，优先用 HTTPS 及固定摘要。URL 最长 256 字符，限 HTTP(S)，不带登录信息、查询、片段、路径穿越或命令字符。镜像地址是公开构建参数，可能出现在构建记录中。
+
+| 自定义字段 | 国内预设 | 构建参数及用途 |
+| --- | --- | --- |
+| npm | `https://registry.npmmirror.com` | `NPM_CONFIG_REGISTRY`、`PNPM_CONFIG_REGISTRY`、`YARN_REGISTRY`、`YARN_NPM_REGISTRY_SERVER`、`COREPACK_NPM_REGISTRY` |
+| pip | `https://pypi.tuna.tsinghua.edu.cn/simple` | `PIP_INDEX_URL` |
+| go | `https://goproxy.cn` | `GOPROXY` 自动加 `,direct`，输入时只填 URL |
+| apk | `https://mirrors.aliyun.com/alpine` | `APK_MIRROR` 为 Alpine 仓库根目录 |
+| apt | `https://mirrors.aliyun.com` | `APT_MIRROR` 为根地址，保留原 Debian、Ubuntu 路径和签名配置 |
+| docker | `https://docker.1ms.run` | Docker Hub 拉取前缀，生成文件通过全局 `ARG DOCKER_HUB_PREFIX` 选择基础镜像 |
+
+目标配置了 Docker 镜像源时，先通过 `docker info` 只读检查守护进程。已有加速器或无法确认时记录提示，保留主机行为。确认没有加速器才为 Docker Hub 镜像添加前缀，其他仓库保持原样。镜像引用不含协议，TLS 由 Docker 控制，不会放开不安全仓库、改写 daemon.json 或重启 Docker。
+
+构建参数通过 `docker build` 或 `docker compose build` 的 `--build-arg` 传入，仅在生成文件的对应构建阶段配置软件源，不改主机全局配置。已有 Dockerfile、Compose 文件和锁文件不改写。自有 Dockerfile 须在使用参数的每个阶段声明相应 ARG，并在安装时读取它。给 FROM 加速须在首个 FROM 之前声明 `ARG DOCKER_HUB_PREFIX=` 并使用如 `FROM ${DOCKER_HUB_PREFIX}library/node:22-alpine`。锁定下载地址或包管理器自身配置仍可能优先。出现镜像故障请检查证书、网络和源的可用性，必要时更换或关闭后重试。
+
+以下字段与目标的 mode、config 同级。更新时省略字段保留原值，传 null 清空对应设置。传入 timeouts 或 mirrors 对象将整体替换该字段。
+
+```json
+{
+  "timeouts": { "build": 2400, "pull": 900 },
+  "mirrors": { "preset": "custom", "urls": { "npm": "https://registry.npmmirror.com" } }
+}
+```
 
 ## 示例
 
@@ -237,19 +285,20 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 | POST | `/deploy-targets/:targetId/setup` | 提交相同 mirror、planToken 和 `confirmed: true`，202 返回任务 |
 | GET | `/host-setup-jobs/:jobId` | 任务状态、发行版、时间及错误码 |
 | GET | `/host-setup-jobs/:jobId/logs?seq=0&limit=500` | 返回大于 seq 的日志数组，单次上限 1000 |
-| GET / POST | `/deploy-targets` | 查询或创建，原 SSH 字段外支持 mode、config 和可选 proxyListen |
+| GET | `/deploy-timeout-defaults` | deploy:read，返回五个阶段的 Worker 默认秒数 |
+| GET / POST | `/deploy-targets` | 查询或创建，原 SSH 字段外支持 mode、config、proxyListen、timeouts 和 mirrors |
 | PATCH / DELETE | `/deploy-targets/:targetId` | 更新或停用，更新仍需完整 SSH 元数据，私钥可省略。省略 proxyListen 保留原值，传空串或 null 清除 |
 | POST | `/deploy-targets/:targetId/preflight` | 空对象，返回 ok 和 errors，队列超时返回 503 |
 | GET | `/deploy-targets/:targetId/releases` | 返回保留的原始成功部署，按创建时间倒序 |
 | GET / POST | `/deployments` | 最近 100 个任务，或以 buildId 和 deployTargetId 发起发布 |
 | GET | `/deployments/:deploymentId` | 任务详情 |
 | POST | `/deployments/:deploymentId/rollback` | 用保留列表中的部署 id，空对象，新建回滚任务 |
-| GET | `/deployments/:deploymentId/logs` | 已脱敏的发布步骤和错误码 |
+| GET | `/deployments/:deploymentId/logs` | 已脱敏的发布步骤、动态发布输出、心跳和错误码 |
 | POST | `/runtime-log-sessions` | 请求体见下，当前版本最近日志快照 |
 | GET / DELETE | `/runtime-log-sessions/:sessionId` | 会话状态或取消 |
 | GET | `/runtime-log-sessions/:sessionId/logs` | 按 seq、limit 读取已脱敏日志 |
 
-新增六个接口均要求 `deploy:manage`。四个 POST 共用 deploy-write 限流，两个 GET 共用 runtime-poll 轮询限流。分析记入 build_audit（stack_analyzed），应用配置、查看计划和创建准备任务记入 deploy_audit。计划失效或目标正忙时返回 409，重新检查目标并获取新计划。
+技术栈分析、应用推荐与主机准备相关的六个接口均要求 `deploy:manage`。四个 POST 共用 deploy-write 限流，两个 GET 共用 runtime-poll 轮询限流。分析记入 build_audit（stack_analyzed），应用配置、查看计划和创建准备任务记入 deploy_audit。计划失效或目标正忙时返回 409，重新检查目标并获取新计划。
 
 ```json
 {"source":"container","deployTargetId":"00000000-0000-4000-8000-000000000001","lines":200}
@@ -279,3 +328,11 @@ CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
 `0024_deploy_target_proxy_listen` 在 `deploy_targets` 增加可空的 `proxy_listen varchar(64)`，保存每个目标的监听地址。默认 NULL 沿用原行为，无需回填。该列不参与唯一性、外键或级联，沿用按目标 ID 的查询和行锁，无新增索引。发布任务不另存此值。
 
 升级前备份并排空准备和部署任务，按上文执行迁移，再升级 API、Worker 和控制台。核对旧目标返回 `proxyListen: null`，新目标可保存、读取和清空地址。降级前排空任务，隔离依赖自定义地址的目标，保留新增列。旧 Worker 只使用默认端口，在确认入口、端口和回滚路径之前不要交给旧 Worker 发布。
+
+### 动态发布设置与截止时间迁移
+
+`0025_deploy_execution_settings` 在 `deploy_targets` 增加可空 JSON 列 `timeouts` 和 `mirrors`，分别保存上表中的阶段秒数覆盖和无凭据镜像预设。默认 NULL 表示全部继承及关闭镜像，历史行无需回填。目标在任务 pending、running 时禁止修改，回滚使用当前目标时限及原版本运行配置。应用技术栈推荐不覆盖这两个字段。
+
+`deployments.deadline_at` 为可空 timestamp(3)，与动态任务进入 running 的状态更新在同一事务写入。未领取、历史和静态记录为 NULL，恢复时 NULL 沿用 updated_at 加 330 秒。超过截止时间另加 60 秒宽限且队列已无活动任务，才标记失联并要求核对主机。三个字段均无新增唯一、外键、级联约束或索引，沿用目标行锁和状态查询。Worker 定期在 Redis 写入五项默认值的短期快照。未配置队列或快照缺失时，表单默认值回退到 API 环境再到内置值。所有 Worker 实例与 API 应保持同一组环境配置。
+
+升级前备份并排空发布任务，执行迁移后同步升级 API、Worker 和控制台。验证旧目标可读、新目标能保存和清空覆盖、日志可续传，故意让候选探活超时并核对旧版本仍在服务。回退前排空新任务，保留新增列，旧 Worker 不支持新时限及镜像。契约变化会更新内置模板指纹，请同步部署生成的模板描述文件。

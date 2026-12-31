@@ -3,18 +3,18 @@ import { computed, ref } from 'vue';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils';
 import { createMemoryHistory, createRouter } from 'vue-router';
-import { BuildSchema, DeployAnalysisSchema, DeployTargetSchema, DeploymentSchema, HostSetupJobSchema, StackReasonSchema } from '@forgekit/contracts';
+import { DEPLOY_TIMEOUT_DEFAULTS, BuildSchema, DeployAnalysisSchema, DeployTargetSchema, DeploymentSchema, HostSetupJobSchema, StackReasonSchema } from '@forgekit/contracts';
 import { ElSelect } from 'element-plus';
 import { translate, useI18n } from '../src/i18n/useI18n';
 import { createRuntimeSession } from '../src/api/runtime-logs';
 import DeploymentsPage from '../src/views/DeploymentsPage.vue';
 import { listBuilds } from '../src/api/builds';
 import { analyzeDeploySource, applyDeployRecommendation, executeHostSetup, getHostSetupJob, listHostSetupLogs, planHostSetup,
-  listDeployTargets, listDeployments, saveDeployTarget, rollbackDeployment, preflightDeployTarget, listDeployReleases } from '../src/api/deploys';
+  getDeployTimeoutDefaults, listDeployTargets, listDeployments, saveDeployTarget, rollbackDeployment, preflightDeployTarget, listDeployReleases } from '../src/api/deploys';
 import { ProjectApiError } from '../src/api/projects';
 vi.mock('../src/api/builds', () => ({ listBuilds: vi.fn() }));
 vi.mock('../src/api/deploys', async importOriginal => ({ ...await importOriginal<typeof import('../src/api/deploys')>(),
-  analyzeDeploySource: vi.fn(), applyDeployRecommendation: vi.fn(), planHostSetup: vi.fn(),
+  getDeployTimeoutDefaults: vi.fn(), analyzeDeploySource: vi.fn(), applyDeployRecommendation: vi.fn(), planHostSetup: vi.fn(),
   executeHostSetup: vi.fn(), getHostSetupJob: vi.fn(), listHostSetupLogs: vi.fn(),
   preflightDeployTarget: vi.fn(), listDeployReleases: vi.fn(), listDeployTargets: vi.fn(), listDeployments: vi.fn(), saveDeployTarget: vi.fn(), removeDeployTarget: vi.fn(), rollbackDeployment: vi.fn(), getDeployment: vi.fn() }));
 vi.mock('../src/api/runtime-logs', () => ({ createRuntimeSession: vi.fn(), cancelRuntimeSession: vi.fn() }));
@@ -44,6 +44,7 @@ async function render(selected = '', attachTo?: HTMLElement) {
 function button(wrapper: Awaited<ReturnType<typeof render>>, text: string) { return wrapper.findAll('button').find(button => button.text() === text)!; }
 beforeEach(() => {
   vi.clearAllMocks(); vi.mocked(listBuilds).mockResolvedValue([]); useI18n().setLocale('zh-CN'); access.role = 'editor'; vi.mocked(listDeployTargets).mockResolvedValue([target]); vi.mocked(listDeployments).mockResolvedValue([job]);
+  vi.mocked(getDeployTimeoutDefaults).mockResolvedValue({ ...DEPLOY_TIMEOUT_DEFAULTS, build: 2100 });
   vi.mocked(saveDeployTarget).mockResolvedValue(target); vi.mocked(rollbackDeployment).mockResolvedValue({ ...job, id });
 });
 describe('Chinese deployment console', () => {
@@ -96,6 +97,64 @@ describe('Chinese deployment console', () => {
 });
 
 describe('多技术栈 SSH 发布', () => {
+  it('新建时按阶段继承默认值，只提交显式超时和选定的镜像预设', async () => {
+    const wrapper = await render();
+    await button(wrapper, '添加目标').trigger('click');
+    expect(wrapper.find('.deploy-build').exists()).toBe(false);
+    expect(getDeployTimeoutDefaults).not.toHaveBeenCalled();
+    wrapper.getComponent(ElSelect).vm.$emit('update:modelValue', 'container');
+    await flushPromises();
+    const fields = wrapper.get('.deploy-build');
+    expect(getDeployTimeoutDefaults).toHaveBeenCalledWith(id);
+    const timeout = fields.get('input[aria-label="安装依赖与构建镜像"]');
+    expect(timeout.attributes('placeholder')).toBe('2100');
+    expect(fields.getComponent(ElSelect).props('modelValue')).toBe('disabled');
+    expect(fields.find('select').exists()).toBe(false);
+    fields.getComponent(ElSelect).vm.$emit('change', 'china');
+    await wrapper.get('input[aria-label="名称"]').setValue('容器站点');
+    await wrapper.get('input[aria-label="主机 IPv4 或域名"]').setValue('example.com');
+    await wrapper.get('textarea[aria-label="主机公钥"]').setValue(target.hostKey!);
+    await wrapper.get('textarea[aria-label="SSH 私钥"]').setValue('-----BEGIN PRIVATE KEY-----fixture-----END PRIVATE KEY-----');
+    expect(fields.text()).toContain('https://registry.npmmirror.com');
+    await timeout.setValue('7201');
+    await wrapper.get('form').trigger('submit');
+    expect(saveDeployTarget).not.toHaveBeenCalled();
+    expect(wrapper.text()).toContain('请按各阶段标注的范围填写整数秒');
+    await timeout.setValue('3000');
+    await wrapper.get('form').trigger('submit'); await flushPromises();
+    expect(saveDeployTarget).toHaveBeenCalledWith(id, undefined, expect.objectContaining({
+      timeouts: { build: 3000 }, mirrors: { preset: 'china' },
+    }));
+  });
+  it('编辑时回显自定义源，拒绝带凭据的地址，清空超时恢复继承', async () => {
+    const edited = DeployTargetSchema.parse({ ...target, mode: 'compose', timeouts: { pull: 700 },
+      mirrors: { preset: 'custom', urls: { npm: 'https://npm.example.org' } } });
+    vi.mocked(listDeployTargets).mockResolvedValue([edited]);
+    vi.mocked(getDeployTimeoutDefaults).mockRejectedValueOnce(new ProjectApiError('timeout', 503));
+    const wrapper = await render();
+    await button(wrapper, '编辑').trigger('click'); await flushPromises();
+    const fields = wrapper.get('.deploy-build');
+    expect(fields.text()).toContain('暂时无法读取默认值');
+    await fields.get('button').trigger('click'); await flushPromises();
+    const timeout = fields.get<HTMLInputElement>('input[aria-label="拉取镜像"]');
+    expect(timeout.element.value).toBe('700');
+    expect(timeout.attributes('placeholder')).toBe('600');
+    await timeout.setValue('');
+    const npm = fields.get<HTMLInputElement>('input[aria-label="npm / pnpm / Yarn"]');
+    expect(npm.element.value).toBe('https://npm.example.org');
+    await npm.setValue('https://token@example.org');
+    await wrapper.get('form').trigger('submit');
+    expect(fields.text()).toContain('有效的 HTTP(S) 镜像地址');
+    expect(saveDeployTarget).not.toHaveBeenCalled();
+    useI18n().setLocale('en'); await flushPromises();
+    expect(fields.text()).toContain('Build and pull mirrors');
+    await npm.setValue('https://npm.new.example.org');
+    await wrapper.get('form').trigger('submit'); await flushPromises();
+    expect(saveDeployTarget).toHaveBeenCalledWith(id, id, expect.objectContaining({
+      timeouts: null, mirrors: { preset: 'custom', urls: { npm: 'https://npm.new.example.org' } },
+    }));
+    expect(edited.mirrors).toEqual({ preset: 'custom', urls: { npm: 'https://npm.example.org' } });
+  });
   it('创建目标时校验代理监听地址，通过后保留 IPv6 方括号', async () => {
     const wrapper = await render();
     await button(wrapper, '添加目标').trigger('click');

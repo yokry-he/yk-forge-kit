@@ -224,13 +224,22 @@ describe.skipIf(process.env.FORGEKIT_DB_INTEGRATION !== '1')('B07 MySQL reposito
       const { encryptedPrivateKey, cloudProvider, cloudAccountId, cloudRegion, cloudInstanceId, ...publicHost } = host!;
       expect([cloudProvider, cloudAccountId, cloudRegion, cloudInstanceId]).toEqual([null, null, null, null]);
       expect(encryptedPrivateKey).toBeNull();
-      expect(DeployTargetSchema.parse(wire(publicHost))).toMatchObject({ host: null, proxyListen: null });
+      expect(DeployTargetSchema.parse(wire(publicHost))).toMatchObject({ host: null, proxyListen: null, timeouts: null, mirrors: null });
       expect(DeployTargetSchema.safeParse(wire(host)).success).toBe(false);
       await expect(client.db.insert(environments).values({ ...environment, id: randomUUID() })).rejects.toThrow();
       const deployment = { id: randomUUID(), projectId, buildId: running.id, environmentId: environment!.id, deployTargetId: target.id };
       await client.db.insert(deployments).values(deployment);
       const [dep] = await client.db.select().from(deployments).where(eq(deployments.id, deployment.id));
-      expect(DeploymentSchema.parse(wire(dep)).status).toBe('pending');
+      const { deadlineAt, ...publicDeployment } = dep!;
+      expect(deadlineAt).toBeNull();
+      expect(DeploymentSchema.parse(wire(publicDeployment)).status).toBe('pending');
+      const deploys = new DeployRepository(client.db);
+      await deploys.transition(deployment.id, 'pending', 'running', null, undefined, 1_800_000);
+      const active = await deploys.get(deployment.id);
+      expect(active!.deadlineAt!.getTime() - active!.startedAt!.getTime()).toBe(1_800_000);
+      const staleIds = async (cutoff: Date) => (await deploys.stale('running', cutoff)).map(row => row.id);
+      expect(await staleIds(new Date(active!.startedAt!.getTime() + 390_000))).not.toContain(deployment.id);
+      expect(await staleIds(new Date(active!.deadlineAt!.getTime() + 1))).toContain(deployment.id);
       for (const patch of [{ buildId: isolated.id }, { environmentId: foreignEnvironment.id }, { deployTargetId: foreignTarget.id }]) {
         await expect(client.db.insert(deployments).values({ ...deployment, ...patch, id: randomUUID() })).rejects.toThrow();
       }

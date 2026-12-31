@@ -1,11 +1,31 @@
-import { Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
-import { DeployAnalyzeRequestSchema, DeployApplyRecommendationSchema, HostSetupPlanRequestSchema,
+import { BadRequestException, Body, Controller, Delete, Get, Header, HttpCode, Inject, Param, Patch, Post, Query, Req, UseGuards } from '@nestjs/common';
+import { DEPLOY_TIMEOUT_LIMITS, DeployAnalyzeRequestSchema, DeployApplyRecommendationSchema, HostSetupPlanRequestSchema,
   HostSetupExecuteRequestSchema, HostSetupLogsQuerySchema, BuildIdSchema, BuildLogsQuerySchema, DeployCreateSchema, EmptyDeployRequestSchema, DeployTargetCreateSchema, DeployTargetUpdateSchema } from '@forgekit/contracts';
 import { parseBuildInput } from './builds.controller';
 import { DeploysService } from './deploys.service';
 import { ProjectApiGuard } from './project-api.guard';
 import { requireProjectAuth, type ProjectAuthRequest } from './project-auth-context';
 const id = (value: string) => parseBuildInput(BuildIdSchema, value);
+
+// 目标请求可能携带私钥。只用契约中的固定字段名与范围生成诊断，绝不回显原始值或未知字段。
+function parseTarget(schema: typeof DeployTargetCreateSchema | typeof DeployTargetUpdateSchema, body: unknown) {
+  const parsed = schema.safeParse(body);
+  if (parsed.success) return parsed.data;
+  for (const { path } of parsed.error.issues) {
+    if (path[0] === 'timeouts') {
+      const limit = Object.entries(DEPLOY_TIMEOUT_LIMITS).find(([key]) => key === path[1]);
+      if (limit) {
+        const [phase, [min, max]] = limit;
+        throw new BadRequestException(`timeouts.${phase} 必须是 ${min}–${max} 之间的整数秒。`);
+      }
+      throw new BadRequestException('请按部署阶段指定超时秒数，留空则继承默认值。');
+    }
+    if (path[0] === 'mirrors') {
+      throw new BadRequestException('镜像源设置无效。自定义时请至少填写一个不含凭据、查询参数或特殊字符的 HTTP(S) 地址。');
+    }
+  }
+  throw new BadRequestException('部署目标参数无效。');
+}
 
 @Controller('api/v1/projects/:id')
 @UseGuards(ProjectApiGuard)
@@ -46,16 +66,21 @@ export class DeploysController {
     return this.deploys.setupLogs(id(pid), id(job), seq, limit, requireProjectAuth(req));
   }
   @Header('Cache-Control', 'no-store')
+  @Get('deploy-timeout-defaults')
+  timeoutDefaults(@Param('id') pid: string, @Req() req: ProjectAuthRequest) {
+    return this.deploys.timeoutDefaults(id(pid), requireProjectAuth(req));
+  }
+  @Header('Cache-Control', 'no-store')
   @Get('deploy-targets') listTargets(@Param('id') pid: string, @Req() req: ProjectAuthRequest) {
     return this.deploys.listTargets(id(pid), requireProjectAuth(req));
   }
   @Header('Cache-Control', 'no-store')
   @Post('deploy-targets') createTarget(@Param('id') pid: string, @Body() body: unknown, @Req() req: ProjectAuthRequest) {
-    return this.deploys.saveTarget(id(pid), undefined, parseBuildInput(DeployTargetCreateSchema, body), requireProjectAuth(req));
+    return this.deploys.saveTarget(id(pid), undefined, parseTarget(DeployTargetCreateSchema, body), requireProjectAuth(req));
   }
   @Header('Cache-Control', 'no-store')
   @Patch('deploy-targets/:targetId') updateTarget(@Param('id') pid: string, @Param('targetId') tid: string, @Body() body: unknown, @Req() req: ProjectAuthRequest) {
-    return this.deploys.saveTarget(id(pid), id(tid), parseBuildInput(DeployTargetUpdateSchema, body), requireProjectAuth(req));
+    return this.deploys.saveTarget(id(pid), id(tid), parseTarget(DeployTargetUpdateSchema, body), requireProjectAuth(req));
   }
   @Header('Cache-Control', 'no-store')
   @Post('deploy-targets/:targetId/preflight') @HttpCode(200)

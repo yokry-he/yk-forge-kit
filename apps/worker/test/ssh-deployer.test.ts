@@ -1,3 +1,4 @@
+import { DeployConfigSchema } from '@forgekit/contracts';
 import { randomBytes, randomUUID } from 'node:crypto';
 import { execFileSync } from 'node:child_process';
 import { mkdtemp, mkdir, readFile, rm, stat, writeFile } from 'node:fs/promises';
@@ -79,9 +80,50 @@ describe('在已校验的私有发布副本中补全文件', () => {
       await prepareDeployFiles(dir, 'compose', 'compose.yaml', signal);
       expect(await readFile(join(dir, 'api/Dockerfile'), 'utf8')).toBe('FROM scratch');
       expect(await readFile(join(dir, 'web/nginx.conf'), 'utf8')).toBe('custom');
-      expect(await readFile(join(dir, 'web/Dockerfile'), 'utf8')).toContain('FROM nginx');
+      expect(await readFile(join(dir, 'web/Dockerfile'), 'utf8')).toContain('library/nginx:');
       expect(await readFile(join(dir, 'web/.dockerignore'), 'utf8')).toContain('.env');
-      expect(await readFile(join(dir, 'compose.yaml'), 'utf8')).toContain('build: ./api');
+      expect(await readFile(join(dir, 'compose.yaml'), 'utf8')).toContain('context: ./api');
     } finally { await rm(dir, { recursive: true, force: true }); }
   });
+});
+
+it('动态目标沿用固定主机公钥和私有归档，经日志通道返回经过脱敏的行与独立的失败结果', async () => {
+  const id = randomUUID(), encryption = randomBytes(32);
+  const now = new Date(), secret = 'sample-runtime-token', privateBody = randomBytes(48).toString('base64');
+  const identity = '-----BEGIN OPENSSH PRIVATE KEY-----\n' + privateBody + '\n-----END OPENSSH PRIVATE KEY-----\n';
+  const target: DeployTargetRow = { id, projectId: id, kind: 'ssh', name: 'test', host: 'example.com', port: 22,
+    mode: 'container', config: null, username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/site', retention: 5, proxyListen: null,
+    timeouts: { pull: 480 }, mirrors: { preset: 'china' }, disabledAt: null, currentReleaseId: null,
+    cloudProvider: null, cloudAccountId: null, cloudRegion: null, cloudInstanceId: null,
+    encryptedPrivateKey: encryptDeployKey(identity, encryption, id, id), createdBy: id, createdAt: now, updatedAt: now };
+  const job: DeploymentRow = { id, projectId: id, buildId: id, environmentId: id, deployTargetId: id,
+    mode: 'container', config: { ...DeployConfigSchema.parse({}), imageRef: 'nginx:alpine' },
+    status: 'running', action: 'deploy', releaseId: id, rollbackOf: null, triggeredBy: id, retained: false, errorMessage: null,
+    deadlineAt: null, startedAt: now, finishedAt: null, createdAt: now, updatedAt: now };
+  vi.spyOn(command, 'boundedCommand').mockImplementation(async (program, args, signal, inputFile) => {
+    if (program === 'ssh-keygen') return '';
+    if (program === 'ssh') return 'FK_CHECKED\n';
+    return actual(program, args, signal, inputFile);
+  });
+  let work = '';
+  vi.spyOn(command, 'streamingCommand').mockImplementation(async (program, args, _signal, _limit, consume, deploy) => {
+    expect(program).toBe('ssh');
+    expect(args).toContain('StrictHostKeyChecking=yes');
+    expect(args.join()).not.toContain(secret);
+    expect(args.join()).not.toContain(privateBody);
+    work = dirname(deploy!.archive!);
+    expect((await stat(deploy!.archive!)).mode & 0o777).toBe(0o600);
+    const message = Buffer.from('pull ' + privateBody + ' ' + secret + '\nFK_DEPLOYED\n').toString('base64');
+    await consume((async function* () {
+      yield Buffer.from('FK_PHASE:pull\nFK_LOG:stderr:' + message + '\nFK_ERROR:deploy_pull_timeout\n');
+    })());
+  });
+  const log = vi.fn().mockResolvedValue(undefined);
+  const deployer = new SshStaticDeployer({ list: vi.fn(), open: vi.fn() }, encryption);
+  await expect(deployer.run(job, target, { key: id, sha256: 'a'.repeat(64) }, [], log,
+    new AbortController().signal, { TOKEN: secret })).rejects.toThrow('deploy_pull_timeout');
+  expect(log).toHaveBeenCalledWith('pull [REDACTED] [REDACTED]\nFK_DEPLOYED\n', 'stderr');
+  expect(JSON.stringify(log.mock.calls)).toContain('480 秒');
+  expect(work).not.toBe('');
+  await expect(stat(work)).rejects.toMatchObject({ code: 'ENOENT' });
 });

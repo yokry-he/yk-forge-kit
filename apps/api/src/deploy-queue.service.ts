@@ -2,7 +2,8 @@ import { randomUUID } from 'node:crypto';
 import { setTimeout as delay } from 'node:timers/promises';
 import { ConflictException, Injectable, Logger, ServiceUnavailableException, type OnModuleDestroy } from '@nestjs/common';
 import { Queue } from 'bullmq';
-import { DEPLOY_JOB_NAME, DEPLOY_QUEUE_NAME, DeployJobPayloadSchema, type DeployJobPayload, PREFLIGHT_JOB_NAME, type PreflightJob, DeployPreflightSchema } from '@forgekit/contracts';
+import { DEPLOY_JOB_NAME, DEPLOY_QUEUE_NAME, DEPLOY_TIMEOUT_DEFAULTS_KEY, DeployTimeoutsSchema, resolveDeployTimeouts,
+  DeployJobPayloadSchema, type DeployJobPayload, PREFLIGHT_JOB_NAME, type PreflightJob, DeployPreflightSchema } from '@forgekit/contracts';
 
 import { HOST_SETUP_JOB_NAME, HOST_SETUP_PLAN_JOB_NAME, HostSetupPlanSchema, HostSetupJobPayloadSchema,
   type HostSetupPlanJob, type HostSetupJobPayload } from '@forgekit/contracts';
@@ -23,6 +24,23 @@ export class DeployQueueService implements OnModuleDestroy {
   private queue?: Queue<DeployTask>;
   requireConfigured(): void {
     if (!this.connection) throw new ServiceUnavailableException('部署队列尚未配置 REDIS_URL。');
+  }
+  // 表单优先展示 Worker 公布的默认值。只在未配置队列或没有快照时回退，读取失败时避免误导操作者。
+  async timeoutDefaults() {
+    if (this.connection) {
+      let value: string | null;
+      try {
+        const client = await (await this.ready()).client;
+        value = await client.get(DEPLOY_TIMEOUT_DEFAULTS_KEY);
+      }
+      catch { throw new ServiceUnavailableException('部署队列暂时无法读取超时默认值。'); }
+      if (value != null) {
+        try { return DeployTimeoutsSchema.parse(JSON.parse(value)); }
+        catch { throw new ServiceUnavailableException('部署 Worker 提供的超时默认值无效。'); }
+      }
+    }
+    try { return resolveDeployTimeouts(null, process.env); }
+    catch { throw new ServiceUnavailableException('部署超时默认值无效，请管理员检查 DEPLOY_*_TIMEOUT_SECONDS 配置。'); }
   }
   private async ready() {
     this.requireConfigured();
