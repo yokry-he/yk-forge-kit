@@ -64,9 +64,10 @@ export function sshArguments(target: { host: string; port: number; username: str
 
 /** Streaming variant of the same pinned CLI channel. Bounds raw output before line decoding/redaction. */
 export async function streamingCommand(program: string, args: string[], signal: AbortSignal, maxBytes: number,
-  consume: (stream: AsyncIterable<Uint8Array>) => Promise<void>): Promise<void> {
+  consume: (stream: AsyncIterable<Uint8Array>) => Promise<void>,
+  deployment?: { archive?: string }): Promise<void> {
   signal.throwIfAborted();
-  const child = spawn(program, args, { stdio: ['ignore', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LANG: 'C', LC_ALL: 'C' } });
+  const child = spawn(program, args, { stdio: ['pipe', 'pipe', 'pipe'], env: { PATH: process.env.PATH, LANG: 'C', LC_ALL: 'C' } });
   let stderr = '', bytes = 0, escalation: ReturnType<typeof setTimeout> | undefined;
   const stop = () => {
     if (child.exitCode !== null || child.signalCode !== null) return;
@@ -86,17 +87,29 @@ export async function streamingCommand(program: string, args: string[], signal: 
   }
   const errors = (async () => {
     for await (const chunk of child.stderr) {
-      if (Buffer.byteLength(stderr) + chunk.length > 65536) throw new SshDeployError('ssh_output_limit');
+      if (Buffer.byteLength(stderr) + chunk.length > 65536) {
+        if (deployment) continue;
+        throw new SshDeployError('ssh_output_limit');
+      }
       stderr += Buffer.from(chunk).toString('utf8');
     }
   })();
-  const io = Promise.all([consume(stdout()), errors]); void io.catch(stop);
+  // 上传超时或握手失败时远端可先关闭 stdin，仍要排空结果和 SSH 诊断。
+  let brokenPipe = false;
+  const input = deployment?.archive ? pipeline(createReadStream(deployment.archive), child.stdin).catch(error => {
+    if (!['EPIPE', 'ERR_STREAM_PREMATURE_CLOSE'].includes(error.code)) throw new SshDeployError('deploy_local_command_failed');
+    brokenPipe = true;
+  }) : Promise.resolve(child.stdin.end());
+  const tasks = [consume(stdout()), errors, input];
+  const io = Promise.all(tasks); void io.catch(stop);
   try {
     const [code] = await Promise.all([closed, io]);
     signal.throwIfAborted();
+    if (deployment && code === 124) throw new SshDeployError('deploy_remote_timeout');
     if (code !== 0) throw new SshDeployError(sshFailure(stderr));
+    if (brokenPipe) throw new SshDeployError('ssh_command_failed');
   } finally {
-    stop(); await Promise.allSettled([closed, io]); clearTimeout(escalation);
+    stop(); await Promise.allSettled([closed, ...tasks]); clearTimeout(escalation);
     signal.removeEventListener('abort', stop);
   }
 }

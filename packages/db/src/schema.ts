@@ -119,6 +119,10 @@ export const deployTargets = mysqlTable('deploy_targets', {
   retention: int('retention', { unsigned: true }).notNull().default(5),
   // 专用 Nginx 监听地址随目标生效，发布与回滚共用。NULL 沿用 80 或 Caddy 下的回环 8080。
   proxyListen: varchar('proxy_listen', { length: 64 }),
+  // 动态部署的阶段秒数，未指定的阶段（包括整列 NULL）继承 Worker 默认值。
+  timeouts: json('timeouts').$type<Partial<import('@forgekit/contracts').DeployTimeouts>>(),
+  // 仅保存无凭据的构建镜像源预设或地址。NULL 与 disabled 均不注入镜像。
+  mirrors: json('mirrors').$type<import('@forgekit/contracts').DeployMirrors>(),
   currentReleaseId: varchar('current_release_id', { length: 36 }),
   disabledAt: timestamp('disabled_at', { fsp: 3 }),
   cloudProvider: varchar('cloud_provider', { length: 64 }),
@@ -186,6 +190,8 @@ export const deployments = mysqlTable('deployments', {
   retained: boolean('retained').notNull().default(false),
   errorMessage: varchar('error_message', { length: 255 }),
   startedAt: timestamp('started_at', { fsp: 3 }),
+  // 领取任务时计算一次，避免 Worker 重启、默认值变化后提前恢复。旧任务与待领取任务为 NULL。
+  deadlineAt: timestamp('deadline_at', { fsp: 3 }),
   finishedAt: timestamp('finished_at', { fsp: 3 }),
   createdAt: timestamp('created_at', { fsp: 3 }).notNull().defaultNow(),
   updatedAt: timestamp('updated_at', { fsp: 3 }).notNull().defaultNow().$onUpdateFn(() => new Date()),

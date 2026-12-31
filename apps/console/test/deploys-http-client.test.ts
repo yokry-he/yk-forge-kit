@@ -1,10 +1,19 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { analyzeDeploySource, applyDeployRecommendation, executeHostSetup, getHostSetupJob, listHostSetupLogs,
-  listDeployReleases, planHostSetup, preflightDeployTarget } from '../src/api/deploys';
+  getDeployTimeoutDefaults, listDeployReleases, planHostSetup, preflightDeployTarget } from '../src/api/deploys';
 vi.mock('../src/auth/session', () => ({ getAccessToken: vi.fn(async () => 'fixture') }));
 afterEach(() => vi.unstubAllGlobals());
 
 describe('部署目标 HTTP 客户端', () => {
+  it('按项目读取部署默认值，拒绝超出契约范围的响应', async () => {
+    const defaults = { upload: 300, build: 2100, pull: 600, start: 120, health: 120 };
+    const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => defaults })
+      .mockResolvedValueOnce({ ok: true, json: async () => ({ ...defaults, build: 99999 }) });
+    vi.stubGlobal('fetch', fetch);
+    await expect(getDeployTimeoutDefaults('project')).resolves.toEqual(defaults);
+    expect(fetch.mock.calls[0]![0]).toBe('/api/v1/projects/project/deploy-timeout-defaults');
+    await expect(getDeployTimeoutDefaults('project')).rejects.toThrow();
+  });
   it('复用认证，按目标读取保留版本并发送空预检请求', async () => {
     const fetch = vi.fn().mockResolvedValueOnce({ ok: true, json: async () => [] })
       .mockResolvedValueOnce({ ok: true, json: async () => ({ ok: false, errors: ['preflight_disk'] }) });

@@ -25,16 +25,17 @@ const now = new Date(), key = randomBytes(32);
 const privateKey = generateKeyPairSync('ed25519').privateKey.export({ format: 'pem', type: 'pkcs8' }).toString();
 const input = { name: '站点', host: 'example.com', port: 22, username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/forgekit', retention: 5 };
 const target: DeployTargetRow = { ...input, id: targetId, projectId, kind: 'ssh', encryptedPrivateKey: 'encrypted-secret', currentReleaseId: null,
-  mode: 'static', config: null, proxyListen: null, cloudProvider: null, cloudAccountId: null, cloudRegion: null, cloudInstanceId: null,
+  mode: 'static', config: null, proxyListen: null, timeouts: null, mirrors: null, cloudProvider: null, cloudAccountId: null, cloudRegion: null, cloudInstanceId: null,
   disabledAt: null, createdBy: actorId, createdAt: now, updatedAt: now };
 const job: DeploymentRow = { id: randomUUID(), projectId, buildId, deployTargetId: targetId, environmentId: randomUUID(), status: 'pending', action: 'deploy',
+  mode: 'static', config: null, deadlineAt: null,
   releaseId: randomUUID(), rollbackOf: null, triggeredBy: actorId, retained: false, errorMessage: null, startedAt: null, finishedAt: null, createdAt: now, updatedAt: now };
 const save = vi.spyOn(DeployRepository.prototype, 'saveTarget'), getTarget = vi.spyOn(DeployRepository.prototype, 'target');
 const listTargets = vi.spyOn(DeployRepository.prototype, 'listTargets'), remove = vi.spyOn(DeployRepository.prototype, 'removeTarget');
 const create = vi.spyOn(DeployRepository.prototype, 'create'), get = vi.spyOn(DeployRepository.prototype, 'get'), transition = vi.spyOn(DeployRepository.prototype, 'transition');
 const auditPreflight = vi.spyOn(DeployRepository.prototype, 'auditPreflight');
 const retained = vi.spyOn(DeployRepository.prototype, 'retained');
-const planSetup = vi.fn(), takePlan = vi.fn(), enqueueSetup = vi.fn();
+const planSetup = vi.fn(), takePlan = vi.fn(), enqueueSetup = vi.fn(), timeoutDefaults = vi.fn();
 const preflight = vi.fn(), enqueue = vi.fn(), requireConfigured = vi.fn(), consume = vi.fn();
 @Module({ controllers: [DeploysController], providers: [DeploysService, ProjectApiGuard,
   { provide: DatabaseService, useValue: { db: {} } },
@@ -44,7 +45,7 @@ const preflight = vi.fn(), enqueue = vi.fn(), requireConfigured = vi.fn(), consu
       if (id !== projectId || (auth.mode === 'oidc' && auth.subject === 'outsider')) throw new NotFoundException();
       if (auth.mode === 'oidc' && !canAccessProject(auth.subject, permission)) throw new ForbiddenException(); return { id };
     },
-  } }, { provide: DeployQueueService, useValue: { enqueue, requireConfigured, preflight, planSetup, takePlan, enqueueSetup } },
+  } }, { provide: DeployQueueService, useValue: { enqueue, requireConfigured, preflight, planSetup, takePlan, enqueueSetup, timeoutDefaults } },
   { provide: InvitationRateLimiter, useValue: { consume } },
   { provide: AuthService, useValue: { authenticate: async (header?: string) => {
     const subject = header?.replace('Bearer ', ''); if (!subject) throw new UnauthorizedException(); return { issuer: 'https://issuer.example', subject };
@@ -131,6 +132,54 @@ describe('B12 authorized deploy APIs', () => {
 });
 
 describe('V1 多栈部署', () => {
+  it('项目成员和本机管理员可读取默认超时，内部任务截止时间不对外公开', async () => {
+    const defaults = { upload: 300, build: 2200, pull: 600, start: 120, health: 120 };
+    timeoutDefaults.mockResolvedValue(defaults);
+    const path = '/deploy-timeout-defaults';
+    expect((await request(path, 'GET', undefined, null)).status).toBe(401);
+    expect((await request(path, 'GET', undefined, 'outsider')).status).toBe(404);
+    expect(timeoutDefaults).not.toHaveBeenCalled();
+    const response = await request(path, 'GET', undefined, 'viewer');
+    expect(response.headers.get('cache-control')).toBe('no-store');
+    expect(await response.json()).toEqual(defaults);
+    expect(await app.get(DeploysService).timeoutDefaults(projectId, local)).toEqual(defaults);
+    get.mockResolvedValueOnce({ ...job, status: 'running', deadlineAt: new Date() });
+    const active = await request('/deployments/' + job.id);
+    expect(active.status).toBe(200);
+    expect(await active.json()).not.toHaveProperty('deadlineAt');
+  });
+  it('创建目标并更新超时、镜像源，区分省略和清空', async () => {
+    const settings = { timeouts: { build: 3000, pull: 800 }, mirrors: { preset: 'custom', urls: { npm: 'https://registry.example.com' } } } as const;
+    getTarget.mockResolvedValueOnce({ ...target, mode: 'compose', ...settings });
+    const created = await request('/deploy-targets', 'POST', { ...input, mode: 'compose', privateKey, ...settings });
+    expect(created.status).toBe(201);
+    expect(save.mock.calls[0]?.[3]).toMatchObject(settings);
+    expect(await created.json()).toMatchObject(settings);
+    for (const patch of [{}, { mirrors: { preset: 'china' } }, { timeouts: null, mirrors: null }] as const) {
+      const expected = { ...settings, ...patch };
+      getTarget.mockResolvedValueOnce({ ...target, mode: 'compose', ...expected });
+      const updated = await request('/deploy-targets/' + targetId, 'PATCH', { ...input, mode: 'compose', ...patch });
+      expect(updated.status).toBe(200);
+      expect(save.mock.calls.at(-1)?.[3]).toEqual({ ...input, mode: 'compose', ...patch });
+      expect(await updated.json()).toMatchObject(expected);
+    }
+  });
+  it('拒绝非法阶段预算和不安全的镜像源，错误只给出格式要求', async () => {
+    for (const [setting, hint] of [[{ timeouts: { build: 7201 } }, 'timeouts.build'],
+      [{ timeouts: { health: 3.5 } }, 'timeouts.health'], [{ timeouts: { arbitrary: 55 } }, '阶段'],
+      [{ mirrors: { preset: 'custom', urls: { npm: 'https://private:value@example.org' } } }, '镜像源'],
+      [{ mirrors: { preset: 'custom', urls: { pip: 'https://example.org;echo danger' } } }, '镜像源']] as const) {
+      const data = { ...input, mode: 'container', ...setting };
+      for (const response of [await request('/deploy-targets', 'POST', { ...data, privateKey }),
+        await request('/deploy-targets/' + targetId, 'PATCH', data)]) {
+        expect(response.status).toBe(400);
+        const message = await response.text();
+        expect(message).toContain(hint);
+        expect(message).not.toMatch(/private:value|danger|PRIVATE KEY/);
+      }
+    }
+    expect(save).not.toHaveBeenCalled();
+  });
   it('创建、读取和编辑代理监听地址，区分省略与显式清空', async () => {
     const path = '/deploy-targets/' + targetId;
     const mode = 'container', proxyListen = '127.0.0.1:18090';

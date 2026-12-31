@@ -176,6 +176,13 @@
       "when": 1799000000000,
       "tag": "0024_deploy_target_proxy_listen",
       "breakpoints": true
+    },
+    {
+      "idx": 25,
+      "version": "5",
+      "when": 1799000000001,
+      "tag": "0025_deploy_execution_settings",
+      "breakpoints": true
     }
   ]
 }

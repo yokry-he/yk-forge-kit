@@ -1,7 +1,7 @@
 import { workerErrorDetails } from './diagnostics';
 import { isAbsolute } from 'node:path';
 import { Queue, Worker } from 'bullmq';
-import { DEPLOY_JOB_NAME, DEPLOY_QUEUE_NAME, HOST_SETUP_JOB_NAME, HOST_SETUP_PLAN_JOB_NAME, type HostSetupPlanJob, PREFLIGHT_JOB_NAME, type PreflightJob, type DeployJobPayload, type HostSetupJobPayload } from '@forgekit/contracts';
+import { DEPLOY_TIMEOUT_DEFAULTS_KEY, resolveDeployTimeouts, DEPLOY_JOB_NAME, DEPLOY_QUEUE_NAME, HOST_SETUP_JOB_NAME, HOST_SETUP_PLAN_JOB_NAME, type HostSetupPlanJob, PREFLIGHT_JOB_NAME, type PreflightJob, type DeployJobPayload, type HostSetupJobPayload } from '@forgekit/contracts';
 import { LocalFsArtifactStore } from '@forgekit/artifact-store';
 import { BuildRepository, EnvironmentVariableRepository, DeployConflictError, DeployLogRepository, DeployRepository, deployEncryptionKey, HostSetupLogRepository, HostSetupRepository, HostSetupConflictError, HostSetupNotFoundError, type DatabaseClient } from '@forgekit/db';
 import { DeployProcessor } from './deploy-processor';
@@ -13,6 +13,7 @@ import type { resolveWorkerConfig } from './config';
 export async function startDeployWorker(client: DatabaseClient, config: ReturnType<typeof resolveWorkerConfig>,
   env = process.env, log: (event: Record<string, unknown>) => void = event => console.log(JSON.stringify(event))) {
   if (!env.FORGEKIT_DEPLOY_ENCRYPTION_KEY) return { close: async () => {} };
+  const defaults = resolveDeployTimeouts(null, env);
   const key = deployEncryptionKey(env.FORGEKIT_DEPLOY_ENCRYPTION_KEY);
   const artifactDir = env.FORGEKIT_ARTIFACT_DIR;
   if (!artifactDir || !isAbsolute(artifactDir)) throw new Error('deploy_artifact_dir_required');
@@ -20,7 +21,7 @@ export async function startDeployWorker(client: DatabaseClient, config: ReturnTy
   const deployer = new SshDeployer(new LocalFsArtifactStore(artifactDir), key);
   const processor = new DeployProcessor(jobs, new BuildRepository(client.db), new DeployLogRepository(client.db),
     deployer,
-    (projectId, environmentId) => new EnvironmentVariableRepository(client.db).resolve(projectId, environmentId));
+    (projectId, environmentId) => new EnvironmentVariableRepository(client.db).resolve(projectId, environmentId), defaults);
   const hostSetupJobs = new HostSetupRepository(client.db);
   const hostSetup = new HostSetupProcessor(hostSetupJobs, jobs, new HostSetupLogRepository(client.db), new SshHostSetupHost(key), deployer);
   const queue = new Queue<DeployJobPayload>(DEPLOY_QUEUE_NAME, { connection: { ...config.connection, maxRetriesPerRequest: 1 } });
@@ -50,6 +51,13 @@ export async function startDeployWorker(client: DatabaseClient, config: ReturnTy
     catch (error) { if (!(error instanceof HostSetupConflictError) && !(error instanceof HostSetupNotFoundError)) throw error; }
   };
   const reconcile = async () => {
+    // 控制台读取的是 Worker 的有效默认值。只共享五个数字，不暴露其他环境变量。
+    try {
+      await (await queue.client).set(DEPLOY_TIMEOUT_DEFAULTS_KEY, JSON.stringify(defaults), { PX: Math.max(30000, config.heartbeatMs * 3) });
+    } catch (error) {
+      // 展示用快照不可用时仍应继续处理队列中的失联任务。
+      log({ event: 'deploy_timeout_defaults_unavailable', ...workerErrorDetails(error) });
+    }
     for (const row of await jobs.stale('pending', new Date(Date.now() - 30000))) {
       const job = await queue.getJob(row.id);
       const state = await job?.getState();
@@ -57,8 +65,9 @@ export async function startDeployWorker(client: DatabaseClient, config: ReturnTy
       else if (!job) await queue.add(DEPLOY_JOB_NAME, { deploymentId: row.id }, { jobId: row.id, attempts: 3,
         backoff: { type: 'exponential', delay: 1000 }, removeOnComplete: 1000, removeOnFail: 1000 });
     }
-    // Local 330s budget + lease grace; remote script expires after at most 305s.
-    for (const row of await jobs.stale('running', new Date(Date.now() - 390000))) {
+    // running 转换已记录实际截止时间。另给队列续锁和终态写入留 60 秒。
+    // 部署任务没有固定 TTL，BullMQ 自动续锁，短时预检和准备计划仍单独过期。
+    for (const row of await jobs.stale('running', new Date(Date.now() - 60000))) {
       const state = await (await queue.getJob(row.id))?.getState();
       if (!state || state === 'failed' || state === 'completed') await fail(row.id, 'running', 'deploy_worker_lost_check_remote');
     }

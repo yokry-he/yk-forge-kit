@@ -1,6 +1,6 @@
 import { DEPLOY_SOURCE_PREFIX } from '@forgekit/contracts';
 import { randomUUID } from 'node:crypto';
-import { and, asc, desc, eq, gt, inArray, isNull, lt, ne } from 'drizzle-orm';
+import { and, asc, desc, eq, gt, inArray, isNull, lt, ne, or } from 'drizzle-orm';
 import { DeployLogEventSchema, type DeployLogEvent, type DeployTargetUpdate } from '@forgekit/contracts';
 import type { DatabaseClient } from './index';
 import { buildAudit, hostSetupJobs, builds, deployAudit, deployLogChunks, deployments, deployTargets, environments, projects, domains, domainOperations } from './schema';
@@ -135,7 +135,7 @@ export class DeployRepository {
       const row: DeploymentRow = { mode: target.mode, config, id: randomUUID(), projectId: input.projectId, buildId: input.buildId,
         deployTargetId: target.id, environmentId: environment.id, status: 'pending', action: input.rollbackOf ? 'rollback' : 'deploy',
         releaseId, rollbackOf: input.rollbackOf ?? null, triggeredBy: input.actor, retained: false, errorMessage: null,
-        startedAt: null, finishedAt: null, createdAt: now, updatedAt: now };
+        startedAt: null, deadlineAt: null, finishedAt: null, createdAt: now, updatedAt: now };
       await tx.insert(deployments).values(row);
       await tx.insert(deployAudit).values({ projectId: row.projectId, targetId: target.id, deploymentId: row.id, actorUserId: input.actor, action: row.action });
       return row;
@@ -152,11 +152,17 @@ export class DeployRepository {
       .orderBy(desc(deployments.createdAt), desc(deployments.id));
   }
   stale(status: 'pending' | 'running', before: Date) {
-    return this.db.select().from(deployments).where(and(eq(deployments.status, status), lt(deployments.updatedAt, before)))
+    // running 的 before 已扣除恢复宽限期，优先依据任务当时的截止时间。仅旧 Worker 未记录预算。
+    const expired = status === 'pending' ? lt(deployments.updatedAt, before) : or(
+      lt(deployments.deadlineAt, before),
+      and(isNull(deployments.deadlineAt), lt(deployments.updatedAt, new Date(before.getTime() - 330_000))),
+    );
+    return this.db.select().from(deployments).where(and(eq(deployments.status, status), expired))
       .orderBy(asc(deployments.updatedAt)).limit(100);
   }
   async transition(id: string, from: 'pending' | 'running', to: 'running' | 'failed' | 'succeeded' | 'rolled_back',
-    errorMessage: string | null = null, keptReleases?: string[]) {
+    errorMessage: string | null = null, keptReleases?: string[], budgetMs?: number) {
+    if (budgetMs !== undefined && (!Number.isSafeInteger(budgetMs) || budgetMs <= 0)) throw new RangeError('invalid_deploy_budget');
     if ((from === 'pending' && !['running', 'failed'].includes(to)) || (from === 'running' && to === 'running')) throw new DeployConflictError();
     const current = await this.get(id); if (!current) throw new DeployNotFoundError();
     return this.db.transaction(async tx => {
@@ -166,7 +172,8 @@ export class DeployRepository {
       const now = new Date();
       const success = to === 'succeeded' || to === 'rolled_back';
       await tx.update(deployments).set({ status: to, errorMessage, updatedAt: now,
-        ...(to === 'running' ? { startedAt: now } : { finishedAt: now }), retained: success && row.action === 'deploy' }).where(eq(deployments.id, id));
+        ...(to === 'running' ? { startedAt: now, deadlineAt: budgetMs === undefined ? null : new Date(now.getTime() + budgetMs) }
+          : { finishedAt: now }), retained: success && row.action === 'deploy' }).where(eq(deployments.id, id));
       if (success) {
         if (!keptReleases || !row.releaseId || !keptReleases.includes(row.releaseId)) throw new DeployConflictError();
         await tx.update(deployTargets).set({ currentReleaseId: row.releaseId }).where(eq(deployTargets.id, row.deployTargetId));

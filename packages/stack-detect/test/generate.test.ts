@@ -1,3 +1,4 @@
+import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { detectStack, generatePreview, memoryReader } from '../src/index.js';
 
@@ -12,7 +13,7 @@ describe('Dockerfile / compose generation', () => {
     expect(result.mode).toBe('container');
     expect(result.config).toMatchObject({ containerPort: 3000, healthPath: '/health' });
     const dockerfile = result.files.find(f => f.path === 'Dockerfile')!;
-    expect(dockerfile.content).toContain('FROM node:22-alpine AS build');
+    expect(dockerfile.content).toContain('FROM ${DOCKER_HUB_PREFIX}library/node:22-alpine AS build');
     expect(dockerfile.content).toContain('USER node');
     expect(dockerfile.content).toContain('EXPOSE 3000');
     expect(result.files.some(f => f.path === '.dockerignore')).toBe(true);
@@ -29,7 +30,7 @@ describe('Dockerfile / compose generation', () => {
   it('generates a Python Dockerfile that runs as non-root', async () => {
     const result = await preview({ 'requirements.txt': 'fastapi==0.115\nuvicorn==0.32\n' });
     const dockerfile = result.files.find(f => f.path === 'Dockerfile')!;
-    expect(dockerfile.content).toContain('FROM python:3.12-slim');
+    expect(dockerfile.content).toContain('FROM ${DOCKER_HUB_PREFIX}library/python:3.12-slim');
     expect(dockerfile.content).toContain('USER appuser');
     expect(dockerfile.content).toContain('uvicorn');
   });
@@ -49,8 +50,14 @@ describe('Dockerfile / compose generation', () => {
     expect(result.mode).toBe('compose');
     expect(result.config).toMatchObject({ composeFile: 'compose.yaml', service: 'app', frontendService: 'web', proxyPrefix: '/api' });
     const compose = result.files.find(f => f.path === 'compose.yaml')!;
-    expect(compose.content).toContain('build: ./api');
-    expect(compose.content).toContain('build: ./web');
+    expect(compose.content).toContain('context: ./api');
+    expect(compose.content).toContain('context: ./web');
+    expect(compose.content.match(/args: [*]build-args/g)).toHaveLength(2);
+    expect(compose.content).not.toContain('environment:');
+    for (const key of ['NPM_CONFIG_REGISTRY', 'PNPM_CONFIG_REGISTRY', 'COREPACK_NPM_REGISTRY', 'YARN_REGISTRY',
+      'YARN_NPM_REGISTRY_SERVER', 'PIP_INDEX_URL', 'GOPROXY', 'APK_MIRROR', 'APT_MIRROR', 'DOCKER_HUB_PREFIX']) {
+      expect(compose.content).toContain('  - ' + key + '\n');
+    }
     expect(compose.content).not.toContain('ports:');
     const webDockerfile = result.files.find(f => f.path === 'web/Dockerfile')!;
     expect(webDockerfile.content).toContain('nginx:1.27-alpine');
@@ -71,6 +78,58 @@ describe('Dockerfile / compose generation', () => {
     expect(nest.files.find(f => f.path === 'Dockerfile')!.content).toMatchSnapshot();
     const go = await preview({ 'go.mod': 'module x\n' });
     expect(go.files.find(f => f.path === 'Dockerfile')!.content).toMatchSnapshot();
+  });
+});
+
+describe('镜像参数仅用于构建', () => {
+  it.each([
+    ['npm', '', 'npm'],
+    ['pnpm', '', 'pnpm'],
+    ['yarn', '1.22.22', 'classic'],
+    ['yarn', '4.5.0', 'berry'],
+  ])('%s %s 安装与构建共用指定源，未配置时不注入空值', async (manager, version, variant) => {
+    const result = await preview({ 'package.json': JSON.stringify({ packageManager: manager, scripts: { build: 'tsc' } }) });
+    const file = result.files[0]!.content;
+    expect(file).toContain('ARG APK_MIRROR\nRUN if [ -n "$APK_MIRROR" ]');
+    expect(file).toContain('ARG NPM_CONFIG_REGISTRY');
+    expect(file.split(' AS runtime')[1]).not.toMatch(/REGISTRY|MIRROR/);
+    // 只运行固定模板的安装/构建片段，用 shell 函数记录各版本的变量，无网络和包管理器调用。
+    const command = file.split('COPY . .\nRUN ')[1]!.split(/\n(?:FROM|RUN) /)[0]!;
+    const stub = `
+      corepack() { :; }
+      npm() { echo "npm:$NPM_CONFIG_REGISTRY"; }
+      pnpm() { test "$COREPACK_NPM_REGISTRY" = "$PNPM_CONFIG_REGISTRY" && echo "pnpm:$PNPM_CONFIG_REGISTRY"; }
+      yarn() {
+        if [ "$1" = --version ]; then echo "$VERSION";
+        elif [ "$VERSION" = 1.22.22 ]; then echo "classic:$YARN_REGISTRY";
+        else test -z "$YARN_REGISTRY" && echo "berry:$YARN_NPM_REGISTRY_SERVER"; fi
+      }
+    `;
+    for (const url of ['', 'https://registry.example.org']) {
+      const env = { VERSION: version, ...(url ? { NPM_CONFIG_REGISTRY: url } : {}) };
+      const output = execFileSync('sh', ['-c', stub + command], { env, encoding: 'utf8' });
+      expect(output).toBe((variant + ':' + url + '\n').repeat(2));
+    }
+  });
+
+  it.each([
+    [{ 'go.mod': 'module x' }, 'GOPROXY', 'go mod download'],
+    [{ 'requirements.txt': 'flask' }, 'PIP_INDEX_URL', 'pip install'],
+    [{ 'composer.json': '{}' }, 'APT_MIRROR', 'apt-get update'],
+  ] as const)('安装前在构建阶段声明参数 %s', async (files, key, command) => {
+    const file = (await preview(files)).files[0]!.content;
+    expect(file).toMatch(/^ARG DOCKER_HUB_PREFIX=\n/);
+    const build = file.split(' AS build\n')[1]!.split('\nFROM ')[0]!;
+    expect(build).toContain('ARG ' + key);
+    expect(build.indexOf('ARG ' + key)).toBeLessThan(build.indexOf(command));
+    expect(file).not.toMatch(/ENV .*?(MIRROR|GOPROXY|INDEX_URL)/);
+    expect(file.slice(file.lastIndexOf('\nFROM '))).not.toContain('ARG ');
+    if (key === 'GOPROXY') expect(file).toContain('FROM gcr.io/distroless/');
+    if (key === 'APT_MIRROR') {
+      expect(build).toContain('*.sources');
+      expect(build).toContain('/etc/apt/sources.list');
+      expect(file).toContain('FROM ${DOCKER_HUB_PREFIX}library/composer:2 AS composer');
+    }
   });
 });
 

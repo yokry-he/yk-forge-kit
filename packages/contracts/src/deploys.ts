@@ -1,3 +1,4 @@
+import { deployExecutionFields } from './deploy-execution';
 import { deploySettings, ProxyListenFieldSchema } from './deploy-config';
 import { z } from 'zod';
 import { BuildIdSchema, BuildLogContentSchema, BuildLogStreamSchema, DeploymentSchema } from './builds';
@@ -24,6 +25,7 @@ const targetFields = {
   username: SshUserSchema, hostKey: SshHostKeySchema, basePath: DeployBasePathSchema,
   retention: z.number().int().min(1).max(50).default(5),
   proxyListen: ProxyListenFieldSchema,
+  ...deployExecutionFields,
 };
 export const DeployTargetCreateSchema = z.strictObject({ ...targetFields, privateKey: SshPrivateKeySchema });
 export const DeployTargetUpdateSchema = z.strictObject({ ...targetFields, privateKey: SshPrivateKeySchema.optional() });

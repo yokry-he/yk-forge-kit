@@ -4,8 +4,9 @@ import { mkdir, mkdtemp, readFile, readlink, rm, writeFile } from 'node:fs/promi
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DeployConfigSchema } from '@forgekit/contracts';
+import { DEPLOY_TIMEOUT_DEFAULTS, DeployConfigSchema } from '@forgekit/contracts';
 import { checkContainerResult, containerCommand, containerProgram, deployMain } from '../src/container-release';
+import { buildMirrors } from '../src/deploy-execution';
 import { nginxProxy, nginxSite } from '../src/deploy-proxy';
 import { parsePreflight, preflightCommand } from '../src/ssh-preflight';
 import { dockerEnv } from '../src/ssh-deployer';
@@ -13,7 +14,7 @@ import { domainCommand } from '../src/domain-ssh';
 import { domainRemoteProgram } from '../src/domain-remote';
 
 const config = DeployConfigSchema.parse({ healthRetries: 2, healthTimeout: 1 });
-const input = { targetId: randomUUID(), projectId: randomUUID(), basePath: '/srv/forgekit', releaseId: randomUUID(),
+const input = { timeouts: DEPLOY_TIMEOUT_DEFAULTS, targetId: randomUUID(), projectId: randomUUID(), basePath: '/srv/forgekit', releaseId: randomUUID(),
   config, domains: [], mode: 'container' as const, rollback: false, operation: randomUUID(), prune: [] };
 
 describe('动态发布命令边界', () => {
@@ -80,7 +81,8 @@ def run(args, read=False, upload=False, required=True):
     record(' '.join(args))
     if upload: return actual(args, read, upload, required)
     if 'port' in args: return '127.0.0.1:49501'
-    if 'config' in args: return '{"services":{"app":{"build":{"context":"."}}}}'
+    if 'info' in args: return '[]'
+    if 'config' in args: return '{"services":{"app":{"build":{"context":"."}},"db":{"image":"postgres:16"},"local":{"image":"local-only","pull_policy":"never"}}}'
     if args[0] == binary and p['fault'] in args and not (base / 'rejected').exists():
         (base / 'rejected').touch()
         raise RuntimeError('fixture')
@@ -103,18 +105,32 @@ describe.each(['container', 'compose'])('%s 候选版本切换', mode => {
       const archive = execFileSync('tar', ['-cf', '-', '-C', source, '.']);
       const execute = async (release: string, fault = '', rollback = false, prune: string[] = [], imageRef = '', proxyListen: string | null = null) => {
         await writeFile(join(base, 'events'), '');
-        const payload = { ...input, root, release, mode, fault, rollback, prune, proxyListen, config: { ...config, imageRef },
+        const payload = { ...input, mirrors: buildMirrors({ preset: 'china' }), root, release, mode, fault, rollback, prune, proxyListen, config: { ...config, imageRef },
           site: nginxSite({ ...input, releaseId: release }) };
         const output = execFileSync('python3', ['-I', '-c', containerProgram + nginxProxy.program + doubles + deployMain,
           Buffer.from(JSON.stringify(payload)).toString('base64')], { input: rollback ? '' : archive, encoding: 'utf8' });
         const events = await readFile(join(base, 'events'), 'utf8');
         expect(events + output).not.toContain('private-value');
-        return { output: output.trim(), events };
+        const frames = output.trim().split('\n');
+        return { output: frames.pop(), events, frames };
       };
       const a = randomUUID(), b = randomUUID();
       const first = await execute(a);
       expect(first.output).toBe('FK_DEPLOYED');
-      expect(first.events).toContain(mode === 'container' ? '127.0.0.1::3000' : 'up -d --build');
+      expect(first.events).toContain(mode === 'container' ? '127.0.0.1::3000' : 'up -d --no-build --pull never');
+      expect(first.frames).toEqual(['FK_PHASE:upload', ...(mode === 'compose' ? ['FK_PHASE:pull'] : []),
+        'FK_PHASE:build', 'FK_PHASE:start', 'FK_PHASE:health', 'FK_PHASE:switch', 'FK_PHASE:cleanup']);
+      const build = first.events.split('\n').find(line => line.includes(' build '));
+      expect(build).toContain('--build-arg NPM_CONFIG_REGISTRY=https://registry.npmmirror.com');
+      expect(build).toContain('--build-arg DOCKER_HUB_PREFIX=docker.1ms.run/');
+      expect(first.events.split('\n').filter(line => !line.includes(' build ')).join()).not.toContain('--build-arg');
+      if (mode === 'compose') {
+        expect(first.events).toContain('pull db\n');
+        const stack = JSON.parse(await readFile(join(root, 'releases', a, '.forgekit-compose.json'), 'utf8'));
+        expect(stack.services.db.image).toBe('docker.1ms.run/library/postgres:16');
+        expect(stack.services.local.image).toBe('local-only');
+        expect(JSON.stringify(stack)).not.toContain('npmmirror.com');
+      }
       expect(first.events.indexOf('probe /health')).toBeLessThan(first.events.indexOf('nginx -p'));
       const original = await readFile(site, 'utf8');
       expect(original).toContain('127.0.0.1:49501');

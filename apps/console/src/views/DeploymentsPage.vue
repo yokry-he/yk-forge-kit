@@ -10,7 +10,7 @@ import 'element-plus/theme-chalk/el-form-item.css';
 import 'element-plus/theme-chalk/el-alert.css';
 import 'element-plus/theme-chalk/el-tag.css';
 import 'element-plus/theme-chalk/el-popconfirm.css';
-import type { Deployment, DeployTarget, DeployMode, HostSetupPlanResponse } from '@forgekit/contracts';
+import type { Deployment, DeployTarget, DeployMode, DeployMirrors, DeployTimeouts, HostSetupPlanResponse } from '@forgekit/contracts';
 import { DeployConfigSchema, DeployTargetCreateSchema, DeployTargetUpdateSchema, ProxyListenFieldSchema, deployIsActive } from '@forgekit/contracts';
 import { useBuildProjectAccess } from '../composables/useBuildProjectAccess';
 import { listDeployTargets, saveDeployTarget, removeDeployTarget, listDeployments, getDeployment, rollbackDeployment } from '../api/deploys';
@@ -19,6 +19,7 @@ import { clearSession } from '../auth/session';
 import DeployLogViewer from '../components/deploys/DeployLogViewer.vue';
 import CloudHostsPanel from '../components/cloud/CloudHostsPanel.vue';
 import DeployModeFields from '../components/deploys/DeployModeFields.vue';
+import DeployBuildFields from '../components/deploys/DeployBuildFields.vue';
 import DeployTargetRow from '../components/deploys/DeployTargetRow.vue';
 import StackDetectionPanel from '../components/deploys/StackDetectionPanel.vue';
 import DeploymentTable from '../components/deploys/DeploymentTable.vue';
@@ -33,7 +34,8 @@ const loaded = ref(false);
 // 权限定时复核会短暂卸载目标行，仅在本页保留待审计划及任务 ID，不保留确认状态或日志。
 const setupPlans = ref<Record<string, HostSetupPlanResponse | undefined>>({});
 const setupJobs = ref<Record<string, string>>({});
-const defaults = () => ({ mode: 'static' as DeployMode, config: DeployConfigSchema.parse({}), name: '', host: '', port: 22, username: 'deploy', hostKey: '', basePath: '/srv/forgekit', retention: 5, proxyListen: '', privateKey: '' });
+const defaults = () => ({ timeouts: {} as Partial<DeployTimeouts>, mirrors: { preset: 'disabled' } as DeployMirrors,
+  mode: 'static' as DeployMode, config: DeployConfigSchema.parse({}), name: '', host: '', port: 22, username: 'deploy', hostKey: '', basePath: '/srv/forgekit', retention: 5, proxyListen: '', privateKey: '' });
 const form = reactive(defaults());
 const listenHintId = useId(), listenTouched = ref(false);
 const invalidListen = computed(() => listenTouched.value && !ProxyListenFieldSchema.safeParse(form.proxyListen).success);
@@ -64,6 +66,7 @@ function edit(target?: DeployTarget) {
   clearForm(); editing.value = target?.id ?? null;
   if (target) Object.assign(form, { name: target.name, host: target.host ?? '', port: target.port ?? 22, username: target.username ?? '',
     hostKey: target.hostKey ?? '', basePath: target.basePath ?? '', retention: target.retention, proxyListen: target.proxyListen ?? '',
+    timeouts: { ...target.timeouts }, mirrors: target.mirrors ?? { preset: 'disabled' },
     mode: target.mode ?? 'static', config: DeployConfigSchema.parse(target.config ?? {}) });
   formVisible.value = true;
 }
@@ -78,9 +81,16 @@ async function save() {
   const { imageRef, composeFile, service, frontendService, frontendPort, ...shared } = form.config;
   const config = form.mode === 'static' ? null : form.mode === 'container' ? { ...shared, imageRef }
     : { ...shared, composeFile, service, frontendService, ...(frontendService ? { frontendPort } : {}) };
-  const input = { ...form, config, ...(editing.value && !form.privateKey ? { privateKey: undefined } : {}) };
+  const input = { ...form, config,
+    timeouts: config && Object.keys(form.timeouts).length ? form.timeouts : null,
+    mirrors: config ? form.mirrors : null, ...(editing.value && !form.privateKey ? { privateKey: undefined } : {}) };
   const parsed = (editing.value ? DeployTargetUpdateSchema : DeployTargetCreateSchema).safeParse(input);
-  if (!parsed.success) { error.value = t(parsed.error.issues.some(issue => issue.path[0] === 'config') ? 'deploy.invalidConfig' : 'deploy.invalid'); return; }
+  if (!parsed.success) {
+    const fields = parsed.error.issues.map(issue => issue.path[0]);
+    error.value = t(fields.includes('timeouts') ? 'deploy.timeout.invalid' : fields.includes('mirrors') ? 'deploy.mirror.invalid'
+      : fields.includes('config') ? 'deploy.invalidConfig' : 'deploy.invalid');
+    return;
+  }
   const gen = generation; busy.value = true;
   try {
     await saveDeployTarget(project.value.id, editing.value ?? undefined, parsed.data);
@@ -134,6 +144,8 @@ onBeforeUnmount(() => { disposed = true; ++generation; clearTimeout(refreshTimer
         <ElForm v-if="formVisible && canRun" class="deploy-form" label-position="top" @submit.prevent="save">
           <ElFormItem :label="t('deploy.name')"><ElInput v-model="form.name" :aria-label="t('deploy.name')" :disabled="busy" /></ElFormItem>
           <DeployModeFields v-model:mode="form.mode" v-model:config="form.config" :immutable="immutableConnection" :disabled="busy" />
+          <DeployBuildFields v-if="form.mode !== 'static'" v-model:timeouts="form.timeouts" v-model:mirrors="form.mirrors"
+            :project-id="project.id" :disabled="busy" @failure="failure" />
           <ElFormItem :label="t('deploy.host')"><ElInput v-model="form.host" :aria-label="t('deploy.host')" :disabled="busy || immutableConnection" /></ElFormItem>
           <ElFormItem :label="t('cloud.port')"><ElInputNumber v-model="form.port" :aria-label="t('cloud.port')" :min="1" :max="65535" :disabled="busy || immutableConnection" /></ElFormItem>
           <ElFormItem :label="t('cloud.username')"><ElInput v-model="form.username" :aria-label="t('cloud.username')" :disabled="busy || immutableConnection" /></ElFormItem>

@@ -102,6 +102,10 @@ export class DeploysService {
     return (await new HostSetupLogRepository(this.database.db).listSince(jobId, seq, limit))
       .map(row => HostSetupLogEventSchema.parse({ ...row, ts: row.ts.toISOString() }));
   }
+  async timeoutDefaults(projectId: string, auth: ProjectAuthContext) {
+    await this.authorize(projectId, auth, 'deploy:read');
+    return this.queue.timeoutDefaults();
+  }
   async listTargets(projectId: string, auth: ProjectAuthContext) {
     await this.authorize(projectId, auth, 'deploy:read');
     return (await this.repository.listTargets(projectId)).map(serializeTarget);
@@ -194,10 +198,13 @@ export function serializeTarget(row: DeployTargetRow) {
   return DeployTargetSchema.parse({ id: row.id, projectId: row.projectId, kind: row.kind, name: row.name,
     host: row.host, port: row.port, username: row.username, hostKey: row.hostKey, basePath: row.basePath,
     mode: row.mode, config: row.config, retention: row.retention, proxyListen: row.proxyListen ?? null,
+    timeouts: row.timeouts ?? null, mirrors: row.mirrors ?? null,
     currentReleaseId: row.currentReleaseId, disabledAt: row.disabledAt?.toISOString() ?? null,
     createdBy: row.createdBy, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() });
 }
 export function serializeDeployment(row: DeploymentRow) {
-  return DeploymentSchema.parse({ ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
+  // 截止时间只供 Worker 恢复失联任务使用，保持公开部署记录与 SSE 的响应兼容。
+  const { deadlineAt, ...deployment } = row;
+  return DeploymentSchema.parse({ ...deployment, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString(),
     startedAt: row.startedAt?.toISOString() ?? null, finishedAt: row.finishedAt?.toISOString() ?? null });
 }

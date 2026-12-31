@@ -41,3 +41,10 @@ timeout() {
     } finally { await rm(base, { recursive: true, force: true }); }
   });
 });
+
+it('没有 GNU timeout 时 Python 兜底保持标准输入并以 124 报告超时', async () => {
+  const { remoteTimer } = await import('../src/remote-timeout');
+  const prefix = 'timeout() { return 127; }\n' + remoteTimer() + '\nexec "$@" ';
+  expect(execFileSync('sh', ['-c', prefix + '2s cat'], { encoding: 'utf8', input: 'archive' })).toBe('archive');
+  expect(() => execFileSync('sh', ['-c', prefix + '0s sleep 8'])).toThrow(expect.objectContaining({ status: 124 }));
+});

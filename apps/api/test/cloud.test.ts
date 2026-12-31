@@ -23,7 +23,7 @@ const privateKey = generateKeyPairSync('ed25519').privateKey.export({ format: 'p
 const confidential = { name: '导入主机', username: 'deploy', hostKey: 'ssh-ed25519 AAAA', basePath: '/srv/forgekit', retention: 5, privateKey };
 const row: CloudAccountRow = { id: accountId, projectId, provider: 'jdcloud-lavm', name: '我的京东云', defaultRegion: 'cn-north-1', encryptedCredentials: encryptCloudAccount(JSON.stringify(credentials), key, projectId, accountId), createdBy: actorId, createdAt: now, updatedAt: now };
 const target: DeployTargetRow = { ...confidential, id: targetId, projectId, kind: 'ssh', host: '1.2.3.4', port: 22,
-  mode: 'static', config: null, proxyListen: null, encryptedPrivateKey: 'enc', currentReleaseId: null, disabledAt: null,
+  mode: 'static', config: null, proxyListen: null, timeouts: null, mirrors: null, encryptedPrivateKey: 'enc', currentReleaseId: null, disabledAt: null,
   cloudProvider: 'jdcloud-lavm', cloudAccountId: accountId, cloudRegion: 'cn-north-1', cloudInstanceId: 'i-abc',
   createdBy: actorId, createdAt: now, updatedAt: now };
 

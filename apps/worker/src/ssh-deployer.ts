@@ -1,12 +1,13 @@
 import { createHash } from 'node:crypto';
-import { mkdir, mkdtemp, open, rm, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, open, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { analyzeDirectory } from '@forgekit/stack-detect';
 import { safeRelativePath, type LocalFsArtifactStore } from '@forgekit/artifact-store';
 import { decryptDeployKey, type DeploymentRow, type DeployTargetRow } from '@forgekit/db';
-import { DeployConfigSchema, DeployModeSchema, PreflightErrorSchema, type DeployPreflight, VariableNameSchema, DeployTargetCreateSchema } from '@forgekit/contracts';
-import { boundedCommand, SshDeployError, sshArguments } from './ssh-command';
+import { resolveDeployTimeouts, type DeployTimeouts, DeployConfigSchema, DeployModeSchema, PreflightErrorSchema, type DeployPreflight, VariableNameSchema, DeployTargetCreateSchema } from '@forgekit/contracts';
+import { DeployOutput, type DeployLog } from './deploy-output';
+import { streamingCommand, boundedCommand, SshDeployError, sshArguments } from './ssh-command';
 import { releaseRoot, releaseScript, retentionPlan, shellQuote } from './ssh-release';
 
 import { checkContainerResult, containerCommand } from './container-release';
@@ -15,13 +16,18 @@ import { parsePreflight, preflightCommand } from './ssh-preflight';
 export interface Deployer {
   preflight?(target: DeployTargetRow, signal: AbortSignal): Promise<DeployPreflight>;
   run(job: DeploymentRow, target: DeployTargetRow, artifact: { key: string; sha256: string }, retained: string[],
-    log: (content: string) => Promise<void>, signal: AbortSignal, variables?: Readonly<Record<string, string>>, domains?: string[]): Promise<string[]>;
+    log: DeployLog, signal: AbortSignal, variables?: Readonly<Record<string, string>>, domains?: string[], timeouts?: DeployTimeouts, secrets?: readonly string[]): Promise<string[]>;
 }
-/** The OpenSSH adapter never forwards remote output into persistent logs. */
+interface ReleaseStream {
+  log: DeployLog;
+  timeouts: DeployTimeouts;
+  secrets: readonly string[];
+}
+/** 仅动态发布的固定帧协议可以输出经过脱敏的日志。 */
 export class SshDeployer implements Deployer {
   constructor(private readonly store: Pick<LocalFsArtifactStore, 'list' | 'open'>, private readonly encryptionKey: Buffer) {}
   private async connect<T>(target: DeployTargetRow, signal: AbortSignal,
-    task: (work: string, base: string, ssh: (command: string, archive?: string) => Promise<string>) => Promise<T>) {
+    task: (work: string, base: string, ssh: (command: string, archive?: string, release?: ReleaseStream) => Promise<string>) => Promise<T>) {
     if (!target.encryptedPrivateKey) throw new SshDeployError('deploy_target_incomplete');
     // Revalidate persisted input, including legacy B07 placeholder targets.
     const validated = DeployTargetCreateSchema.omit({ privateKey: true }).parse({ name: target.name, host: target.host, port: target.port,
@@ -35,8 +41,23 @@ export class SshDeployer implements Deployer {
       await writeFile(hostsFile, `forgekit-target ${validated.hostKey}\n`, { mode: 0o600 });
       // No passphrase, interactive agent or environment-based askpass is supported.
       await boundedCommand('ssh-keygen', ['-y', '-P', '', '-f', keyFile], signal);
-      return await task(work, validated.basePath, (command, archive) =>
-        boundedCommand('ssh', sshArguments(validated, keyFile, hostsFile, command), signal, archive));
+      return await task(work, validated.basePath, async (command, archive, release) => {
+        const args = sshArguments(validated, keyFile, hostsFile, command);
+        if (!release) return boundedCommand('ssh', args, signal, archive);
+        const output = new DeployOutput(release.log, release.timeouts, [...release.secrets, await readFile(keyFile, 'utf8')]);
+        try {
+          // 动态通道在帧解码器中限制单行、持久化总量和失败尾部，超量仍须读到结果。
+          await streamingCommand('ssh', args, signal, Infinity, stream => output.consume(stream), { archive });
+          checkContainerResult(output.getResult());
+          return output.getResult();
+        } catch (error) {
+          await output.failureTail();
+          // 远端上传超时提前关闭 stdin 时，EPIPE 不能盖过已接收的明确超时结果。
+          if (error instanceof SshDeployError && error.message === 'ssh_command_failed' &&
+              output.getResult() === 'FK_ERROR:deploy_upload_timeout') throw new SshDeployError('deploy_upload_timeout');
+          throw error;
+        }
+      });
     } finally { plaintext?.fill(0); await rm(work, { recursive: true, force: true }); }
   }
 
@@ -50,7 +71,8 @@ export class SshDeployer implements Deployer {
     }
   }
   async run(job: DeploymentRow, target: DeployTargetRow, artifact: { key: string; sha256: string }, retained: string[],
-    log: (content: string) => Promise<void>, signal: AbortSignal, variables: Readonly<Record<string, string>> = {}, domains: string[] = []): Promise<string[]> {
+    log: DeployLog, signal: AbortSignal, variables: Readonly<Record<string, string>> = {}, domains: string[] = [],
+    timeouts = resolveDeployTimeouts(target.timeouts, process.env), secrets: readonly string[] = Object.values(variables)): Promise<string[]> {
     const releaseId = job.releaseId;
     if (!releaseId || job.projectId !== target.projectId || job.deployTargetId !== target.id) throw new SshDeployError('deploy_target_incomplete');
     const mode = DeployModeSchema.parse(job.mode ?? 'static');
@@ -114,9 +136,10 @@ export class SshDeployer implements Deployer {
         const output = await ssh(releaseScript(root, job.id, releaseId, rollback, plan.prune, true), archive);
         if (!output.split('\n').includes('B12_DONE')) throw new SshDeployError('deploy_remote_result_invalid');
       } else {
-        await log('正在启动候选服务，探活通过后切换代理。\n');
-        checkContainerResult(await ssh(containerCommand({ basePath, projectId: job.projectId, targetId: target.id, domains,
-          operation: job.id, releaseId, mode, config, rollback, prune: plan.prune, proxyListen: target.proxyListen }), archive));
+        await log('候选服务通过健康检查后才会切换代理。\n');
+        await ssh(containerCommand({ basePath, projectId: job.projectId, targetId: target.id, domains,
+          operation: job.id, releaseId, mode, config, rollback, prune: plan.prune, proxyListen: target.proxyListen,
+          timeouts, mirrors: target.mirrors }), archive, { log, timeouts, secrets });
       }
       await log('远端版本切换和保留期清理已完成。\n');
       return plan.keep;
